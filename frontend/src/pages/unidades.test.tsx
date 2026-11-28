@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -741,5 +741,135 @@ describe('visor de logs desde el panel', () => {
     // (la primera es la del listado en vivo, abierta al montar la pantalla).
     const fuente = EventSourceFalso.instancias.at(-1)!
     expect(fuente.url).toBe('/api/v1/units/web.service/logs/stream')
+  })
+})
+
+describe('acciones masivas por stack', () => {
+  /** Cinco unidades del stack `db`: dos paradas, dos en marcha y una fallida. */
+  function stackMixto() {
+    return [
+      unidad({ name: 'db-0.service', stack: 'db', active_state: 'inactive', sub_state: 'dead' }),
+      unidad({ name: 'db-1.service', stack: 'db', active_state: 'active', sub_state: 'running' }),
+      unidad({ name: 'db-2.service', stack: 'db', active_state: 'inactive', sub_state: 'dead' }),
+      unidad({ name: 'db-3.service', stack: 'db', active_state: 'failed', sub_state: 'failed' }),
+      unidad({ name: 'db-4.service', stack: 'db', active_state: 'active', sub_state: 'running' }),
+    ]
+  }
+
+  function nombresAccionados(): string[] {
+    return vi
+      .mocked(accionDeUnidad)
+      .mock.calls.map(([name, accion]) => (accion === 'start' ? name : `ERROR:${name}`))
+  }
+
+  function accionesEnviadas(): string[] {
+    return vi
+      .mocked(accionDeUnidad)
+      .mock.calls.map(([name, accion]) => `${accion}:${name}`)
+  }
+
+  function avisos(): HTMLElement[] {
+    return Array.from(document.querySelectorAll<HTMLElement>('.ant-notification-notice'))
+  }
+
+  it('arranca solo las unidades paradas o fallidas y avisa una sola vez', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(listarUnidades).mockResolvedValue(stackMixto())
+    vi.mocked(accionDeUnidad).mockResolvedValue({ name: 'db.service', active_state: 'active' })
+
+    montar()
+
+    await usuario.click(await screen.findByRole('button', { name: 'Arrancar todo en el stack db' }))
+
+    await waitFor(() => expect(avisos()).toHaveLength(1))
+    expect(avisos()[0]).toHaveTextContent(/Stack db: 3 arrancadas, 0 fallos/i)
+    expect(nombresAccionados().sort()).toEqual([
+      'db-0.service',
+      'db-2.service',
+      'db-3.service',
+    ])
+  })
+
+  it('un fallo parcial no interrumpe las demás peticiones y se avisa agregado', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(listarUnidades).mockResolvedValue(stackMixto())
+    vi.mocked(accionDeUnidad).mockImplementation((name) => {
+      if (name === 'db-2.service') {
+        return Promise.reject(new ErrorDeApi(409, 'unit_conflict', 'la unidad está en transición'))
+      }
+      return Promise.resolve({ name, active_state: 'active' })
+    })
+
+    montar()
+
+    await usuario.click(await screen.findByRole('button', { name: 'Arrancar todo en el stack db' }))
+
+    await waitFor(() => expect(avisos()).toHaveLength(1))
+    expect(avisos()[0]).toHaveTextContent(/Stack db: 2 arrancadas, 1 fallo/i)
+    expect(nombresAccionados().sort()).toEqual([
+      'db-0.service',
+      'db-2.service',
+      'db-3.service',
+    ])
+  })
+
+  it('para solo las unidades en marcha y omite las ya paradas', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(listarUnidades).mockResolvedValue(stackMixto())
+    vi.mocked(accionDeUnidad).mockResolvedValue({ name: 'db.service', active_state: 'inactive' })
+
+    montar()
+
+    await usuario.click(await screen.findByRole('button', { name: 'Parar todo en el stack db' }))
+
+    await waitFor(() => expect(avisos()).toHaveLength(1))
+    expect(avisos()[0]).toHaveTextContent(/Stack db: 2 paradas, 0 fallos/i)
+    expect(accionesEnviadas().sort()).toEqual(['stop:db-1.service', 'stop:db-4.service'])
+  })
+
+  it('deshabilita arrancar cuando todas las unidades ya están en marcha', async () => {
+    vi.mocked(listarUnidades).mockResolvedValue([
+      unidad({ name: 'db-0.service', stack: 'db', active_state: 'active' }),
+      unidad({ name: 'db-1.service', stack: 'db', active_state: 'activating' }),
+    ])
+
+    montar()
+
+    expect(
+      await screen.findByRole('button', { name: 'Arrancar todo en el stack db' }),
+    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Parar todo en el stack db' })).toBeEnabled()
+  })
+
+  it('deshabilita parar cuando ninguna unidad está en marcha', async () => {
+    vi.mocked(listarUnidades).mockResolvedValue([
+      unidad({ name: 'db-0.service', stack: 'db', active_state: 'inactive' }),
+      unidad({ name: 'db-1.service', stack: 'db', active_state: 'failed' }),
+    ])
+
+    montar()
+
+    expect(await screen.findByRole('button', { name: 'Parar todo en el stack db' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Arrancar todo en el stack db' })).toBeEnabled()
+  })
+
+  it('actualiza el contador del stack de (0/0) a (1/1) con un evento SSE', async () => {
+    vi.mocked(listarUnidades).mockResolvedValue([])
+
+    montar()
+
+    expect(await screen.findByText('No hay quadlets')).toBeInTheDocument()
+
+    act(() => {
+      EventSourceFalso.instancias[0]!.emitir('units', {
+        data: [unidad({ name: 'db.service', stack: 'db', active_state: 'active' })],
+      })
+    })
+
+    expect(await screen.findByText('(1/1)')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveAttribute(
+      'aria-label',
+      'Stack db: 1 de 1 elementos en marcha, estado correcto',
+    )
   })
 })

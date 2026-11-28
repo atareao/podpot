@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Alert, App, Button, Card, Space, Spin, Typography } from 'antd'
 import { TablaDeUnidades } from '../components/TablaDeUnidades/TablaDeUnidades'
 import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPanel'
@@ -18,8 +18,13 @@ import {
   useVerificarQuadlet,
 } from '../hooks/useUnits'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
+import type { TrabajosEnCurso } from '../hooks/useTrabajosEnVivo'
 import { mensajeDeError } from '../api/errores'
 import { VERBOS } from '../acciones'
+import {
+  ACCIONABLES_PARA_START,
+  ACCIONABLES_PARA_STOP,
+} from '../lib/estadoDelStack'
 import type {
   AccionDeUnidad,
   PeticionDeCreacion,
@@ -113,6 +118,12 @@ export default function Unidades() {
   const verificacion = useVerificarQuadlet()
   const borrado = useBorrarQuadlet()
   const [enEdicion, setEnEdicion] = useState<QuadletUnit | null>(null)
+  // Unidades y acción de una operación masiva en vuelo: bloquea los controles
+  // del stack y añade el aviso de progreso mientras llegan las peticiones.
+  const [enLote, setEnLote] = useState<{
+    unidades: string[]
+    accion: 'start' | 'stop'
+  } | null>(null)
   // Unidad cuyos logs se están viendo en el visor, si hay alguno abierto. El
   // nombre de unidad es lo que alimenta el canal SSE (no el de fichero).
   const [enRegistros, setEnRegistros] = useState<QuadletUnit | null>(null)
@@ -142,6 +153,7 @@ export default function Unidades() {
    */
   const enCurso: string | null = (() => {
     if (accion.isPending) return accion.variables?.name ?? null
+    if (enLote !== null) return enLote.unidades[0] ?? null
     if (verificacion.isPending || borrado.isPending) return enBorrado?.name ?? null
     if (enEdicion !== null && (lectura.isPending || edicion.isPending)) {
       return enEdicion.name
@@ -149,12 +161,52 @@ export default function Unidades() {
     return null
   })()
 
+  /** Progreso del canal SSE más el de las acciones masivas en vuelo. */
+  const progresoPorUnidad = useMemo<TrabajosEnCurso>(() => {
+    if (enLote === null) return trabajosEnCurso
+    const resultado: TrabajosEnCurso = { ...trabajosEnCurso }
+    for (const nombre of enLote.unidades) {
+      resultado[nombre] = [...(resultado[nombre] ?? []), enLote.accion]
+    }
+    return resultado
+  }, [trabajosEnCurso, enLote])
+
   const alAccionar = async (unidad: QuadletUnit, tipo: AccionDeUnidad) => {
     try {
       const resultado = await accion.mutateAsync({ name: unidad.name, accion: tipo })
       avisar('success', `Quadlet «${identidadDe(unidad)}» ${VERBOS[tipo]} (${resultado.active_state}).`)
     } catch (error) {
       avisar('error', mensajeDeError(error))
+    }
+  }
+
+  /**
+   * Acción masiva de un stack: se envía solo a las unidades que no están ya en
+   * el estado destino. `allSettled` garantiza que un fallo no cancele las demás
+   * peticiones; al terminar se emite una única notificación agregada.
+   */
+  const alAccionarEnLote = async (
+    unidades: QuadletUnit[],
+    tipo: 'start' | 'stop',
+  ): Promise<void> => {
+    const destino = tipo === 'start' ? ACCIONABLES_PARA_START : ACCIONABLES_PARA_STOP
+    const objetivo = unidades.filter((unidad) => destino.has(unidad.active_state))
+    if (objetivo.length === 0) return
+
+    setEnLote({ unidades: objetivo.map((unidad) => unidad.name), accion: tipo })
+    try {
+      const resultados = await Promise.allSettled(
+        objetivo.map((unidad) => accion.mutateAsync({ name: unidad.name, accion: tipo })),
+      )
+      const exitosos = resultados.filter((resultado) => resultado.status === 'fulfilled').length
+      const fallidos = resultados.length - exitosos
+      const participio = `${VERBOS[tipo]}s`
+      avisar(
+        fallidos === 0 ? 'success' : 'error',
+        `Stack ${unidades[0]?.stack ?? ''}: ${exitosos} ${participio}, ${fallidos} fallo${fallidos === 1 ? '' : 's'}`,
+      )
+    } finally {
+      setEnLote(null)
     }
   }
 
@@ -304,8 +356,9 @@ export default function Unidades() {
         instantanea={unidades.data ?? SIN_UNIDADES}
         cargando={unidades.isPending}
         enCurso={enCurso}
-        progresoPorUnidad={trabajosEnCurso}
+        progresoPorUnidad={progresoPorUnidad}
         onAccion={(unidad, tipo) => void alAccionar(unidad, tipo)}
+        onAccionEnLote={(unidades, tipo) => void alAccionarEnLote(unidades, tipo)}
         onEditar={alEditar}
         onVerRegistros={alVerRegistros}
         onBorrar={(unidad) => void alBorrar(unidad)}

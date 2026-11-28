@@ -35,6 +35,8 @@ export interface TablaDeUnidadesProps {
   onBorrar: (unidad: QuadletUnit) => void
   /** Inspección de campos sin entrar en edición. */
   onInspeccionar?: (unidad: QuadletUnit) => void
+  /** Acción masiva por stack, delegada a la página. */
+  onAccionEnLote?: (unidades: QuadletUnit[], accion: 'start' | 'stop') => Promise<void> | void
   /** Nombre de la unidad con una acción en curso: sus botones se deshabilitan. */
   enCurso?: string | null
   /**
@@ -63,6 +65,7 @@ export function TablaDeUnidades({
   onVerRegistros,
   onBorrar,
   onInspeccionar,
+  onAccionEnLote,
   enCurso = null,
   progresoPorUnidad = {},
 }: TablaDeUnidadesProps) {
@@ -187,6 +190,7 @@ export function TablaDeUnidades({
               onVerRegistros={onVerRegistros}
               onBorrar={onBorrar}
               onInspeccionar={onInspeccionar}
+              onAccionEnLote={onAccionEnLote}
               enCurso={enCurso}
               progresoPorUnidad={progresoPorUnidad}
               resaltadas={resaltadas}
