@@ -11,10 +11,18 @@ body {
   min-height: 100vh;
 }
 
+/* Las variables las publica App en el contenedor raíz; los fallback conservan
+   el aspecto anterior si el panel se usa fuera de esa raíz. */
+.podpot-raiz {
+  min-height: 100vh;
+  background: var(--podpot-fondo-pagina, var(--ant-color-bg-layout, Canvas));
+}
+
 .podpot-pagina {
   max-width: 1200px;
   margin: 0 auto;
   padding: 24px;
+  background: var(--podpot-fondo-pagina, transparent);
 }
 
 /* Cabecera fija: la marca y las acciones siguen visibles al recorrer el listado. */
@@ -56,6 +64,47 @@ body {
 .podpot-listado {
   display: grid;
   gap: 20px;
+}
+
+.podpot-grupo {
+  border-radius: 12px;
+  background: var(--podpot-fondo-stack, transparent);
+}
+
+.podpot-grupo__barra {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.podpot-grupo__barra .podpot-grupo__cabecera {
+  flex: 1 1 240px;
+  margin-bottom: 0;
+  width: auto;
+}
+
+.podpot-grupo__indicador {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--ant-color-text, CanvasText);
+  font-variant-numeric: tabular-nums;
+}
+
+/* El color solo tiñe el punto: el contador conserva el contraste del texto. */
+.podpot-grupo__indicador--correcto .podpot-grupo__punto {
+  color: #389e0d;
+}
+
+.podpot-grupo__indicador--parcial .podpot-grupo__punto {
+  color: #ad6800;
+}
+
+.podpot-grupo__indicador--parado .podpot-grupo__punto {
+  color: #cf1322;
 }
 
 .podpot-grupo__cabecera {
@@ -103,7 +152,10 @@ body {
   padding: 14px;
   border: 1px solid color-mix(in srgb, var(--ant-color-border, CanvasText) 24%, transparent);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--ant-color-bg-container, Canvas) 72%, transparent);
+  background: var(
+    --podpot-fondo-elemento,
+    color-mix(in srgb, var(--ant-color-bg-container, Canvas) 72%, transparent)
+  );
   color: var(--ant-color-text, CanvasText);
 }
 

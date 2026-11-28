@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { Button, ConfigProvider, Space, theme, Typography } from 'antd'
 import { MoonOutlined, SunOutlined } from '@ant-design/icons'
@@ -5,6 +6,7 @@ import { ErrorBoundary } from './components/ErrorBoundary/ErrorBoundary'
 import { SoloConSesion } from './components/SoloConSesion/SoloConSesion'
 import { useCerrarSesion, useSesion } from './hooks/useSesion'
 import { useTema } from './hooks/useTema'
+import { capasDeTema } from './lib/capasDeTema'
 import Unidades from './pages/unidades'
 
 /**
@@ -17,11 +19,18 @@ export default function App() {
   const { sesion } = useSesion()
   const cerrarSesion = useCerrarSesion()
   const { tema, alternarTema } = useTema()
+  const capas = capasDeTema(tema)
+  const variablesDeFondo = {
+    '--podpot-fondo-pagina': capas.pagina,
+    '--podpot-fondo-stack': capas.stack,
+    '--podpot-fondo-elemento': capas.elemento,
+  } as CSSProperties
 
   return (
     <ConfigProvider
       theme={{ algorithm: tema === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm, cssVar: true }}
     >
+      <div className="podpot-raiz" data-podpot-tema={tema} style={variablesDeFondo}>
       <header className="podpot-cabecera">
         <div className="podpot-cabecera__contenido">
           <Typography.Text strong className="podpot-marca">
@@ -69,6 +78,7 @@ export default function App() {
           </Routes>
         </ErrorBoundary>
       </main>
+      </div>
     </ConfigProvider>
   )
 }

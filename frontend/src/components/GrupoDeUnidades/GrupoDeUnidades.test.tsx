@@ -27,8 +27,32 @@ function montar(unidades: Parameters<typeof GrupoDeUnidades>[0]['unidades']) {
 
 function ordenDeAcciones(): string[] {
   return screen
-    .getAllByRole('button', { name: /^Arrancar / })
+    .getAllByRole('button', { name: /^Arrancar .+\.(container|volume|network|pod)$/ })
     .map((boton) => boton.getAttribute('aria-label') ?? '')
+}
+
+/** Un stack `db` con cinco unidades, cuatro en marcha y una parada. */
+function unidadesDelStack(estados: string[] = ['active', 'active', 'active', 'active', 'inactive']) {
+  return estados.map((active_state, indice) =>
+    unidad({
+      name: `db-${indice}.service`,
+      file_name: `db-${indice}.container`,
+      stack: 'db',
+      active_state: active_state as Parameters<typeof unidad>[0]['active_state'],
+    }),
+  )
+}
+
+function montarConBulk(
+  estados?: string[],
+  props: { enCurso?: string | null } = {},
+) {
+  const unidades = unidadesDelStack(estados)
+  const onAccionEnLote = vi.fn()
+  const vista = render(
+    <GrupoDeUnidades stack="db" unidades={unidades} onAccionEnLote={onAccionEnLote} {...props} />,
+  )
+  return { unidades, onAccionEnLote, ...vista }
 }
 
 describe('GrupoDeUnidades', () => {
@@ -164,5 +188,96 @@ describe('GrupoDeUnidades', () => {
 
     expect(intermedios.length).toBeGreaterThan(0)
     expect(intermedios.every((nodo) => nodo.getAttribute('role') === 'presentation')).toBe(true)
+  })
+})
+
+describe('GrupoDeUnidades — cabecera de stack', () => {
+  it('muestra el contador (4/5) y un indicador accesible con el estado parcial', () => {
+    montarConBulk()
+
+    expect(screen.getByText('(4/5)')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveAttribute(
+      'aria-label',
+      'Stack db: 4 de 5 elementos en marcha, estado parcial',
+    )
+  })
+
+  it('ofrece botones accesibles para arrancar y parar todo el stack', () => {
+    montarConBulk()
+
+    expect(
+      screen.getByRole('button', { name: 'Arrancar todo en el stack db' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Parar todo en el stack db' })).toBeInTheDocument()
+  })
+
+  it('pasa todas las unidades del stack al handler en lote, con start o stop', async () => {
+    const usuario = userEvent.setup()
+    const { unidades, onAccionEnLote } = montarConBulk()
+
+    await usuario.click(screen.getByRole('button', { name: 'Arrancar todo en el stack db' }))
+    expect(onAccionEnLote).toHaveBeenCalledTimes(1)
+    expect(onAccionEnLote).toHaveBeenCalledWith(unidades, 'start')
+
+    await usuario.click(screen.getByRole('button', { name: 'Parar todo en el stack db' }))
+    expect(onAccionEnLote).toHaveBeenCalledTimes(2)
+    expect(onAccionEnLote).toHaveBeenLastCalledWith(unidades, 'stop')
+  })
+
+  it('deshabilita ambos controles mientras hay una operación en curso', () => {
+    montarConBulk(undefined, { enCurso: 'db-0.service' })
+
+    expect(screen.getByRole('button', { name: 'Arrancar todo en el stack db' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Parar todo en el stack db' })).toBeDisabled()
+  })
+
+  it('no deshabilita los controles por una acción en curso en otro stack', () => {
+    montarConBulk(undefined, { enCurso: 'otro.service' })
+
+    expect(screen.getByRole('button', { name: 'Arrancar todo en el stack db' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Parar todo en el stack db' })).toBeEnabled()
+  })
+
+  it('pasa de (0/0) a (1/1) cuando el stack recibe su primera unidad', () => {
+    const vista = montarConBulk([])
+    expect(screen.getByText('(0/0)')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveAttribute(
+      'aria-label',
+      'Stack db: 0 de 0 elementos en marcha, estado parado',
+    )
+
+    vista.rerender(
+      <GrupoDeUnidades
+        stack="db"
+        unidades={[unidad({ name: 'db-0.service', file_name: 'db-0.container', stack: 'db' })]}
+        onAccionEnLote={vista.onAccionEnLote}
+      />,
+    )
+
+    expect(screen.getByText('(1/1)')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveAttribute(
+      'aria-label',
+      'Stack db: 1 de 1 elementos en marcha, estado correcto',
+    )
+  })
+
+  it('describe el indicador como correcto cuando todas están en marcha', () => {
+    montarConBulk(['active', 'active', 'active', 'active', 'active'])
+
+    expect(screen.getByRole('status')).toHaveAttribute(
+      'aria-label',
+      'Stack db: 5 de 5 elementos en marcha, estado correcto',
+    )
+    expect(screen.getByText('(5/5)')).toBeInTheDocument()
+  })
+
+  it('describe el indicador como parado cuando ninguna está en marcha', () => {
+    montarConBulk(['inactive', 'failed', 'maintenance', 'inactive', 'deactivating'])
+
+    expect(screen.getByRole('status')).toHaveAttribute(
+      'aria-label',
+      'Stack db: 0 de 5 elementos en marcha, estado parado',
+    )
+    expect(screen.getByText('(0/5)')).toBeInTheDocument()
   })
 })

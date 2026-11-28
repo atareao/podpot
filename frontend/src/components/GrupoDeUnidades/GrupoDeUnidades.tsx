@@ -6,6 +6,13 @@ import { etiquetaDeAccionEnCurso } from '../../acciones'
 import { etiquetaDeAccion, iconoYAccion } from '../../acciones-icono'
 import { identidadDe } from '../../identidad'
 import { groupByStack } from '../../lib/groupByStack'
+import {
+  ACCIONABLES_PARA_START,
+  ACCIONABLES_PARA_STOP,
+  EN_MARCHA,
+  PARADOS,
+  estadoDelStack,
+} from '../../lib/estadoDelStack'
 import type { TrabajosEnCurso } from '../../hooks/useTrabajosEnVivo'
 import type { AccionDeUnidad, QuadletUnit } from '../../types/api'
 
@@ -30,10 +37,9 @@ export interface GrupoDeUnidadesProps {
   progresoPorUnidad?: TrabajosEnCurso
   /** Unidades a resaltar tras un cambio de estado en vivo. */
   resaltadas?: ReadonlySet<string>
+  /** Acción masiva sobre todo el stack; la página decide qué unidades son accionables. */
+  onAccionEnLote?: (unidades: QuadletUnit[], accion: 'start' | 'stop') => Promise<void> | void
 }
-
-const EN_MARCHA: ReadonlySet<string> = new Set(['active', 'activating', 'reloading'])
-const PARADA: ReadonlySet<string> = new Set(['inactive', 'deactivating'])
 
 /**
  * Grupo de tarjetas de un stack. La cabecera es un botón —así funciona con
@@ -55,6 +61,7 @@ export function GrupoDeUnidades({
   enCurso = null,
   progresoPorUnidad = {},
   resaltadas,
+  onAccionEnLote,
 }: GrupoDeUnidadesProps) {
   const [abierto, setAbierto] = useState(true)
   const idDelCuerpo = useId()
@@ -63,6 +70,15 @@ export function GrupoDeUnidades({
     () => groupByStack(unidades).flatMap((grupo) => grupo.unidades),
     [unidades],
   )
+  const resumen = estadoDelStack(unidades)
+  const puedeArrancar = unidades.some((unidad) =>
+    ACCIONABLES_PARA_START.has(unidad.active_state),
+  )
+  const puedeParar = unidades.some((unidad) => ACCIONABLES_PARA_STOP.has(unidad.active_state))
+  const operando =
+    unidades.some((unidad) => unidad.name === enCurso) ||
+    unidades.some((unidad) => (progresoPorUnidad[unidad.name] ?? []).length > 0)
+  const etiquetaDelEstado = `Stack ${stack}: ${resumen.funcionando} de ${resumen.total} elementos en marcha, estado ${resumen.estado}`
 
   const { nombre: arrancar, icono: iconoArrancar } = iconoYAccion('start')
   const { nombre: parar, icono: iconoParar } = iconoYAccion('stop')
@@ -73,23 +89,55 @@ export function GrupoDeUnidades({
 
   return (
     <div role="presentation" className="podpot-grupo">
-      <button
-        id={`${idDelCuerpo}-cabecera`}
-        type="button"
-        className="podpot-grupo__cabecera"
-        aria-expanded={abierto}
-        aria-controls={idDelCuerpo}
-        onClick={() => setAbierto((valor) => !valor)}
-      >
-        <DownOutlined
-          aria-hidden="true"
-          className={abierto ? 'podpot-grupo__chevron' : 'podpot-grupo__chevron podpot-grupo__chevron--cerrado'}
-        />
-        <span>{stack}</span>
-        <Typography.Text type="secondary">
-          {ordenadas.length} {ordenadas.length === 1 ? 'unidad' : 'unidades'}
-        </Typography.Text>
-      </button>
+      <div className="podpot-grupo__barra">
+        <button
+          id={`${idDelCuerpo}-cabecera`}
+          type="button"
+          className="podpot-grupo__cabecera"
+          aria-expanded={abierto}
+          aria-controls={idDelCuerpo}
+          onClick={() => setAbierto((valor) => !valor)}
+        >
+          <DownOutlined
+            aria-hidden="true"
+            className={abierto ? 'podpot-grupo__chevron' : 'podpot-grupo__chevron podpot-grupo__chevron--cerrado'}
+          />
+          <span>{stack}</span>
+          <Typography.Text type="secondary">
+            {ordenadas.length} {ordenadas.length === 1 ? 'unidad' : 'unidades'}
+          </Typography.Text>
+        </button>
+
+        <span
+          role="status"
+          aria-label={etiquetaDelEstado}
+          className={`podpot-grupo__indicador podpot-grupo__indicador--${resumen.estado}`}
+        >
+          <span aria-hidden="true" className="podpot-grupo__punto">●</span>
+          <span className="podpot-grupo__contador">({resumen.funcionando}/{resumen.total})</span>
+        </span>
+
+        {onAccionEnLote !== undefined && (
+          <Space size="small" wrap className="podpot-grupo__acciones">
+            <Button
+              size="small"
+              aria-label={`Arrancar todo en el stack ${stack}`}
+              disabled={operando || !puedeArrancar}
+              onClick={() => void onAccionEnLote(unidades, 'start')}
+            >
+              Arrancar todo
+            </Button>
+            <Button
+              size="small"
+              aria-label={`Parar todo en el stack ${stack}`}
+              disabled={operando || !puedeParar}
+              onClick={() => void onAccionEnLote(unidades, 'stop')}
+            >
+              Parar todo
+            </Button>
+          </Space>
+        )}
+      </div>
 
       {abierto && (
         <div
@@ -176,7 +224,7 @@ export function GrupoDeUnidades({
                     <Button
                       size="small"
                       aria-label={parar(identidad)}
-                      disabled={bloqueada || PARADA.has(unidad.active_state)}
+                      disabled={bloqueada || PARADOS.has(unidad.active_state)}
                       onClick={() => onAccion?.(unidad, 'stop')}
                     >
                       {iconoParar}
