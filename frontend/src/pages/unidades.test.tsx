@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -6,7 +7,7 @@ import { unidad } from '../../tests/fixtures'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { ErrorDeApi } from '../api/envelope'
 import { accionDeUnidad, listarUnidades } from '../api/units'
-import { borrarQuadlet, crearQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
+import { borrarQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
 import type { QuadletAfectada, QuadletDetalle } from '../types/api'
 import Unidades from './unidades'
 
@@ -33,7 +34,9 @@ function montar() {
   return render(
     <QueryClientProvider client={cliente}>
       <AppDeAntd>
-        <Unidades />
+        <MemoryRouter>
+          <Unidades />
+        </MemoryRouter>
       </AppDeAntd>
     </QueryClientProvider>,
   )
@@ -152,55 +155,7 @@ describe('pantalla de quadlets', () => {
     expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
   })
 
-  it('crea una quadlet desde el formulario, avisa y refresca el listado', async () => {
-    const usuario = userEvent.setup()
-    vi.mocked(listarUnidades)
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([unidad({ name: 'web.service' })])
-    vi.mocked(crearQuadlet).mockResolvedValue({
-      file_name: 'web.container',
-      unit_name: 'web.service',
-      kind: 'container',
-    })
 
-    montar()
-
-    expect(await screen.findByText('No hay quadlets')).toBeInTheDocument()
-
-    await usuario.type(screen.getByLabelText('Nombre'), 'web')
-    await usuario.type(screen.getByLabelText('Imagen'), 'docker.io/library/nginx')
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
-
-    expect(await screen.findByText(/«web.container» creada/i)).toBeInTheDocument()
-    expect(vi.mocked(crearQuadlet)).toHaveBeenCalledWith({
-      name: 'web',
-      kind: 'container',
-      image: 'docker.io/library/nginx',
-    })
-    // El refresco vuelve a pedir la lista y termina mostrando la quadlet nueva.
-    expect(await screen.findByText('web.service')).toBeInTheDocument()
-    await waitFor(() => expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(2))
-  })
-
-  it('un error de creación (colisión) muestra el mensaje y no refresca el listado', async () => {
-    const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([])
-    vi.mocked(crearQuadlet).mockRejectedValue(
-      new ErrorDeApi(409, 'duplicate', 'ya existe una quadlet «web»'),
-    )
-
-    montar()
-
-    expect(await screen.findByText('No hay quadlets')).toBeInTheDocument()
-
-    await usuario.type(screen.getByLabelText('Nombre'), 'web')
-    await usuario.type(screen.getByLabelText('Imagen'), 'nginx')
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
-
-    expect(await screen.findByText('ya existe una quadlet «web»')).toBeInTheDocument()
-    // Sin refresco como si hubiera tenido éxito.
-    expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
-  })
 })
 
 describe('edición de quadlets desde el panel', () => {
@@ -391,7 +346,6 @@ describe('edición de quadlets desde el panel', () => {
     await usuario.click(await screen.findByRole('button', { name: 'Editar web.container' }))
     await usuario.click(await screen.findByRole('button', { name: 'Cancelar' }))
 
-    expect(await screen.findByRole('button', { name: 'Crear' })).toBeInTheDocument()
     expect(vi.mocked(editarQuadlet)).not.toHaveBeenCalled()
   })
 
@@ -677,7 +631,6 @@ describe('borrado de quadlets desde el panel', () => {
     await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
 
     // El formulario que editaba esa quadlet ya no tiene nada que editar.
-    expect(await screen.findByRole('button', { name: 'Crear' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument()
   })
 

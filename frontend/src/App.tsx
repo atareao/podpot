@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { Route, Routes } from 'react-router-dom'
+import { Route, Routes } from "react-router-dom"
 import { Button, ConfigProvider, Space, theme, Typography } from 'antd'
 import { MoonOutlined, SunOutlined } from '@ant-design/icons'
 import { ErrorBoundary } from './components/ErrorBoundary/ErrorBoundary'
@@ -8,6 +8,7 @@ import { useCerrarSesion, useSesion } from './hooks/useSesion'
 import { useTema } from './hooks/useTema'
 import { capasDeTema } from './lib/capasDeTema'
 import Unidades from './pages/unidades'
+import NuevaQuadlet from './pages/nuevaQuadlet'
 
 /**
  * Las rutas del panel, tras una cabecera fija con la marca, el usuario y el
@@ -60,15 +61,15 @@ export default function App() {
         <ErrorBoundary>
           <Routes>
             <Route
-              path="/"
+              path="/quadlets/nueva"
               element={
                 <SoloConSesion>
-                  <Unidades />
+                  <NuevaQuadlet />
                 </SoloConSesion>
               }
             />
             <Route
-              path="*"
+              path="/*"
               element={
                 <SoloConSesion>
                   <Unidades />

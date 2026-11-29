@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Select, Space } from 'antd'
 import type { ActiveState, QuadletUnit, TipoDeQuadlet } from '../../types/api'
 
 export interface FiltrosDeBusqueda {
@@ -25,22 +26,44 @@ function coinciden(unidad: QuadletUnit, texto: string): boolean {
   return campos.some((campo) => campo.toLocaleLowerCase().includes(texto))
 }
 
+/** Opciones del `Select` de tipo de quadlet. */
+const OPCIONES_TIPO: Array<{ value: TipoDeQuadlet; label: string }> = [
+  { value: 'container', label: 'Contenedor (.container)' },
+  { value: 'volume', label: 'Volumen (.volume)' },
+  { value: 'network', label: 'Red (.network)' },
+  { value: 'pod', label: 'Pod (.pod)' },
+]
+
+/** Opciones del `Select` de estado de unidad. */
+const OPCIONES_ESTADO: Array<{ value: ActiveState; label: string }> = [
+  { value: 'active', label: 'Ejecutándose (active)' },
+  { value: 'inactive', label: 'Parada (inactive)' },
+  { value: 'failed', label: 'Fallida (failed)' },
+  { value: 'activating', label: 'Activando (activating)' },
+  { value: 'reloading', label: 'Recargando (reloading)' },
+  { value: 'deactivating', label: 'Desactivando (deactivating)' },
+  { value: 'maintenance', label: 'Mantenimiento (maintenance)' },
+]
+
 /**
  * Cuadro de búsqueda con filtros inmediatos: el texto se aplica con debounce,
- * pero `filtros` se refleja en cuanto cambia. El listado resultante se publica
- * hacia el componente que pinta las filas.
+ * `filtros` se refleja en cuanto cambia y los `Select` de tipo y estado se
+ * aplican al instante. El listado resultante se publica hacia el componente
+ * que pinta las filas. Los tres controles comparten una misma línea horizontal.
  */
 export function BarraDeBusqueda({ unidades, filtros, onResultados }: BarraDeBusquedaProps) {
   const [texto, setTexto] = useState('')
   const [textoAplicado, setTextoAplicado] = useState('')
+  const [tipoSeleccionado, setTipoSeleccionado] = useState<TipoDeQuadlet | undefined>(undefined)
+  const [estadoSeleccionado, setEstadoSeleccionado] = useState<ActiveState | undefined>(undefined)
 
   useEffect(() => {
     const temporizador = window.setTimeout(() => setTextoAplicado(texto), RETARDO_MS)
     return () => window.clearTimeout(temporizador)
   }, [texto])
 
-  const kind = filtros?.kind
-  const estado = filtros?.active_state
+  const kind = tipoSeleccionado ?? filtros?.kind
+  const estado = estadoSeleccionado ?? filtros?.active_state
   const resultados = useMemo(() => {
     const busqueda = textoAplicado.trim().toLocaleLowerCase()
     return unidades.filter(
@@ -56,7 +79,7 @@ export function BarraDeBusqueda({ unidades, filtros, onResultados }: BarraDeBusq
   }, [resultados, onResultados])
 
   return (
-    <div>
+    <Space size="middle" wrap align="center">
       <input
         type="text"
         aria-label="Buscar unidades"
@@ -65,11 +88,27 @@ export function BarraDeBusqueda({ unidades, filtros, onResultados }: BarraDeBusq
         onChange={(evento) => setTexto(evento.target.value)}
         style={{ width: '100%', maxWidth: 360, padding: '8px 12px', boxSizing: 'border-box' }}
       />
+      <Select
+        aria-label="Tipo de unidad"
+        placeholder="Tipo"
+        value={tipoSeleccionado}
+        onChange={(valor) => setTipoSeleccionado(valor ?? undefined)}
+        options={OPCIONES_TIPO}
+        style={{ minWidth: 160 }}
+      />
+      <Select
+        aria-label="Estado de unidad"
+        placeholder="Estado"
+        value={estadoSeleccionado}
+        onChange={(valor) => setEstadoSeleccionado(valor ?? undefined)}
+        options={OPCIONES_ESTADO}
+        style={{ minWidth: 180 }}
+      />
       {resultados.length === 0 && (
         <p style={{ color: 'var(--ant-color-text-secondary, #595959)', margin: '8px 0 0' }}>
           No hay unidades que coincidan con los filtros
         </p>
       )}
-    </div>
+    </Space>
   )
 }

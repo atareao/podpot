@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Alert, App, Button, Card, Space, Spin, Typography } from 'antd'
 import { TablaDeUnidades } from '../components/TablaDeUnidades/TablaDeUnidades'
 import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPanel'
@@ -11,7 +12,6 @@ import type { ValoresDeFormulario } from '../components/FormularioDeCreacion/For
 import {
   useAccionDeUnidad,
   useBorrarQuadlet,
-  useCrearQuadlet,
   useDetalleDeQuadlet,
   useEditarQuadlet,
   useUnits,
@@ -113,14 +113,14 @@ export default function Unidades() {
   // de unidades. Se declara tras `useUnits` para no alterar el orden del resto.
   const trabajosEnCurso = useTrabajosEnVivo()
   const accion = useAccionDeUnidad()
-  const creacion = useCrearQuadlet()
-  const edicion = useEditarQuadlet()
+    const edicion = useEditarQuadlet()
   const verificacion = useVerificarQuadlet()
   const borrado = useBorrarQuadlet()
   const [enEdicion, setEnEdicion] = useState<QuadletUnit | null>(null)
   // Unidades y acción de una operación masiva en vuelo: bloquea los controles
   // del stack y añade el aviso de progreso mientras llegan las peticiones.
-  const [enLote, setEnLote] = useState<{
+    const navigate = useNavigate()
+const [enLote, setEnLote] = useState<{
     unidades: string[]
     accion: 'start' | 'stop'
   } | null>(null)
@@ -210,16 +210,6 @@ export default function Unidades() {
     }
   }
 
-  const alCrear = async (peticion: PeticionDeCreacion): Promise<boolean> => {
-    try {
-      const creada = await creacion.mutateAsync(peticion)
-      avisar('success', `Quadlet «${creada.file_name}» creada.`)
-      return true
-    } catch (error) {
-      avisar('error', mensajeDeError(error))
-      return false
-    }
-  }
 
   /** Entra en edición: el fichero a leer es la identidad publicada por la API. */
   const alEditar = (unidad: QuadletUnit) => {
@@ -302,9 +292,9 @@ export default function Unidades() {
       )}
 
       {enEdicion === null ? (
-        <Card title="Nueva quadlet" size="small" style={{ marginBottom: 16 }}>
-          <FormularioDeCreacion onCrear={alCrear} creando={creacion.isPending} />
-        </Card>
+        <Button type="primary" size="small" onClick={() => navigate('/quadlets/nueva')}>
+          Nueva quadlet
+        </Button>
       ) : (
         <Card
           title={`Editar quadlet «${identidadDe(enEdicion)}»`}

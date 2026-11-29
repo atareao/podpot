@@ -169,3 +169,62 @@ describe('BarraDeBusqueda', () => {
     expect(contraste(`#${fallback!}`, '#ffffff')).toBeGreaterThanOrEqual(4.5)
   })
 })
+
+describe('BarraDeBusqueda - filtros RED (T01)', () => {
+  it('expone un Select de tipo y un Select de estado', () => {
+    montar([unidad({ name: 'web.service', file_name: 'web.container', stack: 'web' })])
+    expect(screen.getByRole('combobox', { name: /tipo/i })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: /estado/i })).toBeInTheDocument()
+  })
+
+  it('filtra por tipo y estado al seleccionarlos', async () => {
+    vi.useRealTimers()
+    const { onResultados } = montar([
+      unidad({ name: 'web.service', file_name: 'web.container', active_state: 'active' }),
+      unidad({ name: 'db.service', file_name: 'db.container', active_state: 'inactive' }),
+    ])
+    const tipo = screen.getByRole('combobox', { name: /tipo/i })
+    const estado = screen.getByRole('combobox', { name: /estado/i })
+    act(() => {
+      fireEvent.mouseDown(tipo)
+    })
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Contenedor (.container)'))
+    })
+    act(() => {
+      fireEvent.mouseDown(estado)
+    })
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Ejecutándose (active)'))
+    })
+    vi.useFakeTimers()
+    expect(identidades(onResultados.mock.lastCall![0] as QuadletUnit[])).toEqual(['web.container'])
+  })
+
+  it('combina búsqueda de texto con filtros de tipo y estado', async () => {
+    const { onResultados } = montar([
+      unidad({ name: 'web.service', file_name: 'web.container', active_state: 'active' }),
+      unidad({ name: 'web-stop.service', file_name: 'web-stop.container', active_state: 'inactive' }),
+    ])
+    // Búsqueda con fake timers (debounce)
+    escribir('web')
+    // Cambiar a timers reales para las interacciones del Select (findByText/waitFor)
+    vi.useRealTimers()
+    const tipo = screen.getByRole('combobox', { name: /tipo/i })
+    const estado = screen.getByRole('combobox', { name: /estado/i })
+    act(() => {
+      fireEvent.mouseDown(tipo)
+    })
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Contenedor (.container)'))
+    })
+    act(() => {
+      fireEvent.mouseDown(estado)
+    })
+    await act(async () => {
+      fireEvent.click(await screen.findByText('Ejecutándose (active)'))
+    })
+    vi.useFakeTimers()
+    expect(identidades(onResultados.mock.lastCall![0] as QuadletUnit[])).toEqual(['web.container'])
+  })
+})
