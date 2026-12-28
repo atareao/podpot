@@ -929,10 +929,8 @@ mod tests {
     /// inventa un directorio.
     #[test]
     fn sin_home_no_hay_directorio_de_quadlets_por_defecto() {
-        let error = Config::from_source(|clave| match clave {
-            _ => None,
-        })
-        .expect_err("sin HOME no se puede resolver el defecto");
+        let error =
+            Config::from_source(|_| None).expect_err("sin HOME no se puede resolver el defecto");
 
         assert_eq!(
             error,
