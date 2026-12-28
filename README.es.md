@@ -22,8 +22,9 @@ Lo que podpot **todavía no es**: tarjetas agrupadas por la etiqueta
 `podpot.stack`, recursos compartidos sin dueña, zona de externos, editor
 seguro, Down, Build, Update, auto-update nativo gobernado, gráficas de
 consumo, terminal ni limpieza protegida por referencias. Ese modelo está
-especificado y se construye por fases; la fase 0 (seguridad y publicación) va
-primero. Ver `plans/PLAN-032.md`.
+especificado y se construye por fases; la fase 0 (seguridad y publicación)
+está cerrada y el modelo nuevo viene después. Ver
+`plans/PLAN-032-ARCHIVED.md`.
 
 ## Avisos antes de ejecutarlo
 
@@ -43,9 +44,7 @@ primero. Ver `plans/PLAN-032.md`.
   desmarcarlo significa no entrar: concede el scope o usa lista por
   usuario. La sesión dura 7 días, con renovación deslizante en las últimas
   24 horas; cerrar sesión la invalida en el servidor mientras el proceso
-  vive. No hay roles: todos los permitidos pueden todo. La fase 0 aún no
-  está cerrada (queda el ejemplo Quadlet), así que no despliegues un
-  estado intermedio como si lo estuviera.
+  vive. No hay roles: todos los permitidos pueden todo.
 - **La superficie HTTP está endurecida.** Toda petición exige un `Host`
   permitido (`PODPOT_ALLOWED_HOSTS` o loopback); las mutaciones exigen
   la cabecera `x-podpot-request: 1`, así que los clientes API que
@@ -55,8 +54,6 @@ primero. Ver `plans/PLAN-032.md`.
   la API se acota a 1 MiB; y la salud pública solo dice estado y modo
   de autenticación. Un proxy inverso tiene que preservar el `Host`
   público, declarado en `PODPOT_ALLOWED_HOSTS`.
-- Durante la fase 0 **no hay vía de despliegue soportada** hasta que llegue el
-  ejemplo Quadlet. El desarrollo local en loopback es la vía segura.
 - **Las acciones delicadas vuelven a preguntar.** Editar o borrar una
   Quadlet y reiniciar la unidad propia declarada exigen una autenticación
   de 15 minutos o menos; si no, la API contesta `403 reauth_required` y el
@@ -78,7 +75,44 @@ primero. Ver `plans/PLAN-032.md`.
   (`PODPOT_SYSTEMD=fake`) solo existe en debug y tests; un binario release
   se niega a arrancar con él.
 
+## Despliegue
+
+La única vía documentada de despliegue es el Quadlet propio de podpot:
+[`examples/podpot.container`](examples/podpot.container). Cópialo a
+`~/.config/containers/systemd/podpot.container`, sustituye todos los
+valores de ejemplo (issuer, client ID, redirect, lista permitida, hosts),
+crea los dos secretos de Podman que monta como archivos y recarga el
+gestor de usuario:
+
+```sh
+podman secret create podpot-oidc-client-secret -
+podman secret create podpot-session-secret -
+systemctl --user daemon-reload
+systemctl --user start podpot.service
+```
+
+Dentro del contenedor podpot escucha en `0.0.0.0:8080`, así que OIDC
+completo es obligatorio aunque el ejemplo publique el puerto solo en
+`127.0.0.1` para tu proxy inverso. El proxy debe preservar el `Host`
+público declarado en `PODPOT_ALLOWED_HOSTS`; publicar en una IP de VPN es
+decisión tuya y no apaga OIDC. Fija una versión o un digest de imagen en
+producción y actualiza a mano; podpot no se autoactualiza a sí mismo. El
+socket de Podman montado equivale en la práctica a actuar como tu
+usuario rootless, y por eso la lista permitida no es opcional.
+
+¿Vienes de compose, SQLite u OIDC opcional? La guía de migración es
+[`docs/migracion-fase-0.md`](docs/migracion-fase-0.md): parar el
+despliegue viejo, fuera `DATABASE_URL`, crear los secretos, registrar el
+redirect HTTPS exacto y esperar nuevo login y cabecera CSRF en clientes
+API. La ligereza se mide y se publica, no se promete:
+[`docs/ligereza.md`](docs/ligereza.md) guarda el método y la tabla de
+línea base.
+
 ## Desarrollo
+
+El desarrollo local en loopback no necesita OIDC: `just dev` para el
+backend y `just ui-dev` para el panel. Todo lo que escuche fuera de
+loopback exige la cerradura completa descrita arriba.
 
 El `.justfile` es el punto de entrada: `just --list`. Las puertas de calidad
 replican el CI: `just check-all` para backend y frontend,

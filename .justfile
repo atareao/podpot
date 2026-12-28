@@ -74,10 +74,16 @@ justfile-check:
 justfile-fmt:
     @just --fmt
 
-# Línea base de publicación: licencia, versiones alineadas y sin ejemplos
-# inseguros. Es la misma comprobación que corre en CI y antes de release.
+# Línea base de publicación: licencia, versiones alineadas, sin ejemplos
+# inseguros y ejemplo Quadlet con la cerradura completa. Es la misma
+# comprobación que corre en CI y antes de release.
 publication-check:
     @bash scripts/check-publication.sh
+
+# Mide la ligereza de un contenedor ya desplegado (docs/ligereza.md). Sin
+# cifras inventadas: la línea base se mide en entorno real antes de release.
+measure-lightness container="podpot" seconds="60":
+    @bash scripts/measure-lightness.sh {{ container }} {{ seconds }}
 
 # ── Panel (React + Antd, en frontend/) ─────────────────────────────────────
 
@@ -138,34 +144,17 @@ dev:
 build:
     podman build --format docker -t localhost/podpot:dev .
 
-# Ejecuta la imagen en un contenedor de prueba, con los montajes del spike.
-# OJO, cerradura de exposición: dentro del contenedor se escucha en
+# Despliegue: la única vía documentada es el Quadlet propio. Esta receta ya
+# no levanta un contenedor de prueba: dentro del contenedor se escucha en
 # 0.0.0.0:8080, así que sin OIDC completo, lista permitida, hosts, redirect
 # HTTPS y secretos por archivo el proceso no arranca, aunque el puerto se
-# publique solo en el loopback del anfitrión. La receta completa de
-# despliegue llega con el ejemplo Quadlet de la fase 0.
-#
-# `--userns=keep-id` es IMPRESCINDIBLE: sin él el bus de usuario montado existe
-# pero NO responde (`Did not receive a reply`). El proceso corre con el uid del
-# host, y por eso la imagen se construye con ese uid.
-#
-# Se montan el bus de sesión (`/run/user/<uid>`), el socket de Podman rootless
-# (que queda dentro del montaje anterior) y los quadlets del usuario en su
-# MISMA ruta del host (`HOME` apunta al del host).
+# publique solo en el loopback del anfitrión. Un atajo que el propio proceso
+# rechaza solo enseña a pelear con la cerradura.
 run:
-    podman run --rm -d --name {{ name }} \
-        -p {{ port }}:8080 \
-        --userns=keep-id \
-        -v {{ runtime_dir }}:{{ runtime_dir }} \
-        -v "${HOME}/.config/containers/systemd:${HOME}/.config/containers/systemd" \
-        -e DBUS_SESSION_BUS_ADDRESS="unix:path={{ runtime_dir }}/bus" \
-        -e XDG_RUNTIME_DIR="{{ runtime_dir }}" \
-        -e BIND_ADDRESS="0.0.0.0:8080" \
-        -e PODPOT_STATIC_DIR="/app/static" \
-        -e HOME="${HOME}" \
-        -e RUST_LOG="info" \
-        localhost/podpot:dev
-    @echo "→ http://127.0.0.1:{{ port }}"
+    @echo "→ Despliegue: copia examples/podpot.container a ~/.config/containers/systemd/,"
+    @echo "  sustituye los valores de ejemplo, crea los secretos de Podman y recarga:"
+    @echo "    systemctl --user daemon-reload && systemctl --user start podpot.service"
+    @echo "  Guía: docs/migracion-fase-0.md · Desarrollo local: just dev + just ui-dev"
 
 # Sigue los logs del contenedor de prueba.
 logs:

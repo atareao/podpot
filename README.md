@@ -21,7 +21,8 @@ What podpot is **not** yet: cards grouped by the `podpot.stack` label,
 ownerless shared resources, an externals zone, a safe editor, Down, Build,
 Update, governed native auto-update, usage graphs, terminal or reference-safe
 cleanup. That model is specified and is being built in phases; phase 0
-(security and publishing) comes first. See `plans/PLAN-032.md`.
+(security and publishing) is closed, and the new model comes next. See
+`plans/PLAN-032-ARCHIVED.md`.
 
 ## Warnings before you run it
 
@@ -40,9 +41,7 @@ cleanup. That model is specified and is being built in phases; phase 0
   it means no entry — grant the scope or allowlist by user. Sessions last
   7 days, sliding-renewed in their last 24 hours; signing out invalidates
   the session server-side while the process lives. There are no roles:
-  everyone allowed can do everything. Phase 0 is not closed yet
-  (the example Quadlet is still pending), so do not deploy an
-  intermediate state as if it were.
+  everyone allowed can do everything.
 - **The HTTP surface is hardened.** Every request must carry an allowed
   `Host` (`PODPOT_ALLOWED_HOSTS` or loopback); mutations require the
   `x-podpot-request: 1` header, so API clients that mutated with only a
@@ -51,8 +50,6 @@ cleanup. That model is specified and is being built in phases; phase 0
   (HSTS only with an HTTPS redirect); API bodies are capped at 1 MiB;
   and public health reports only status and auth mode. A reverse proxy
   must preserve the public `Host`, declared in `PODPOT_ALLOWED_HOSTS`.
-- During phase 0 there is **no supported deployment path** until the example
-  Quadlet lands. Local development on loopback is the safe way to run it.
 - **Delicate actions ask again.** Editing or deleting a Quadlet and
   restarting podpot's own declared unit require an authentication no older
   than 15 minutes; otherwise the API answers `403 reauth_required` and the
@@ -75,7 +72,43 @@ cleanup. That model is specified and is being built in phases; phase 0
   backend (`PODPOT_SYSTEMD=fake`) exists only in debug builds and tests;
   a release binary refuses to start with it.
 
+## Deployment
+
+The only documented deployment path is podpot's own Quadlet:
+[`examples/podpot.container`](examples/podpot.container). Copy it to
+`~/.config/containers/systemd/podpot.container`, replace every example
+value (issuer, client ID, redirect, allowlist, hosts), create the two
+Podman secrets it mounts as files, and reload the user manager:
+
+```sh
+podman secret create podpot-oidc-client-secret -
+podman secret create podpot-session-secret -
+systemctl --user daemon-reload
+systemctl --user start podpot.service
+```
+
+Inside the container podpot listens on `0.0.0.0:8080`, so complete OIDC
+is mandatory even though the example publishes the port only on
+`127.0.0.1` for your reverse proxy. The proxy must preserve the public
+`Host` declared in `PODPOT_ALLOWED_HOSTS`; publishing on a VPN address
+instead is your call and does not turn OIDC off. Pin an image version or
+digest in production and update by hand; podpot does not auto-update
+itself. The mounted Podman socket amounts in practice to acting as your
+rootless user, which is exactly why the allowlist is not optional.
+
+Coming from compose, SQLite or optional OIDC? The migration guide is
+[`docs/migracion-fase-0.md`](docs/migracion-fase-0.md) (Spanish): stop the
+old deployment, drop `DATABASE_URL`, create the secrets, register the
+exact HTTPS redirect and expect a fresh login and the CSRF header in API
+clients. Lightness is measured and published, never promised:
+[`docs/ligereza.md`](docs/ligereza.md) (Spanish) holds the method and the
+baseline table.
+
 ## Development
+
+Local development on loopback needs no OIDC: `just dev` for the backend
+and `just ui-dev` for the panel. Anything listening beyond loopback
+requires the full lock described above.
 
 The `.justfile` is the entry point: `just --list`. Quality gates mirror CI:
 `just check-all` for backend and frontend, `just publication-check` for the
