@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Alert, App, Button, Card, Space, Spin, Typography } from 'antd'
 import { TablaDeUnidades } from '../components/TablaDeUnidades/TablaDeUnidades'
 import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPanel'
@@ -20,6 +20,9 @@ import {
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
 import type { TrabajosEnCurso } from '../hooks/useTrabajosEnVivo'
 import { mensajeDeError } from '../api/errores'
+import { esErrorDeReautenticacion } from '../api/envelope'
+import { irAReautenticar } from '../api/sesion'
+import { borrarBorrador, guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
 import { VERBOS } from '../acciones'
 import {
   ACCIONABLES_PARA_START,
@@ -93,6 +96,11 @@ function completarConDefinicion(
  * desenlaces avisan igual que la creación: `error.message` al fallar, refresco
  * al acertar.
  *
+ * Editar, borrar y reiniciar la unidad propia son delicados: un
+ * `reauth_required` salta a reautenticarse con retorno local —con el
+ * borrador del formulario en `sessionStorage` si se estaba editando— y al
+ * volver nada se reejecuta solo: se confirma de nuevo.
+ *
  * Mientras haya **cualquier** operación sobre una unidad en vuelo —acción,
  * lectura de la definición, guardado de la edición o borrado— sus botones de
  * fila se deshabilitan, para no encadenar una operación destructiva sobre una
@@ -118,6 +126,15 @@ export default function Unidades() {
   const verificacion = useVerificarQuadlet()
   const borrado = useBorrarQuadlet()
   const [enEdicion, setEnEdicion] = useState<QuadletUnit | null>(null)
+  // Borrador restaurado tras reautenticarse editando: manda sobre los
+  // valores leídos al precargar el formulario de esa misma Quadlet.
+  const [borrador, setBorrador] = useState<{
+    file_name: string
+    valores: PeticionDeCreacion
+  } | null>(null)
+  // El retorno de la reautenticación se procesa una sola vez, cuando el
+  // listado ya cargó: los refrescos en vivo no deben reabrir la edición.
+  const [retornoProcesado, setRetornoProcesado] = useState(false)
   // Unidades y acción de una operación masiva en vuelo: bloquea los controles
   // del stack y añade el aviso de progreso mientras llegan las peticiones.
   const [enLote, setEnLote] = useState<{
@@ -140,6 +157,51 @@ export default function Unidades() {
   // formulario: precargarlo a medias sería enseñar valores que no son.
   const lectura = useDetalleDeQuadlet(enEdicion?.file_name ?? null)
   const inspeccion = useDetalleDeQuadlet(enInspeccion?.file_name ?? null)
+
+  /**
+   * Vuelta de una reautenticación delicada. Con `?editar=<fichero>` se
+   * reabre la edición de esa Quadlet con el borrador restaurado; con
+   * `?reautenticado=1` se avisa de que hay que confirmar de nuevo. La
+   * acción delicada **nunca** se reejecuta sola.
+   */
+  // Abrir la edición es estado derivado de la vuelta y del listado: se
+  // ajusta durante el render —el patrón de React para «ajustar estado
+  // cuando cambia una prop», como en `useRegistrosDeUnidad`— en vez de en
+  // un efecto, que provocaría renders en cascada.
+  if (!retornoProcesado && unidades.data !== undefined) {
+    setRetornoProcesado(true)
+    const editar = new URLSearchParams(window.location.search).get('editar')
+    if (editar !== null) {
+      const unidad = unidades.data.find((candidata) => candidata.file_name === editar)
+      if (unidad !== undefined) {
+        const valores = leerBorrador(editar)
+        if (valores !== null) setBorrador({ file_name: editar, valores })
+        setEnEdicion(unidad)
+      }
+    }
+  }
+
+  // El aviso y la limpieza de la URL sí son efectos: corren una vez al
+  // cargar el listado y la URL limpia impide repetirlos en refrescos.
+  useEffect(() => {
+    if (unidades.data === undefined) return
+    const parametros = new URLSearchParams(window.location.search)
+    const editar = parametros.get('editar')
+    if (editar === null && parametros.get('reautenticado') === null) return
+    window.history.replaceState(null, '', window.location.pathname)
+    const reabreEdicion =
+      editar !== null &&
+      unidades.data.some((candidata) => candidata.file_name === editar)
+    avisar(
+      'success',
+      reabreEdicion
+        ? 'Reautenticación completada: revisa el borrador y guarda de nuevo.'
+        : 'Reautenticación completada: confirma de nuevo la acción delicada.',
+    )
+    // `avisar` se recrea en cada render; el efecto solo debe correr al
+    // cargar el listado, y la URL limpia impide repetirlo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unidades.data])
 
   /**
    * Unidad con alguna operación en vuelo, si la hay. Se deriva —nunca se
@@ -176,6 +238,12 @@ export default function Unidades() {
       const resultado = await accion.mutateAsync({ name: unidad.name, accion: tipo })
       avisar('success', `Quadlet «${identidadDe(unidad)}» ${VERBOS[tipo]} (${resultado.active_state}).`)
     } catch (error) {
+      // Reiniciar la unidad propia sin ventana reciente: a reautenticarse
+      // y a confirmar de nuevo al volver, sin reejecutar nada solo.
+      if (esErrorDeReautenticacion(error)) {
+        irAReautenticar('/?reautenticado=1')
+        return
+      }
       avisar('error', mensajeDeError(error))
     }
   }
@@ -190,7 +258,10 @@ export default function Unidades() {
     tipo: 'start' | 'stop',
   ): Promise<void> => {
     const destino = tipo === 'start' ? ACCIONABLES_PARA_START : ACCIONABLES_PARA_STOP
-    const objetivo = unidades.filter((unidad) => destino.has(unidad.active_state))
+    const objetivo = unidades.filter(
+      (unidad) =>
+        destino.has(unidad.active_state) && !(tipo === 'stop' && unidad.protected),
+    )
     if (objetivo.length === 0) return
 
     setEnLote({ unidades: objetivo.map((unidad) => unidad.name), accion: tipo })
@@ -239,9 +310,19 @@ export default function Unidades() {
         datos: completarConDefinicion(peticion, lectura.data),
       })
       avisar('success', `Quadlet «${identidadDe(enEdicion)}» editada.`)
+      borrarBorrador()
+      setBorrador(null)
       setEnEdicion(null)
       return true
     } catch (error) {
+      // Sin ventana reciente: el borrador se guarda solo para este salto
+      // y se restaura al volver a esta misma Quadlet. Guardar no se
+      // reejecuta solo: se revisa y se guarda de nuevo.
+      if (esErrorDeReautenticacion(error)) {
+        guardarBorrador(enEdicion.file_name, peticion)
+        irAReautenticar(`/?editar=${encodeURIComponent(enEdicion.file_name)}`)
+        return false
+      }
       // Sin salir de la edición: lo escrito se conserva para corregirlo.
       avisar('error', mensajeDeError(error))
       return false
@@ -266,6 +347,12 @@ export default function Unidades() {
       // Si se estaba editando esa misma quadlet, el formulario ya no tiene sentido.
       setEnEdicion((actual) => (actual?.file_name === unidad.file_name ? null : actual))
     } catch (error) {
+      // Sin ventana reciente: a reautenticarse y a confirmar el borrado de
+      // nuevo al volver. El borrado no se reejecuta solo.
+      if (esErrorDeReautenticacion(error)) {
+        irAReautenticar('/?reautenticado=1')
+        return
+      }
       avisar('error', mensajeDeError(error))
     } finally {
       setEnBorrado(null)
@@ -316,10 +403,22 @@ export default function Unidades() {
               // El remontaje por fichero es lo que recarga los valores iniciales al
               // cambiar de quadlet editada: `initialValues` solo se lee al montar.
               key={enEdicion.file_name}
-              valoresIniciales={valoresDeEdicion(lectura.data)}
+              valoresIniciales={
+                borrador !== null && borrador.file_name === enEdicion.file_name
+                  ? {
+                      kind: borrador.valores.kind,
+                      name: borrador.valores.name,
+                      image: borrador.valores.image,
+                    }
+                  : valoresDeEdicion(lectura.data)
+              }
               etiquetaDeEnvio="Guardar"
               identidadFija
-              alCancelar={() => setEnEdicion(null)}
+              alCancelar={() => {
+                borrarBorrador()
+                setBorrador(null)
+                setEnEdicion(null)
+              }}
               onCrear={alGuardarEdicion}
               creando={edicion.isPending}
             />

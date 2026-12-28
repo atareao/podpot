@@ -7,6 +7,8 @@ import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { ErrorDeApi } from '../api/envelope'
 import { accionDeUnidad, listarUnidades } from '../api/units'
 import { borrarQuadlet, crearQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
+import { irAReautenticar } from '../api/sesion'
+import { guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
 import type { QuadletAfectada, QuadletDetalle } from '../types/api'
 import Unidades from './unidades'
 
@@ -21,6 +23,12 @@ vi.mock('../api/quadlets', () => ({
   editarQuadlet: vi.fn(),
   borrarQuadlet: vi.fn(),
   obtenerQuadlet: vi.fn(),
+}))
+
+// El salto a reautenticarse es una navegación: se dobla para medir el
+// retorno pedido sin salir de la página de prueba.
+vi.mock('../api/sesion', () => ({
+  irAReautenticar: vi.fn(),
 }))
 
 function montar() {
@@ -51,6 +59,8 @@ function diferido<T>() {
 beforeEach(() => {
   vi.resetAllMocks()
   EventSourceFalso.reset()
+  sessionStorage.clear()
+  window.history.replaceState(null, '', '/')
 })
 
 describe('pantalla de quadlets', () => {
@@ -871,5 +881,105 @@ describe('acciones masivas por stack', () => {
       'aria-label',
       'Stack db: 1 de 1 elementos en marcha, estado correcto',
     )
+  })
+
+  it('guardar con reauth_required guarda el borrador y salta a reautenticarse', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(listarUnidades).mockResolvedValue([
+      unidad({ name: 'web.service', unit_file_state: 'generated' }),
+    ])
+    vi.mocked(obtenerQuadlet).mockResolvedValue({
+      name: 'web',
+      kind: 'container',
+      image: 'docker.io/library/nginx',
+    })
+    vi.mocked(editarQuadlet).mockRejectedValue(
+      new ErrorDeApi(403, 'reauth_required', 'hace más de 15 minutos'),
+    )
+
+    montar()
+
+    await usuario.click(await screen.findByRole('button', { name: 'Editar web.container' }))
+    const imagen = await screen.findByLabelText('Imagen')
+    await usuario.clear(imagen)
+    await usuario.type(imagen, 'nginx:borrador')
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(irAReautenticar)).toHaveBeenCalledWith('/?editar=web.container'),
+    )
+    expect(leerBorrador('web.container')).toEqual({
+      name: 'web',
+      kind: 'container',
+      image: 'nginx:borrador',
+    })
+    expect(vi.mocked(editarQuadlet)).toHaveBeenCalledTimes(1)
+  })
+
+  it('al volver de reautenticarse restaura el borrador y no guarda solo', async () => {
+    guardarBorrador('web.container', {
+      name: 'web',
+      kind: 'container',
+      image: 'nginx:borrador',
+    })
+    window.history.replaceState(null, '', '/?editar=web.container')
+    vi.mocked(listarUnidades).mockResolvedValue([
+      unidad({ name: 'web.service', unit_file_state: 'generated' }),
+    ])
+    vi.mocked(obtenerQuadlet).mockResolvedValue({
+      name: 'web',
+      kind: 'container',
+      image: 'docker.io/library/nginx',
+    })
+
+    montar()
+
+    // Se espera al formulario de edición —su botón es Guardar—, no a la
+    // etiqueta Imagen: la del formulario de creación ya está en pantalla al
+    // montar, y capturar ese nodo dejaría la aserción mirando un campo
+    // desmontado en cuanto la vuelta abre la edición.
+    expect(await screen.findByRole('button', { name: 'Guardar' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Imagen')).toHaveValue('nginx:borrador')
+    expect(
+      await screen.findByText(/revisa el borrador y guarda de nuevo/i),
+    ).toBeInTheDocument()
+    expect(vi.mocked(editarQuadlet)).not.toHaveBeenCalled()
+    expect(window.location.search).toBe('')
+  })
+
+  it('borrar con reauth_required salta a reautenticarse y no reejecuta el borrado', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(listarUnidades).mockResolvedValue([
+      unidad({ name: 'web.service', unit_file_state: 'generated' }),
+    ])
+    vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
+    vi.mocked(borrarQuadlet).mockRejectedValue(
+      new ErrorDeApi(403, 'reauth_required', 'hace más de 15 minutos'),
+    )
+
+    montar()
+
+    await usuario.click(await screen.findByRole('button', { name: 'Borrar web.container' }))
+    await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(irAReautenticar)).toHaveBeenCalledWith('/?reautenticado=1'),
+    )
+    expect(vi.mocked(borrarQuadlet)).toHaveBeenCalledTimes(1)
+  })
+
+  it('al volver reautenticado avisa de confirmar de nuevo y no borra solo', async () => {
+    window.history.replaceState(null, '', '/?reautenticado=1')
+    vi.mocked(listarUnidades).mockResolvedValue([
+      unidad({ name: 'web.service', unit_file_state: 'generated' }),
+    ])
+
+    montar()
+
+    expect(
+      await screen.findByText(/confirma de nuevo la acción delicada/i),
+    ).toBeInTheDocument()
+    expect(vi.mocked(borrarQuadlet)).not.toHaveBeenCalled()
+    expect(window.location.search).toBe('')
   })
 })

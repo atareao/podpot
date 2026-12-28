@@ -47,6 +47,12 @@ export interface QuadletUnit {
    * unidad ni desde el `file_name`.
    */
   stack: string
+  /**
+   * Si es la unidad propia declarada de podpot: el panel la marca
+   * protegida y deshabilita parar, editar y borrar. La guarda de verdad
+   * vive en la API; esto es solo presentación.
+   */
+  protected: boolean
 }
 
 /** Tipos de quadlet que el panel puede crear. `.desktop` queda excluida. */

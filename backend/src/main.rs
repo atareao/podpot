@@ -14,6 +14,7 @@ use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
 use podpot::registros::podman::PodmanRegistros;
 use podpot::state::{AppState, CAPACIDAD_DE_EVENTOS};
 use podpot::systemd::dbus::DbusSystemdClient;
+#[cfg(debug_assertions)]
 use podpot::systemd::fake::FakeSystemd;
 use podpot::systemd::{ProgresoDeTrabajos, SystemdClient, SystemdError, UnitWatcher};
 use podpot::{fanout, server};
@@ -145,6 +146,10 @@ async fn cliente_de_systemd(
     SystemdError,
 > {
     match backend {
+        // En release la configuración ya rechazó `fake` al arrancar y el
+        // módulo ni compila: este brazo solo existe en debug, que es donde
+        // el doble tiene sentido.
+        #[cfg(debug_assertions)]
         SystemdBackend::Fake => {
             let doble = Arc::new(FakeSystemd::demo());
             let cliente: Arc<dyn SystemdClient> = doble.clone();
@@ -153,6 +158,12 @@ async fn cliente_de_systemd(
 
             Ok((cliente, vigilante, trabajos))
         }
+        #[cfg(not(debug_assertions))]
+        SystemdBackend::Fake => Err(SystemdError::Transport {
+            causa: Box::new(std::io::Error::other(
+                "el backend fake no existe en release",
+            )),
+        }),
         SystemdBackend::Dbus => {
             let real = Arc::new(DbusSystemdClient::connect_user().await?);
             let cliente: Arc<dyn SystemdClient> = real.clone();

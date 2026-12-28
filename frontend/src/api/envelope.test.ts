@@ -3,6 +3,7 @@ import {
   ErrorDeProtocolo,
   SIN_ACCESO,
   SIN_SESION,
+  esErrorDeReautenticacion,
   esErrorDeSesion,
   esErrorSinAcceso,
 } from './envelope'
@@ -51,5 +52,22 @@ describe('esErrorSinAcceso', () => {
 
   it('SIN_ACCESO es 403', () => {
     expect(SIN_ACCESO).toBe(403)
+  })
+})
+
+describe('esErrorDeReautenticacion', () => {
+  it('un 403 reauth_required pide reautenticarse', () => {
+    expect(
+      esErrorDeReautenticacion(new ErrorDeApi(403, 'reauth_required', 'reautentícate')),
+    ).toBe(true)
+  })
+
+  it('no se confunde con sesión perdida ni con acceso denegado', () => {
+    const reauth = new ErrorDeApi(403, 'reauth_required', 'reautentícate')
+    expect(esErrorDeSesion(reauth)).toBe(false)
+    expect(esErrorSinAcceso(reauth)).toBe(false)
+    expect(esErrorDeReautenticacion(new ErrorDeApi(403, 'forbidden', 'sin acceso'))).toBe(false)
+    expect(esErrorDeReautenticacion(new ErrorDeApi(401, 'unauthorized', 'sin sesión'))).toBe(false)
+    expect(esErrorDeReautenticacion(null)).toBe(false)
   })
 })

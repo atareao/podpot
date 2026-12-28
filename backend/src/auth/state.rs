@@ -26,17 +26,59 @@ use crate::secret::SecretString;
 /// pasar un `state` de hace horas.
 pub const STATE_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// Un login en curso: el `nonce` emitido y el instante en que se emitió.
+/// Un login en curso: el `nonce` emitido, a dónde volver y qué se espera.
 ///
 /// El `nonce` se guarda **junto** al `state` y no en un mapa aparte: el callback
 /// lo compara con el del ID token al verificar, y con la asociación hecha
-/// —`state → (nonce, instante)`— esa comparación no depende de nada más.
+/// —`state → pendiente`— esa comparación no depende de nada más. El resto
+/// es lo que el callback de step-up necesita para no fiarse de lo que
+/// vuelva: el destino local ya validado, si era reautenticación, cuándo se
+/// pidió y qué sesión había al pedirlo.
 #[derive(Debug, Clone)]
 pub struct PendingLogin {
     /// `nonce` que viajó en la petición de autorización.
     pub nonce: String,
     /// Instante de emisión, para aplicar el TTL.
     pub issued_at: Instant,
+    /// Emisión en segundos desde la época, para juzgar si el `auth_time`
+    /// del step-up ocurrió para este login y no antes.
+    pub emitido_en: u64,
+    /// Ruta local a la que volver tras el callback, ya validada.
+    pub destino: String,
+    /// Si este login es una reautenticación delicada (step-up).
+    pub reauth: bool,
+    /// `sub` de la sesión que había al pedir el login, si había una válida.
+    ///
+    /// En un step-up el callback exige el mismo: otro usuario no sustituye
+    /// la sesión en silencio.
+    pub sub_esperado: Option<String>,
+    /// `jti` de esa sesión, para conservarlo al reemitir tras el step-up.
+    pub jti_esperado: Option<String>,
+}
+
+impl PendingLogin {
+    /// Un login recién pedido, con su destino ya validado por quien llama.
+    pub fn nuevo(
+        nonce: String,
+        destino: String,
+        reauth: bool,
+        sesion_esperada: Option<(String, Option<String>)>,
+    ) -> Self {
+        let (sub_esperado, jti_esperado) = match sesion_esperada {
+            Some((sub, jti)) => (Some(sub), jti),
+            None => (None, None),
+        };
+
+        Self {
+            nonce,
+            issued_at: Instant::now(),
+            emitido_en: jsonwebtoken::get_current_timestamp(),
+            destino,
+            reauth,
+            sub_esperado,
+            jti_esperado,
+        }
+    }
 }
 
 impl PendingLogin {
@@ -166,25 +208,19 @@ impl AuthState {
         }
     }
 
-    /// Registra un `state` emitido junto a su `nonce` y su marca de tiempo.
+    /// Registra un `state` emitido junto a su login pendiente.
     ///
     /// Purga las entradas caducadas **al insertar**: sin esto el mapa crecería
     /// con cada login que nadie termina —un `state` que caduca sin consumirse— y
     /// el proceso acabaría guardando la memoria de intentos abandonados. La
     /// purga acota el mapa a la ventana del TTL; no le pone un tope duro, que la
     /// spec no exige.
-    pub async fn registrar_login(&self, state: &str, nonce: &str) {
+    pub async fn registrar_login(&self, state: &str, pendiente: PendingLogin) {
         let ahora = Instant::now();
         let mut logins = self.logins.lock().await;
 
         logins.retain(|_, pendiente| !pendiente.expirado_en(ahora));
-        logins.insert(
-            state.to_owned(),
-            PendingLogin {
-                nonce: nonce.to_owned(),
-                issued_at: ahora,
-            },
-        );
+        logins.insert(state.to_owned(), pendiente);
     }
 
     /// Consume un `state`: lo extrae del mapa y lo descarta una sola vez.
@@ -414,7 +450,10 @@ mod tests {
     async fn un_state_ya_gastado_se_rechaza_como_reutilizado() {
         let estado = estado();
         estado
-            .registrar_login("state-de-un-login", "nonce-de-un-login")
+            .registrar_login(
+                "state-de-un-login",
+                PendingLogin::nuevo("nonce-de-un-login".to_owned(), "/".to_owned(), false, None),
+            )
             .await;
 
         let primero = estado
@@ -447,6 +486,11 @@ mod tests {
             PendingLogin {
                 nonce: "nonce-viejo".to_owned(),
                 issued_at: Instant::now() - STATE_TTL - Duration::from_secs(1),
+                emitido_en: 0,
+                destino: "/".to_owned(),
+                reauth: false,
+                sub_esperado: None,
+                jti_esperado: None,
             },
         );
 

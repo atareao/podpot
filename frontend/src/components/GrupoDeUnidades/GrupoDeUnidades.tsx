@@ -74,7 +74,11 @@ export function GrupoDeUnidades({
   const puedeArrancar = unidades.some((unidad) =>
     ACCIONABLES_PARA_START.has(unidad.active_state),
   )
-  const puedeParar = unidades.some((unidad) => ACCIONABLES_PARA_STOP.has(unidad.active_state))
+  // La unidad propia protegida no cuenta para «Parar todo»: ni el botón se
+  // habilita solo por ella ni el lote la incluye.
+  const puedeParar = unidades.some(
+    (unidad) => !unidad.protected && ACCIONABLES_PARA_STOP.has(unidad.active_state),
+  )
   const operando =
     unidades.some((unidad) => unidad.name === enCurso) ||
     unidades.some((unidad) => (progresoPorUnidad[unidad.name] ?? []).length > 0)
@@ -181,6 +185,9 @@ export function GrupoDeUnidades({
 
                 <div className="podpot-tarjeta__estado">
                   <EstadoDeUnidad estado={unidad.active_state} />
+                  {unidad.protected && (
+                    <Tag color="gold">Unidad de podpot · protegida</Tag>
+                  )}
                 </div>
 
                 <dl className="podpot-tarjeta__datos">
@@ -220,31 +227,59 @@ export function GrupoDeUnidades({
                       {iconoArrancar}
                     </Button>
                   </Tooltip>
-                  <Tooltip title={etiquetaDeAccion('stop')}>
+                  <Tooltip
+                    title={
+                      unidad.protected
+                        ? 'La unidad de podpot no se puede parar desde el panel'
+                        : etiquetaDeAccion('stop')
+                    }
+                  >
                     <Button
                       size="small"
                       aria-label={parar(identidad)}
-                      disabled={bloqueada || PARADOS.has(unidad.active_state)}
+                      disabled={bloqueada || unidad.protected || PARADOS.has(unidad.active_state)}
                       onClick={() => onAccion?.(unidad, 'stop')}
                     >
                       {iconoParar}
                     </Button>
                   </Tooltip>
-                  <Tooltip title={etiquetaDeAccion('restart')}>
-                    <Button
-                      size="small"
-                      aria-label={reiniciar(identidad)}
-                      disabled={bloqueada}
-                      onClick={() => onAccion?.(unidad, 'restart')}
+                  {unidad.protected ? (
+                    <Popconfirm
+                      title={`¿Reiniciar la unidad de podpot «${identidad}»?`}
+                      description="El panel se cortará mientras podpot reinicia y volverá solo. Pedirá reautenticación si hace más de 15 minutos."
+                      okText="Sí, reiniciar"
+                      cancelText="Cancelar"
+                      onConfirm={() => onAccion?.(unidad, 'restart')}
                     >
-                      {iconoReiniciar}
-                    </Button>
-                  </Tooltip>
-                  <Tooltip title={etiquetaDeAccion('edit')}>
+                      <Tooltip title={etiquetaDeAccion('restart')}>
+                        <Button size="small" aria-label={reiniciar(identidad)} disabled={bloqueada}>
+                          {iconoReiniciar}
+                        </Button>
+                      </Tooltip>
+                    </Popconfirm>
+                  ) : (
+                    <Tooltip title={etiquetaDeAccion('restart')}>
+                      <Button
+                        size="small"
+                        aria-label={reiniciar(identidad)}
+                        disabled={bloqueada}
+                        onClick={() => onAccion?.(unidad, 'restart')}
+                      >
+                        {iconoReiniciar}
+                      </Button>
+                    </Tooltip>
+                  )}
+                  <Tooltip
+                    title={
+                      unidad.protected
+                        ? 'La Quadlet de podpot no se edita desde el panel'
+                        : etiquetaDeAccion('edit')
+                    }
+                  >
                     <Button
                       size="small"
                       aria-label={editar(identidad)}
-                      disabled={bloqueada}
+                      disabled={bloqueada || unidad.protected}
                       onClick={() => onEditar?.(unidad)}
                     >
                       {iconoEditar}
@@ -268,8 +303,19 @@ export function GrupoDeUnidades({
                     okButtonProps={{ danger: true }}
                     onConfirm={() => onBorrar?.(unidad)}
                   >
-                    <Tooltip title={etiquetaDeAccion('borrar')}>
-                      <Button size="small" danger aria-label={borrar(identidad)} disabled={bloqueada}>
+                    <Tooltip
+                      title={
+                        unidad.protected
+                          ? 'La Quadlet de podpot no se borra desde el panel'
+                          : etiquetaDeAccion('borrar')
+                      }
+                    >
+                      <Button
+                        size="small"
+                        danger
+                        aria-label={borrar(identidad)}
+                        disabled={bloqueada || unidad.protected}
+                      >
                         {iconoBorrar}
                       </Button>
                     </Tooltip>

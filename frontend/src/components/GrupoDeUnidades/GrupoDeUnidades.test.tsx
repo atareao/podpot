@@ -280,4 +280,51 @@ describe('GrupoDeUnidades — cabecera de stack', () => {
     )
     expect(screen.getByText('(0/5)')).toBeInTheDocument()
   })
+
+  it('la unidad protegida se marca y no se puede parar, editar ni borrar', async () => {
+    const usuario = userEvent.setup()
+    const { onAccion } = montar([
+      unidad({
+        name: 'podpot.service',
+        file_name: 'podpot.container',
+        stack: 'podpot',
+        protected: true,
+      }),
+    ])
+
+    expect(screen.getByText(/Unidad de podpot · protegida/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Parar podpot.container' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Editar podpot.container' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Borrar podpot.container' })).toBeDisabled()
+
+    // Reiniciar pide confirmación avisando del corte del panel, y solo
+    // entonces acciona.
+    await usuario.click(screen.getByRole('button', { name: 'Reiniciar podpot.container' }))
+    expect(await screen.findByText(/El panel se cortará/)).toBeInTheDocument()
+    expect(onAccion).not.toHaveBeenCalled()
+    await usuario.click(screen.getByRole('button', { name: 'Sí, reiniciar' }))
+    expect(onAccion).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'podpot.service' }),
+      'restart',
+    )
+  })
+
+  it('«Parar todo» no se habilita solo por la unidad protegida', () => {
+    render(
+      <GrupoDeUnidades
+        stack="podpot"
+        unidades={[
+          unidad({
+            name: 'podpot.service',
+            file_name: 'podpot.container',
+            stack: 'podpot',
+            protected: true,
+          }),
+        ]}
+        onAccionEnLote={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: 'Parar todo en el stack podpot' })).toBeDisabled()
+  })
 })

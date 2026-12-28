@@ -1,4 +1,4 @@
-import { cerrarLaSesion, obtenerSalud, obtenerSesion } from './sesion'
+import { cerrarLaSesion, obtenerSalud, obtenerSesion, urlDeReautenticacion } from './sesion'
 
 function respuesta(cuerpo: unknown, status = 200): Response {
   return {
@@ -54,5 +54,13 @@ describe('api de sesión', () => {
     expect(url).toBe('/api/v1/auth/logout')
     expect(init.method).toBe('POST')
     expect(init.headers).toMatchObject({ 'x-podpot-request': '1' })
+  })
+  it('urlDeReautenticacion lleva reauth y el retorno local codificado', () => {
+    expect(urlDeReautenticacion('/?editar=web.container')).toBe(
+      '/api/v1/auth/login?reauth=1&return_to=%2F%3Feditar%3Dweb.container',
+    )
+    expect(urlDeReautenticacion('/?reautenticado=1')).toBe(
+      '/api/v1/auth/login?reauth=1&return_to=%2F%3Freautenticado%3D1',
+    )
   })
 })

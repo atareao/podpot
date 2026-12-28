@@ -41,8 +41,8 @@ cleanup. That model is specified and is being built in phases; phase 0
   7 days, sliding-renewed in their last 24 hours; signing out invalidates
   the session server-side while the process lives. There are no roles:
   everyone allowed can do everything. Phase 0 is not closed yet
-  (step-up reauthentication and the example Quadlet are still pending),
-  so do not deploy an intermediate state as if it were.
+  (the example Quadlet is still pending), so do not deploy an
+  intermediate state as if it were.
 - **The HTTP surface is hardened.** Every request must carry an allowed
   `Host` (`PODPOT_ALLOWED_HOSTS` or loopback); mutations require the
   `x-podpot-request: 1` header, so API clients that mutated with only a
@@ -53,11 +53,27 @@ cleanup. That model is specified and is being built in phases; phase 0
   must preserve the public `Host`, declared in `PODPOT_ALLOWED_HOSTS`.
 - During phase 0 there is **no supported deployment path** until the example
   Quadlet lands. Local development on loopback is the safe way to run it.
-- Editing from the typed form can drop keys the form does not model, until the
-  guard planned in phase 0 lands. Do not edit files with keys outside the form
-  from the panel yet.
-- Podpot does not fully recognise itself yet: do not stop or delete its own
-  unit from the panel.
+- **Delicate actions ask again.** Editing or deleting a Quadlet and
+  restarting podpot's own declared unit require an authentication no older
+  than 15 minutes; otherwise the API answers `403 reauth_required` and the
+  panel sends you through step-up reauthentication (`prompt=login`,
+  `max_age=0`) with a validated local return. The action is never replayed
+  automatically: you confirm it again. Creating, starting, stopping and
+  restarting ordinary units do not ask.
+- **The typed form no longer drops keys silently.** If the current file
+  differs from the canonical render of the modelled fields —comments,
+  unknown keys, foreign sections, non-canonical formatting— editing is
+  blocked with `409 unmodelled_content` and the file is left untouched.
+  Edit such files outside the panel until the safe editor lands.
+- **Declare podpot's own identity** with both `PODPOT_SELF_UNIT` and
+  `PODPOT_SELF_QUADLET` (declaring only one is a startup error). Its unit
+  cannot be stopped and its Quadlet cannot be edited or deleted from the
+  panel (`403 protected_unit`); restarting it asks for step-up. Without a
+  declaration podpot does not guess by name.
+- Actions and logs only work on recognised Quadlets: anything else is
+  `404 unit_not_found`, even if systemd knows the unit. The fake systemd
+  backend (`PODPOT_SYSTEMD=fake`) exists only in debug builds and tests;
+  a release binary refuses to start with it.
 
 ## Development
 

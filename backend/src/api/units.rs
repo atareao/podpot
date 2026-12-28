@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use crate::api::registrar_accion;
 use crate::api::response::ApiResponse;
-use crate::auth::middleware::SessionIdentity;
+use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::error::AppError;
 use crate::quadlet::QuadletKind;
 use crate::quadlet::groups::load_groups_para;
@@ -49,13 +49,17 @@ pub struct UnitSummary {
     /// `kind` cuando concuerdan, con el nombre de la unidad como fallback. No
     /// depende del estado en vivo.
     stack: String,
+    /// Si es la unidad propia declarada: el panel la marca protegida y
+    /// deshabilita parar, editar y borrar. La guarda de verdad vive en la
+    /// API; esto es solo presentación.
+    protected: bool,
 }
 
 impl From<UnitStatus> for UnitSummary {
-    /// Recorta el estado del dominio a lo que se publica: sin grupos es el
-    /// mismo mapper, con el mapa vacío.
+    /// Recorta el estado del dominio a lo que se publica: sin grupos ni
+    /// identidad propia es el mismo mapper, con el mapa vacío.
     fn from(estado: UnitStatus) -> Self {
-        from_con_grupos(estado, &HashMap::new())
+        from_con_grupos(estado, &HashMap::new(), None)
     }
 }
 
@@ -64,7 +68,11 @@ impl From<UnitStatus> for UnitSummary {
 /// Una unidad sin procedencia no es una quadlet, pero si llega aquí se publica
 /// con `file_name` vacío y se avisa: un `debug_assert!` haría panificar el
 /// servidor por un dato que systemd puede cambiar sin avisar.
-pub(crate) fn from_con_grupos(estado: UnitStatus, grupos: &HashMap<String, String>) -> UnitSummary {
+pub(crate) fn from_con_grupos(
+    estado: UnitStatus,
+    grupos: &HashMap<String, String>,
+    unidad_propia: Option<&str>,
+) -> UnitSummary {
     let (file_name, kind, stack) = match estado.file_name() {
         Some(nombre) => {
             // El tipo sale de la extensión del nombre de fichero, y sólo de ella:
@@ -88,6 +96,8 @@ pub(crate) fn from_con_grupos(estado: UnitStatus, grupos: &HashMap<String, Strin
         }
     };
 
+    let protected = unidad_propia == Some(estado.name.as_str());
+
     UnitSummary {
         name: estado.name,
         active_state: estado.active_state,
@@ -96,6 +106,7 @@ pub(crate) fn from_con_grupos(estado: UnitStatus, grupos: &HashMap<String, Strin
         file_name,
         kind,
         stack,
+        protected,
     }
 }
 
@@ -109,10 +120,16 @@ pub async fn listar(
     let unidades = state.systemd.quadlets().await?;
     let grupos = load_groups_para(&unidades, &state.config);
 
+    let unidad_propia = state
+        .config
+        .identidad_propia
+        .as_ref()
+        .map(|propia| propia.unit.as_str());
+
     Ok(ApiResponse::new(
         unidades
             .into_iter()
-            .map(|u| from_con_grupos(u, &grupos))
+            .map(|u| from_con_grupos(u, &grupos, unidad_propia))
             .collect(),
     ))
 }
@@ -141,6 +158,10 @@ impl From<UnitStatus> for UnitActionOutcome {
 
 /// `POST /api/v1/units/{name}/{action}` — arranca, para o reinicia una unidad.
 ///
+/// Solo sobre Quadlets reconocidas (`unit_not_found` si no, sin llamar a
+/// systemd). La unidad propia declarada no se puede parar
+/// (`protected_unit`) y reiniciarla exige autenticación reciente.
+///
 /// El orden de las comprobaciones es el de la petición: primero el nombre —que
 /// tiene que ser un nombre de unidad, o es un `400`— y después la acción. Una
 /// acción que no existe no es una entrada mal formada sino una ruta que no está,
@@ -158,6 +179,31 @@ pub async fn accionar(
             "la acción `{accion}` no existe: se esperaba `start`, `stop` o `restart`"
         ))
     })?;
+
+    // Guardas de la unidad propia declarada, antes de tocar systemd:
+    // pararla está bloqueado ni reautenticando, y reiniciarla es delicado
+    // —autenticación reciente o `reauth_required`—. Arrancarla es
+    // ordinario. Sin declaración no se adivina por nombre.
+    if state.config.es_unidad_propia(unidad.as_str()) {
+        let guarda = match accion {
+            UnitAction::Stop => Err(AppError::ProtectedUnit(
+                "esta es la unidad de podpot y no se puede parar desde el panel".to_owned(),
+            )),
+            UnitAction::Restart => {
+                exigir_autenticacion_reciente(identidad.as_ref().map(|Extension(i)| i))
+            }
+            UnitAction::Start => Ok(()),
+        };
+        if let Err(error) = guarda {
+            registrar_accion(
+                identidad.as_ref().map(|Extension(i)| i),
+                accion.as_str(),
+                unidad.as_str(),
+                "error",
+            );
+            return Err(error);
+        }
+    }
 
     // La acción vuelve cuando el job de systemd ha terminado, así que el estado
     // que se publica es el que quedó, no el que se pidió. El registro va al
@@ -188,7 +234,10 @@ mod tests {
         ActiveState, SystemdClient, SystemdError, UnitAction, UnitFileState, UnitName, UnitOrigin,
         UnitStatus, fake::FakeSystemd,
     };
-    use crate::test_support::{DobleQueFalla, entorno, entorno_con, peticion};
+    use crate::test_support::{
+        DobleQueFalla, EMISOR_CAIDO, cookie_de_sesion_con_auth_time_hace, entorno, entorno_con,
+        entorno_con_extra, entorno_oidc_con_extra, peticion, peticion_con_cookie,
+    };
 
     /// Escenario «Hay quadlets instaladas»: el listado trae cada quadlet con sus
     /// campos y **sin** la procedencia, que no se publica.
@@ -216,14 +265,15 @@ mod tests {
         assert_eq!(unidades[0]["file_name"], "podpot-demo-db.container");
         assert_eq!(unidades[0]["kind"], "container");
         assert_eq!(unidades[0]["stack"], "podpot");
+        assert_eq!(unidades[0]["protected"], false);
 
         assert_eq!(
             unidades[0]
                 .as_object()
                 .expect("una unidad es un objeto")
                 .len(),
-            7,
-            "el listado publica siete campos y ninguno más: {}",
+            8,
+            "el listado publica ocho campos y ninguno más: {}",
             unidades[0]
         );
         assert!(
@@ -307,7 +357,7 @@ mod tests {
         )]);
 
         for (grupos, esperado) in [(&por_fichero, "db-cluster"), (&por_unidad, "monitoring")] {
-            let json = serde_json::to_value(from_con_grupos(unidad(), grupos))
+            let json = serde_json::to_value(from_con_grupos(unidad(), grupos, None))
                 .expect("la unidad se serializa");
             assert_eq!(json["stack"], esperado, "el override gana: {json}");
             assert_eq!(json["file_name"], "atareao-mariadb.container");
@@ -801,5 +851,122 @@ mod tests {
             cliente.action(&fantasma, UnitAction::Start).await,
             Err(SystemdError::UnitNotFound { .. })
         ));
+    }
+
+    /// Una unidad Quadlet activa con el origen dado.
+    fn quadlet_activa(nombre: &str, origen: &str) -> UnitStatus {
+        UnitStatus {
+            name: UnitName::sin_validar(nombre),
+            active_state: ActiveState::Active,
+            sub_state: "running".to_owned(),
+            unit_file_state: UnitFileState::Generated,
+            origin: UnitOrigin::desde(origen),
+        }
+    }
+
+    /// Escenario «Unidad propia protegida»: pararla da `protected_unit`
+    /// sin ejecutar, reiniciarla sin step-up da `reauth_required` sin
+    /// ejecutar y con autenticación reciente reinicia. El listado la
+    /// marca `protected`.
+    #[tokio::test]
+    async fn la_unidad_propia_no_se_para_y_reiniciarla_pide_step_up() {
+        let fake = Arc::new(FakeSystemd::con([quadlet_activa(
+            "podpot.service",
+            "/home/lorenzo/.config/containers/systemd/podpot.container",
+        )]));
+        let entorno = entorno_oidc_con_extra(
+            fake.clone(),
+            EMISOR_CAIDO,
+            &[
+                ("PODPOT_SELF_UNIT", "podpot.service"),
+                ("PODPOT_SELF_QUADLET", "podpot.container"),
+            ],
+        )
+        .await;
+        let reciente = cookie_de_sesion_con_auth_time_hace(60);
+        let vieja = cookie_de_sesion_con_auth_time_hace(16 * 60);
+
+        let (status, cuerpo) =
+            peticion_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &reciente).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cuerpo["data"][0]["protected"], true);
+
+        let (status, cuerpo) = peticion_con_cookie(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/units/podpot.service/stop",
+            &reciente,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(cuerpo["error"]["code"], "protected_unit");
+        assert_eq!(fake.acciones(), 0, "parar la propia no se ejecuta");
+
+        let (status, cuerpo) = peticion_con_cookie(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/units/podpot.service/restart",
+            &vieja,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(cuerpo["error"]["code"], "reauth_required");
+        assert_eq!(fake.acciones(), 0, "sin step-up no se reinicia");
+
+        let (status, _) = peticion_con_cookie(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/units/podpot.service/restart",
+            &reciente,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "con step-up el reinicio ejecuta");
+        assert_eq!(fake.acciones(), 1);
+    }
+
+    /// Escenario «Acción sobre unidad no Quadlet»: `404 unit_not_found`
+    /// aunque systemd la conozca, sin ejecutar la acción. Y sin identidad
+    /// propia declarada, una unidad llamada `podpot.service` no se
+    /// protege por nombre.
+    #[tokio::test]
+    async fn accionar_una_unidad_no_quadlet_da_unit_not_found_sin_ejecutar() {
+        let fake = Arc::new(FakeSystemd::con([
+            UnitStatus {
+                name: UnitName::sin_validar("cron.service"),
+                active_state: ActiveState::Active,
+                sub_state: "running".to_owned(),
+                unit_file_state: UnitFileState::Enabled,
+                origin: UnitOrigin::desde("/usr/lib/systemd/system/cron.service"),
+            },
+            quadlet_activa(
+                "podpot.service",
+                "/home/lorenzo/.config/containers/systemd/podpot.container",
+            ),
+        ]));
+        let entorno = entorno_con_extra(fake.clone(), &[]).await;
+
+        for accion in ["start", "stop", "restart"] {
+            let (status, cuerpo) = peticion(
+                &entorno.app(),
+                Method::POST,
+                &format!("/api/v1/units/cron.service/{accion}"),
+            )
+            .await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{accion} sobre cron");
+            assert_eq!(cuerpo["error"]["code"], "unit_not_found");
+        }
+        assert_eq!(fake.acciones(), 0, "ninguna acción llegó a ejecutarse");
+
+        let (status, _) = peticion(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/units/podpot.service/stop",
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "sin declaración no se adivina la unidad propia por nombre"
+        );
     }
 }

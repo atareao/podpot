@@ -44,8 +44,8 @@ primero. Ver `plans/PLAN-032.md`.
   usuario. La sesión dura 7 días, con renovación deslizante en las últimas
   24 horas; cerrar sesión la invalida en el servidor mientras el proceso
   vive. No hay roles: todos los permitidos pueden todo. La fase 0 aún no
-  está cerrada (quedan reautenticación delicada y el ejemplo Quadlet),
-  así que no despliegues un estado intermedio como si lo estuviera.
+  está cerrada (queda el ejemplo Quadlet), así que no despliegues un
+  estado intermedio como si lo estuviera.
 - **La superficie HTTP está endurecida.** Toda petición exige un `Host`
   permitido (`PODPOT_ALLOWED_HOSTS` o loopback); las mutaciones exigen
   la cabecera `x-podpot-request: 1`, así que los clientes API que
@@ -57,11 +57,26 @@ primero. Ver `plans/PLAN-032.md`.
   público, declarado en `PODPOT_ALLOWED_HOSTS`.
 - Durante la fase 0 **no hay vía de despliegue soportada** hasta que llegue el
   ejemplo Quadlet. El desarrollo local en loopback es la vía segura.
-- Editar desde el formulario tipado puede perder claves que el formulario no
-  modela, hasta que entre la guarda prevista en la fase 0. Todavía no edites
-  desde el panel archivos con claves ajenas al formulario.
-- Podpot todavía no se reconoce a sí mismo de forma completa: no pares ni
-  borres su propia unidad desde el panel.
+- **Las acciones delicadas vuelven a preguntar.** Editar o borrar una
+  Quadlet y reiniciar la unidad propia declarada exigen una autenticación
+  de 15 minutos o menos; si no, la API contesta `403 reauth_required` y el
+  panel te lleva a reautenticarte (`prompt=login`, `max_age=0`) con retorno
+  local validado. La acción nunca se reejecuta sola: la confirmas de
+  nuevo. Crear, arrancar, parar y reiniciar unidades ordinarias no piden.
+- **El formulario tipado ya no pierde claves en silencio.** Si el archivo
+  actual difiere del render canónico de los campos modelados —comentarios,
+  claves desconocidas, secciones ajenas, formato no canónico— la edición
+  se bloquea con `409 unmodelled_content` y el archivo queda intacto.
+  Edita esos archivos fuera del panel hasta que llegue el editor seguro.
+- **Declara la identidad propia** con `PODPOT_SELF_UNIT` y
+  `PODPOT_SELF_QUADLET` a la vez (declarar solo una es error de arranque).
+  Su unidad no se puede parar y su Quadlet no se edita ni se borra desde
+  el panel (`403 protected_unit`); reiniciarla pide reautenticación. Sin
+  declaración, podpot no adivina por nombre.
+- Acciones y logs solo sobre Quadlets reconocidas: lo demás es
+  `404 unit_not_found`, aunque systemd conozca la unidad. El backend fake
+  (`PODPOT_SYSTEMD=fake`) solo existe en debug y tests; un binario release
+  se niega a arrancar con él.
 
 ## Desarrollo
 

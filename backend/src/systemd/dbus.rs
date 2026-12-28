@@ -29,7 +29,7 @@ use zbus::{Connection, MatchRule, MessageStream, Proxy};
 
 use super::{
     ActiveState, ProgresoDeJob, ProgresoDeTrabajos, ResultadoDeJob, SystemdClient, SystemdError,
-    UnitAction, UnitFileState, UnitName, UnitOrigin, UnitStatus, UnitWatcher,
+    UnitAction, UnitFileState, UnitName, UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
 };
 
 /// El servicio del gestor de systemd.
@@ -474,6 +474,13 @@ impl SystemdClient for DbusSystemdClient {
         unit: &UnitName,
         action: UnitAction,
     ) -> Result<UnitStatus, SystemdError> {
+        // Solo Quadlets reconocidas: se lee el estado —que trae el
+        // `UnitFileState` y el fichero de origen— y, si la unidad no salió
+        // de una Quadlet, se contesta como no encontrada **sin** llamar a
+        // `StartUnit`, `StopUnit` ni `RestartUnit`, aunque el gestor la
+        // conozca. Podpot gobierna Quadlets, no todo el gestor de usuario.
+        exigir_quadlet(&self.status(unit).await?)?;
+
         let manager = self.manager().await?;
 
         // El flujo de señales se abre **antes** de pedir la operación. Al revés

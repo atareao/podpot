@@ -21,6 +21,7 @@ export function unidad(campos: Partial<QuadletUnit> & { name: string }): Quadlet
     // Valor por defecto solo para las pruebas: cada caso que afirme algo sobre
     // la agrupación pasa su propio `stack` explícitamente.
     stack: campos.name.replace(/\.service$/, ''),
+    protected: false,
     ...campos,
   }
 }

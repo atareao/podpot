@@ -73,6 +73,11 @@ pub async fn crear(
 ///    nunca renombra.
 /// 2. **La existencia se comprueba antes de renderizar**: editar una quadlet que
 ///    no existe es un [`QuadletError::NotFound`] y el disco no se toca.
+/// 3. **El fichero actual tiene que ser canónico**: si difiere del render
+///    de sus campos modelados —comentarios, claves desconocidas, secciones
+///    ajenas, formato no canónico—, la edición se bloquea con
+///    [`QuadletError::UnmodelledContent`] y el fichero queda intacto, en
+///    vez de perder ese contenido en silencio al reescribir.
 ///
 /// Entre esa comprobación y el `rename` de [`store::reescribir`] cabe un borrado
 /// concurrente —la carrera se acepta y está razonada allí—: si ocurre, el fichero
@@ -98,18 +103,30 @@ pub async fn editar(
     draft.validate()?;
     draft.describe_a(&objetivo.file_name)?;
     // 3. La quadlet tiene que existir; si no, `NotFound` y el disco intacto.
-    if !store::existe(dir, &objetivo.file_name).await? {
-        return Err(QuadletError::NotFound {
+    //    Se lee el contenido actual porque la guarda canónica lo necesita:
+    //    la lectura ya distingue «no existe» de «no se puede leer».
+    let actual = store::leer(dir, &objetivo.file_name).await?;
+    // 4. Derivar el contenido de los campos tipados. La sanitización ocurre aquí,
+    //    así que un valor con estructura no llega a tocar el fichero. Va antes
+    //    de la guarda canónica: un borrador inválido es `InvalidValue` aunque
+    //    el fichero tampoco sea canónico.
+    let contenido = draft.render()?;
+    // 5. Guarda sin pérdida: el fichero actual tiene que ser exactamente el
+    //    render canónico de sus campos modelados. Si lleva comentarios,
+    //    claves desconocidas, secciones ajenas o formato no canónico —o ni
+    //    siquiera renderiza, como un contenedor sin `Image=`—, reescribir
+    //    desde el struct tipado perdería contenido en silencio y la edición
+    //    se bloquea con el fichero intacto.
+    let canonico = QuadletDraft::parse(&objetivo, &actual).render();
+    if !matches!(&canonico, Ok(render) if render == &actual) {
+        return Err(QuadletError::UnmodelledContent {
             file_name: objetivo.file_name,
         });
     }
-    // 4. Derivar el contenido de los campos tipados. La sanitización ocurre aquí,
-    //    así que un valor con estructura no llega a tocar el fichero.
-    let contenido = draft.render()?;
-    // 5. Reescribir de forma atómica: el original sólo cambia cuando el temporal
+    // 6. Reescribir de forma atómica: el original sólo cambia cuando el temporal
     //    está entero.
     store::reescribir(dir, &objetivo.file_name, &contenido).await?;
-    // 6. Hacer visible el cambio. Si la recarga falla, el fichero queda reescrito
+    // 7. Hacer visible el cambio. Si la recarga falla, el fichero queda reescrito
     //    —deshacerlo sería deshacer una escritura que sí ocurrió— y se deja la
     //    traza para que el operador sepa que hay que recargar a mano.
     if let Err(causa) = systemd.reload().await {
@@ -426,7 +443,7 @@ mod tests {
     #[tokio::test]
     async fn una_recarga_que_falla_da_la_edicion_por_fallida() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        fichero(dir.path(), "web.container", "lo de antes");
+        fichero(dir.path(), "web.container", "[Container]\nImage=vieja\n");
         let systemd = DobleQueFalla::con(|| SystemdError::ReloadFailed {
             causa: Box::new(std::io::Error::other("el gestor dijo que no")),
         });
@@ -540,6 +557,44 @@ mod tests {
             matches!(error, QuadletError::NotFound { .. }),
             "se esperaba «no existe»: {error}"
         );
+    }
+
+    /// Escenario «Edición sin pérdida»: un fichero con clave no modelada,
+    /// comentario, sección ajena o formato no canónico no se reescribe.
+    #[tokio::test]
+    async fn editar_contenido_no_modelado_se_bloquea_sin_tocar_el_fichero() {
+        for contenido in [
+            "[Container]\nImage=vieja\nUser=1000\n",
+            "# un comentario\n[Container]\nImage=vieja\n",
+            "[Container]\nImage=vieja\n[Service]\nRestart=always\n",
+            "[Container]\nImage = vieja\n",
+            "[Container]\nContainerName=web\n",
+        ] {
+            let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
+            fichero(dir.path(), "web.container", contenido);
+            let systemd = Arc::new(FakeSystemd::new());
+
+            let error = editar(
+                dir.path(),
+                systemd.as_ref(),
+                "web.container",
+                contenedor("web"),
+            )
+            .await
+            .expect_err("editar contenido no modelado tiene que bloquearse");
+
+            assert!(
+                matches!(error, QuadletError::UnmodelledContent { .. }),
+                "se esperaba contenido no modelado para {contenido:?}: {error}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join("web.container"))
+                    .expect("el fichero sigue ahí"),
+                contenido,
+                "el fichero tiene que quedar intacto"
+            );
+            assert_eq!(systemd.recargas(), 0, "sin edición no hay recarga");
+        }
     }
 
     /// Y el nombre se resuelve con la misma validación que la edición: un nombre

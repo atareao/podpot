@@ -68,6 +68,18 @@ export function esErrorSinAcceso(error: unknown): boolean {
   return error instanceof ErrorDeApi && error.status === SIN_ACCESO && error.code === 'forbidden'
 }
 
+/**
+ * ¿El error es el `403 reauth_required` de una acción delicada? Es
+ * «autenticado, pero hace más de 15 minutos»: el panel guía a
+ * reautenticarse y vuelve, sin confundirlo con sesión perdida (`401`) ni
+ * con acceso denegado por lista (`403 forbidden`).
+ */
+export function esErrorDeReautenticacion(error: unknown): boolean {
+  return (
+    error instanceof ErrorDeApi && error.status === SIN_ACCESO && error.code === 'reauth_required'
+  )
+}
+
 function esObjeto(valor: unknown): valor is Record<string, unknown> {
   return typeof valor === 'object' && valor !== null && !Array.isArray(valor)
 }

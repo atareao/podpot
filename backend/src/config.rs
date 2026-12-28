@@ -138,6 +138,17 @@ pub const ALLOWED_GROUPS_VAR: &str = "PODPOT_ALLOWED_GROUPS";
 /// estar en ella.
 pub const ALLOWED_HOSTS_VAR: &str = "PODPOT_ALLOWED_HOSTS";
 
+/// La variable con la unidad propia declarada, por ejemplo `podpot.service`.
+///
+/// Junto a [`SELF_QUADLET_VAR`] declara la identidad propia provisional:
+/// parar esa unidad se bloquea y reiniciarla pide reautenticación. Sin
+/// declaración podpot no adivina por nombre.
+pub const SELF_UNIT_VAR: &str = "PODPOT_SELF_UNIT";
+
+/// La variable con el fichero Quadlet propio declarado, por ejemplo
+/// `podpot.container`. Borrarlo o editarlo desde el panel se bloquea.
+pub const SELF_QUADLET_VAR: &str = "PODPOT_SELF_QUADLET";
+
 /// Longitud mínima, en bytes, del secreto de firma de la sesión.
 ///
 /// El secreto es la **única** credencial que sostiene la sesión: quien lo
@@ -184,6 +195,7 @@ pub enum SystemdBackend {
     /// Existe para desarrollo y para las pruebas de proceso —arrancar podpot sin
     /// un bus de usuario, por ejemplo en un contenedor que no lo monta—, y **no**
     /// es un modo degradado: sus datos no son el estado real de ninguna unidad.
+    /// En release no se puede pedir: la configuración lo rechaza al arrancar.
     Fake,
 }
 
@@ -439,6 +451,33 @@ pub enum ConfigError {
     },
 }
 
+/// La identidad propia declarada por el despliegue.
+///
+/// Es la guarda provisional de la fase 0: el despliegue dice qué unidad y
+/// qué fichero son podpot, y el panel no puede pararla ni borrar o editar
+/// su Quadlet; reiniciarla pide reautenticación. Sin declaración no hay
+/// identidad que proteger y podpot no adivina por nombre —una unidad
+/// llamada `podpot.service` sin declarar es una unidad ordinaria—.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentidadPropia {
+    /// Nombre de la unidad propia (`podpot.service`).
+    pub unit: String,
+    /// Nombre de fichero de la Quadlet propia (`podpot.container`).
+    pub quadlet: String,
+}
+
+impl IdentidadPropia {
+    /// ¿Es esta la unidad propia declarada?
+    pub fn es_unidad(&self, nombre: &str) -> bool {
+        self.unit == nombre
+    }
+
+    /// ¿Es este el fichero Quadlet propio declarado?
+    pub fn es_quadlet(&self, file_name: &str) -> bool {
+        self.quadlet == file_name
+    }
+}
+
 /// La configuración ya resuelta.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -477,6 +516,11 @@ pub struct Config {
     /// un [`SecretString`] para que no pueda salir por `Debug` ni por el
     /// volcado de arranque.
     pub secret: Option<SecretString>,
+    /// La identidad propia declarada, si el despliegue la declara.
+    ///
+    /// `None` sin `PODPOT_SELF_UNIT`/`PODPOT_SELF_QUADLET`: no hay unidad
+    /// protegida y no se adivina ninguna por nombre.
+    pub identidad_propia: Option<IdentidadPropia>,
 }
 
 impl Config {
@@ -516,6 +560,7 @@ impl Config {
             podman_socket: podman_socket(&leer)?,
             auth,
             secret,
+            identidad_propia: identidad_propia(&leer)?,
         })
     }
 
@@ -571,6 +616,20 @@ impl Config {
         }
     }
 
+    /// ¿Es esta la unidad propia declarada?
+    pub fn es_unidad_propia(&self, nombre: &str) -> bool {
+        self.identidad_propia
+            .as_ref()
+            .is_some_and(|propia| propia.es_unidad(nombre))
+    }
+
+    /// ¿Es este el fichero Quadlet propio declarado?
+    pub fn es_quadlet_propia(&self, file_name: &str) -> bool {
+        self.identidad_propia
+            .as_ref()
+            .is_some_and(|propia| propia.es_quadlet(file_name))
+    }
+
     /// Un volcado de la configuración para el registro de arranque.
     ///
     /// No lleva ningún secreto —ni el de firma ni el `client_secret` del
@@ -592,9 +651,17 @@ impl Config {
             AuthMode::Disabled => String::new(),
         };
 
+        let propia = match &self.identidad_propia {
+            Some(propia) => format!(
+                " unidad_propia={} quadlet_propia={}",
+                propia.unit, propia.quadlet
+            ),
+            None => String::new(),
+        };
+
         format!(
             "bind_address={} systemd={} log_filter={} panel={} quadlets={} podman_socket={} \
-             auth_mode={}{cerradura}",
+             auth_mode={}{cerradura}{propia}",
             self.bind_address,
             self.systemd_backend,
             self.log_filter,
@@ -1217,15 +1284,109 @@ fn bind_address(leer: &impl Fn(&str) -> Option<String>) -> Result<SocketAddr, Co
 fn backend(leer: &impl Fn(&str) -> Option<String>) -> Result<SystemdBackend, ConfigError> {
     match opcional(leer, SYSTEMD_VAR) {
         None => Ok(SystemdBackend::Dbus),
-        Some(valor) => SystemdBackend::parse(&valor).ok_or_else(|| ConfigError::Invalid {
-            var: SYSTEMD_VAR,
-            causa: format!(
-                "se esperaba `{}` o `{}`",
-                SystemdBackend::Dbus.as_str(),
-                SystemdBackend::Fake.as_str()
-            ),
-        }),
+        Some(valor) => {
+            let backend = SystemdBackend::parse(&valor).ok_or_else(|| ConfigError::Invalid {
+                var: SYSTEMD_VAR,
+                causa: format!(
+                    "se esperaba `{}` o `{}`",
+                    SystemdBackend::Dbus.as_str(),
+                    SystemdBackend::Fake.as_str()
+                ),
+            })?;
+
+            // El fake fabrica unidades: en un binario de release no puede
+            // pedirse, porque un panel enseñando datos inventados creyendo
+            // que enseña la máquina es peor que un panel que no arranca.
+            // En tests y desarrollo debug sigue disponible.
+            if backend == SystemdBackend::Fake && !cfg!(any(test, debug_assertions)) {
+                return Err(ConfigError::Insegura {
+                    var: SYSTEMD_VAR,
+                    causa: "el backend `fake` solo existe en tests y desarrollo debug: \
+                            en release se habla con systemd por D-Bus (`dbus`)"
+                        .to_owned(),
+                });
+            }
+
+            Ok(backend)
+        }
     }
+}
+
+/// La identidad propia declarada: las dos variables o ninguna.
+///
+/// Declarar solo una es una guarda a medias —protegería la unidad pero no
+/// el fichero, o al revés— y no arranca, nombrando la que falta. La unidad
+/// se valida como nombre de unidad de systemd y el fichero como basename
+/// con extensión de Quadlet y stem válido: una identidad mal escrita que
+/// nunca casa con nada daría falsa sensación de protección.
+fn identidad_propia(
+    leer: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<IdentidadPropia>, ConfigError> {
+    let unidad = presencia(leer, SELF_UNIT_VAR);
+    let quadlet = presencia(leer, SELF_QUADLET_VAR);
+
+    match (unidad, quadlet) {
+        (Presencia::Ausente, Presencia::Ausente) => Ok(None),
+        (Presencia::Vacia, _) => Err(ConfigError::Empty { var: SELF_UNIT_VAR }),
+        (_, Presencia::Vacia) => Err(ConfigError::Empty {
+            var: SELF_QUADLET_VAR,
+        }),
+        (Presencia::Valor(_), Presencia::Ausente) => Err(ConfigError::Missing {
+            var: SELF_QUADLET_VAR,
+        }),
+        (Presencia::Ausente, Presencia::Valor(_)) => {
+            Err(ConfigError::Missing { var: SELF_UNIT_VAR })
+        }
+        (Presencia::Valor(unit), Presencia::Valor(quadlet)) => {
+            crate::systemd::UnitName::parse(&unit).map_err(|_| ConfigError::Invalid {
+                var: SELF_UNIT_VAR,
+                causa: "se esperaba un nombre de unidad de systemd, por ejemplo \
+                        `podpot.service`"
+                    .to_owned(),
+            })?;
+
+            if !es_nombre_de_quadlet(&quadlet) {
+                return Err(ConfigError::Invalid {
+                    var: SELF_QUADLET_VAR,
+                    causa: "se esperaba el nombre de fichero de una Quadlet, por \
+                            ejemplo `podpot.container`"
+                        .to_owned(),
+                });
+            }
+
+            Ok(Some(IdentidadPropia { unit, quadlet }))
+        }
+    }
+}
+
+/// ¿Es un basename de fichero Quadlet válido?
+///
+/// Stem como el de la creación —empieza alfanumérico y sigue con
+/// alfanuméricos, `-`, `_` o `.`— y extensión de Quadlet. Sin rutas: el
+/// fichero propio se nombra como lo nombra el panel, por su basename.
+fn es_nombre_de_quadlet(nombre: &str) -> bool {
+    let Some((stem, _extension)) = nombre.rsplit_once('.') else {
+        return false;
+    };
+
+    if stem.is_empty() || stem.len() > 200 {
+        return false;
+    }
+    if !crate::systemd::QUADLET_EXTENSIONS
+        .iter()
+        .any(|extension| nombre.ends_with(extension))
+    {
+        return false;
+    }
+
+    let mut caracteres = stem.chars();
+    let Some(primero) = caracteres.next() else {
+        return false;
+    };
+
+    primero.is_ascii_alphanumeric()
+        && caracteres
+            .all(|caracter| caracter.is_ascii_alphanumeric() || matches!(caracter, '-' | '_' | '.'))
 }
 
 /// El directorio del panel estático tal y como lo pidió el entorno.///
@@ -1507,6 +1668,63 @@ mod tests {
             ),
             "el error tiene que nombrar la variable: {error}"
         );
+    }
+
+    /// La identidad propia se declara con las dos variables y se valida:
+    /// una sin la otra no arranca, y un nombre que nunca casaría tampoco.
+    #[test]
+    fn la_identidad_propia_exige_las_dos_variables_validadas() {
+        let config = Config::from_source(minimo()).expect("sin declarar también arranca");
+        assert_eq!(config.identidad_propia, None);
+        assert!(!config.es_unidad_propia("podpot.service"));
+
+        let config = Config::from_source(fuente(&[
+            ("PODPOT_SELF_UNIT", "podpot.service"),
+            ("PODPOT_SELF_QUADLET", "podpot.container"),
+        ]))
+        .expect("la identidad propia declarada es configuración válida");
+        assert!(config.es_unidad_propia("podpot.service"));
+        assert!(config.es_quadlet_propia("podpot.container"));
+        assert!(!config.es_unidad_propia("otra.service"));
+
+        for (pares, var) in [
+            (
+                vec![("PODPOT_SELF_UNIT", "podpot.service")],
+                "PODPOT_SELF_QUADLET",
+            ),
+            (
+                vec![("PODPOT_SELF_QUADLET", "podpot.container")],
+                "PODPOT_SELF_UNIT",
+            ),
+            (
+                vec![
+                    ("PODPOT_SELF_UNIT", "podpot"),
+                    ("PODPOT_SELF_QUADLET", "podpot.container"),
+                ],
+                "PODPOT_SELF_UNIT",
+            ),
+            (
+                vec![
+                    ("PODPOT_SELF_UNIT", "podpot.service"),
+                    ("PODPOT_SELF_QUADLET", "/ruta/podpot.container"),
+                ],
+                "PODPOT_SELF_QUADLET",
+            ),
+            (
+                vec![
+                    ("PODPOT_SELF_UNIT", "podpot.service"),
+                    ("PODPOT_SELF_QUADLET", "podpot.txt"),
+                ],
+                "PODPOT_SELF_QUADLET",
+            ),
+        ] {
+            let error = Config::from_source(fuente(&pares))
+                .expect_err("una identidad propia a medias o inválida no arranca");
+            assert!(
+                error.to_string().contains(var),
+                "el error tiene que nombrar {var}: {error}"
+            );
+        }
     }
 
     /// Requisito «Servicio del panel»: sin `PODPOT_STATIC_DIR` no hay panel y la

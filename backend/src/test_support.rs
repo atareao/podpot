@@ -248,6 +248,36 @@ pub async fn entorno_oidc_con_registros(registros: Arc<FakeRegistros>) -> Entorn
     .await
 }
 
+/// Un entorno con el cliente de systemd y las variables extra que se le den.
+///
+/// Es la puerta de las guardas que se declaran por configuración —la
+/// identidad propia— sin montar un entorno nuevo por cada combinación.
+pub async fn entorno_con_extra(systemd: Arc<dyn SystemdClient>, extra: &[(&str, &str)]) -> Entorno {
+    montar_con_vars(systemd, None, extra, Arc::new(FakeRegistros::new())).await
+}
+
+/// Un entorno en modo `oidc` con variables extra sobre las de siempre.
+///
+/// Las extra van después y la búsqueda se queda con la primera
+/// coincidencia en `config_de_prueba_con_vars`… salvo que aquí se componen
+/// antes que las OIDC de serie para poder pisarlas si una prueba lo pide.
+pub async fn entorno_oidc_con_extra(
+    systemd: Arc<dyn SystemdClient>,
+    emisor: &str,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    let mut vars: Vec<(&str, &str)> = extra.to_vec();
+    vars.extend([
+        ("PODPOT_OIDC_ISSUER_URL", emisor),
+        ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+        ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+        ("PODPOT_SECRET", SECRETO),
+        ("PODPOT_ALLOWED_USERS", SUB),
+    ]);
+
+    montar_con_vars(systemd, None, &vars, Arc::new(FakeRegistros::new())).await
+}
+
 /// Compone el entorno: configuración, canales y estado, sin base de datos.
 async fn montar(systemd: Arc<dyn SystemdClient>, panel: Option<&std::path::Path>) -> Entorno {
     montar_con_vars(systemd, panel, &[], Arc::new(FakeRegistros::new())).await
@@ -674,6 +704,34 @@ pub fn cookie_de_sesion_con_identidad(identidad: crate::auth::session::Identidad
     format!("{}={}", crate::auth::session::SESSION_COOKIE_NAME, token)
 }
 
+/// Una cookie de sesión cuya autenticación fue hace `segundos`.
+///
+/// Es la puerta de la reautenticación delicada: 14 minutos ejecuta y 16
+/// pide step-up, sin esperar un cuarto de hora de verdad.
+pub fn cookie_de_sesion_con_auth_time_hace(segundos: u64) -> String {
+    let mut identidad = identidad_de_prueba();
+    identidad.auth_time = ahora_en_segundos().saturating_sub(segundos);
+    cookie_de_sesion_con_identidad(identidad)
+}
+
+/// Una cookie de sesión con `jti` y autenticación de hace `segundos`.
+///
+/// La puerta del step-up que conserva la sesión: el callback tiene que
+/// reemitir con el mismo `jti` y el `auth_time` nuevo.
+pub fn cookie_de_sesion_con_jti_y_auth_time_hace(jti: &str, segundos: u64) -> String {
+    let mut identidad = identidad_de_prueba();
+    identidad.auth_time = ahora_en_segundos().saturating_sub(segundos);
+
+    let token = crate::auth::session::issue_con_jti(
+        &SecretString::new(SECRETO.to_owned()),
+        identidad,
+        Some(jti.to_owned()),
+    )
+    .expect("la sesión de prueba tiene que poder emitirse");
+
+    format!("{}={}", crate::auth::session::SESSION_COOKIE_NAME, token)
+}
+
 /// El instante actual en segundos desde la época.
 ///
 /// Es el mismo reloj que usa `jsonwebtoken` para validar `exp`, así que las
@@ -734,6 +792,37 @@ pub async fn peticion_con_cookie(
     cookie: &str,
 ) -> (StatusCode, serde_json::Value) {
     let respuesta = peticion_cruda_con_cookie(app, method, uri, cookie).await;
+    let status = respuesta.status();
+
+    (status, body_json(respuesta).await)
+}
+
+/// Lanza una petición JSON con una cookie: la puerta de editar con sesión.
+pub async fn peticion_json_con_cookie(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    cookie: &str,
+    cuerpo: serde_json::Value,
+) -> (StatusCode, serde_json::Value) {
+    let mut peticion = peticion_de_prueba(method, uri, Body::from(cuerpo.to_string()));
+    peticion.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    peticion.headers_mut().insert(
+        axum::http::header::COOKIE,
+        cookie
+            .parse()
+            .expect("la cookie de prueba es una cabecera válida"),
+    );
+
+    let respuesta = app
+        .clone()
+        .oneshot(peticion)
+        .await
+        .expect("el router no puede fallar al atender");
+
     let status = respuesta.status();
 
     (status, body_json(respuesta).await)

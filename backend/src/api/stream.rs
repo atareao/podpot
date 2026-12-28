@@ -165,9 +165,13 @@ fn evento(instantanea: Vec<UnitStatus>, config: &Config) -> Result<Event, std::i
     // lee en cada petición y el flujo tiene que ver el mismo cambio en el
     // siguiente evento, sin obligar al cliente a reconectar.
     let grupos = load_groups_para(&instantanea, config);
+    let unidad_propia = config
+        .identidad_propia
+        .as_ref()
+        .map(|propia| propia.unit.as_str());
     let resumen: Vec<UnitSummary> = instantanea
         .into_iter()
-        .map(|u| from_con_grupos(u, &grupos))
+        .map(|u| from_con_grupos(u, &grupos, unidad_propia))
         .collect();
 
     // Serializar una lista de cadenas y enumeraciones no puede fallar, pero si

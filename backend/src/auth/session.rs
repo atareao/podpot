@@ -39,9 +39,30 @@ pub const RENEWAL_WINDOW: std::time::Duration = std::time::Duration::from_secs(2
 /// Ventana de autenticación reciente: 15 minutos desde `auth_time`.
 ///
 /// La respuesta de sesión publica `recent_auth_until` con este margen para
-/// que el panel sepa cuándo tocará reautenticar; exigirla en las acciones
-/// delicadas es el PR 6.
+/// que el panel sepa cuándo tocará reautenticar, y las acciones delicadas
+/// —borrar o editar una Quadlet, reiniciar la unidad propia— la exigen.
 pub const RECENT_AUTH_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Margen de reloj que se tolera a un `auth_time` en el futuro: 60 segundos.
+///
+/// Es el mismo margen que la verificación del ID token concede a su `iat`
+/// ([`crate::auth::oidc::MARGEN_DE_RELOJ`]): hay dos relojes —el del
+/// proveedor que pone `auth_time` y el de podpot— y un desfase de segundos
+/// no puede tumbar una acción delicada recién reautenticada. Más allá del
+/// margen, un `auth_time` futuro no es reciente: es un dato que no cuadra.
+pub const MARGEN_DE_RELOJ: u64 = 60;
+
+/// ¿La autenticación de `auth_time` cuenta como reciente en `ahora`?
+///
+/// Reciente es haber autenticado hace [`RECENT_AUTH_WINDOW`] o menos, con
+/// el borde incluido. Sin `auth_time` (`0`, el proveedor no lo envió) no
+/// hay autenticación reciente que valga: la acción delicada pedirá
+/// reautenticarse y el step-up exigirá un `auth_time` fresco de verdad.
+pub fn autenticacion_reciente(auth_time: u64, ahora: u64) -> bool {
+    auth_time > 0
+        && auth_time <= ahora.saturating_add(MARGEN_DE_RELOJ)
+        && ahora <= auth_time.saturating_add(RECENT_AUTH_WINDOW.as_secs())
+}
 
 /// Identidad de la sesión firmada en la cookie.
 ///
@@ -407,8 +428,8 @@ mod tests {
     use jsonwebtoken::{Algorithm, EncodingKey, Header};
 
     use super::{
-        Claims, Identidad, RENEWAL_WINDOW, SESSION_COOKIE_NAME, SESSION_LIFETIME, issue, renew,
-        session_cookie, should_renew, verify,
+        Claims, Identidad, RENEWAL_WINDOW, SESSION_COOKIE_NAME, SESSION_LIFETIME,
+        autenticacion_reciente, issue, renew, session_cookie, should_renew, verify,
     };
     use crate::error::AppError;
     use crate::secret::SecretString;
@@ -981,5 +1002,21 @@ mod tests {
             verify(&secret(), &token).is_err(),
             "una cookie sin email_verified, groups ni auth_time no puede entrar"
         );
+    }
+
+    /// La ventana reciente: 14 minutos vale, 16 no, el borde de 15 vale y
+    /// sin `auth_time` nunca vale.
+    #[test]
+    fn la_autenticacion_reciente_dura_quince_minutos() {
+        let ahora = 1_700_100_000;
+
+        assert!(autenticacion_reciente(ahora - 14 * 60, ahora));
+        assert!(autenticacion_reciente(ahora - 15 * 60, ahora));
+        assert!(!autenticacion_reciente(ahora - 16 * 60, ahora));
+        assert!(!autenticacion_reciente(0, ahora));
+        // Un desfase de reloj pequeño hacia el futuro se tolera; uno
+        // grande, no.
+        assert!(autenticacion_reciente(ahora + 30, ahora));
+        assert!(!autenticacion_reciente(ahora + 3600, ahora));
     }
 }
