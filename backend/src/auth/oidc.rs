@@ -164,14 +164,21 @@ pub struct AuthorizationRequest {
 ///
 /// Los valores añadidos a la URL van codificados. El `state` y el `nonce` son
 /// de 32 caracteres aleatorios y distintos en cada petición.
+///
+/// En reautenticación (`reauth`) la URL lleva además `prompt=login` y
+/// `max_age=0`: el proveedor tiene que pedir credenciales de nuevo y el ID
+/// token tiene que traer un `auth_time` fresco. El login normal no lleva
+/// ninguno de los dos: reutilizar la sesión del proveedor es lo esperado
+/// al entrar.
 pub fn build_authorization_url(
     settings: &OidcSettings,
     discovery: &Discovery,
+    reauth: bool,
 ) -> AuthorizationRequest {
     let state = token_aleatorio();
     let nonce = token_aleatorio();
 
-    let parametros = [
+    let mut parametros = vec![
         ("response_type", "code"),
         ("client_id", settings.client_id.as_str()),
         ("redirect_uri", settings.redirect_url.as_str()),
@@ -179,6 +186,10 @@ pub fn build_authorization_url(
         ("state", state.as_str()),
         ("nonce", nonce.as_str()),
     ];
+    if reauth {
+        parametros.push(("prompt", "login"));
+        parametros.push(("max_age", "0"));
+    }
 
     // Cada valor va codificado: el `redirect_uri` lleva `:` y `/`, que sin
     // codificar romperían la URL; y aunque hoy el `state` y el `nonce` sean
@@ -1090,7 +1101,7 @@ mod tests {
     fn la_url_de_autorizacion_lleva_los_seis_parametros() {
         let emisor = "https://idp.example.test/realms/podpot";
         let solicitud: AuthorizationRequest =
-            build_authorization_url(&settings(emisor), &discovery(emisor));
+            build_authorization_url(&settings(emisor), &discovery(emisor), false);
 
         let consulta = solicitud
             .url
@@ -1137,6 +1148,25 @@ mod tests {
             solicitud.state, solicitud.nonce,
             "el state y el nonce deben ser distintos"
         );
+        assert!(
+            !mapa.contains_key("prompt") && !mapa.contains_key("max_age"),
+            "el login normal no pide reautenticación: {}",
+            solicitud.url
+        );
+    }
+
+    /// Escenario «URL de step-up»: la reautenticación lleva `prompt=login`
+    /// y `max_age=0` además de los seis parámetros del flujo.
+    #[test]
+    fn la_url_de_reautenticacion_lleva_prompt_y_max_age() {
+        let emisor = "https://idp.example.test/realms/podpot";
+        let solicitud: AuthorizationRequest =
+            build_authorization_url(&settings(emisor), &discovery(emisor), true);
+
+        let mapa = parametros(&solicitud.url);
+        assert_eq!(mapa.get("prompt").map(String::as_str), Some("login"));
+        assert_eq!(mapa.get("max_age").map(String::as_str), Some("0"));
+        assert_eq!(mapa.len(), 8, "seis del flujo y dos de step-up");
     }
 
     /// Escenario «Canje del código»: el `token_endpoint` devuelve un ID token y

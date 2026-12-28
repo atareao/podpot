@@ -23,7 +23,7 @@ use serde::Serialize;
 
 use crate::api::registrar_accion;
 use crate::api::response::ApiResponse;
-use crate::auth::middleware::SessionIdentity;
+use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::error::AppError;
 use crate::quadlet::{Quadlet, QuadletDraft, QuadletKind, service};
 use crate::state::AppState;
@@ -52,6 +52,26 @@ impl From<Quadlet> for QuadletOutcome {
             kind: quadlet.kind,
         }
     }
+}
+
+/// Las guardas comunes de editar y borrar una Quadlet.
+///
+/// Primero la identidad propia —absoluta: ni reautenticando se edita o
+/// borra la Quadlet de podpot— y después la autenticación reciente, que
+/// es lo que convierte el rechazo en un step-up y no en un callejón.
+fn guarda_de_edicion_o_borrado(
+    state: &AppState,
+    identidad: Option<&Extension<SessionIdentity>>,
+    nombre: &str,
+    verbo: &str,
+) -> Result<(), AppError> {
+    if state.config.es_quadlet_propia(nombre) {
+        return Err(AppError::ProtectedUnit(format!(
+            "esta es la Quadlet de podpot y no se puede {verbo} desde el panel"
+        )));
+    }
+
+    exigir_autenticacion_reciente(identidad.map(|Extension(i)| i))
 }
 
 /// `POST /api/v1/quadlets` — crea una quadlet de un tipo soportado.
@@ -103,6 +123,10 @@ fn borrador_de_edicion(cuerpo: &[u8]) -> Result<QuadletDraft, AppError> {
 
 /// `PATCH /api/v1/quadlets/{name}` — reemplaza una quadlet existente.
 ///
+/// Acción delicada: exige autenticación reciente (`reauth_required` si
+/// no), la Quadlet propia está protegida (`protected_unit`) y un fichero
+/// no canónico se bloquea sin tocarlo (`unmodelled_content`).
+///
 /// El nombre de la ruta es el **nombre de fichero** (`web.container`) y es la
 /// identidad del recurso: el cuerpo sólo describe los campos, y editar nunca
 /// renombra. La respuesta es la misma envoltura que la creación, con un `200`
@@ -113,6 +137,20 @@ pub async fn editar(
     Path(nombre): Path<String>,
     cuerpo: Bytes,
 ) -> Result<(StatusCode, ApiResponse<QuadletOutcome>), AppError> {
+    // Guardas antes de tocar nada: la Quadlet propia no se edita ni
+    // reautenticando, y editar es delicado —autenticación de 15 minutos o
+    // menos—. El rechazo también se registra como acción fallida.
+    let guarda = guarda_de_edicion_o_borrado(&state, identidad.as_ref(), &nombre, "editar");
+    if let Err(error) = guarda {
+        registrar_accion(
+            identidad.as_ref().map(|Extension(i)| i),
+            "edit",
+            &nombre,
+            "error",
+        );
+        return Err(error);
+    }
+
     let draft = borrador_de_edicion(&cuerpo)?;
 
     let resultado = service::editar(
@@ -151,6 +189,9 @@ pub async fn leer(
 
 /// `DELETE /api/v1/quadlets/{name}` — borra una quadlet existente.
 ///
+/// Acción delicada: exige autenticación reciente (`reauth_required` si
+/// no) y la Quadlet propia está protegida (`protected_unit`).
+///
 /// El nombre de la ruta es el mismo **nombre de fichero** que en la edición y
 /// también la identidad: no hay cuerpo, porque el recurso ya está en la ruta. Un
 /// `200` con la misma envoltura confirma el nombre de fichero borrado.
@@ -159,6 +200,19 @@ pub async fn borrar(
     identidad: Option<Extension<SessionIdentity>>,
     Path(nombre): Path<String>,
 ) -> Result<(StatusCode, ApiResponse<QuadletOutcome>), AppError> {
+    // Las mismas guardas que la edición: propia protegida y borrado
+    // delicado con autenticación reciente, antes de tocar el fichero.
+    let guarda = guarda_de_edicion_o_borrado(&state, identidad.as_ref(), &nombre, "borrar");
+    if let Err(error) = guarda {
+        registrar_accion(
+            identidad.as_ref().map(|Extension(i)| i),
+            "delete",
+            &nombre,
+            "error",
+        );
+        return Err(error);
+    }
+
     let resultado =
         service::borrar(&state.config.quadlet_dir, state.systemd.as_ref(), &nombre).await;
     registrar_accion(
@@ -182,7 +236,9 @@ mod tests {
     use crate::systemd::SystemdError;
     use crate::systemd::fake::FakeSystemd;
     use crate::test_support::{
-        DobleQueFalla, entorno, entorno_con, peticion, peticion_json, peticion_texto,
+        DobleQueFalla, EMISOR_CAIDO, cookie_de_sesion_con_auth_time_hace, entorno, entorno_con,
+        entorno_oidc_con_extra, peticion, peticion_con_cookie, peticion_json,
+        peticion_json_con_cookie, peticion_texto,
     };
 
     /// Una petición válida de contenedor.
@@ -884,13 +940,15 @@ mod tests {
                 status: StatusCode::BAD_REQUEST,
                 code: "invalid_value",
             },
+            // Editar lee primero el fichero actual para la guarda canónica:
+            // un directorio en su sitio falla al leer, no al escribir.
             Caso {
                 preparar: con_directorio,
                 metodo: Method::PATCH,
                 uri: "/api/v1/quadlets/web.container",
                 cuerpo: Some(edicion("web")),
                 status: StatusCode::INTERNAL_SERVER_ERROR,
-                code: "write_failed",
+                code: "read_failed",
             },
             // DELETE — borrado.
             Caso {
@@ -1102,5 +1160,152 @@ mod tests {
 
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(cuerpo["error"]["code"], "not_found");
+    }
+
+    /// Escenario «Acción delicada con autenticación vieja»: editar y
+    /// borrar con `auth_time` de 16 minutos dan `reauth_required` sin
+    /// tocar el fichero; con 14 minutos ejecutan. Crear no pide step-up.
+    #[tokio::test]
+    async fn editar_y_borrar_exigen_autenticacion_reciente() {
+        let entorno =
+            entorno_oidc_con_extra(Arc::new(FakeSystemd::demo()), EMISOR_CAIDO, &[]).await;
+        con_fichero(entorno.quadlet_dir());
+        let vieja = cookie_de_sesion_con_auth_time_hace(16 * 60);
+        let reciente = cookie_de_sesion_con_auth_time_hace(14 * 60);
+
+        let (status, cuerpo) = peticion_json_con_cookie(
+            &entorno.app(),
+            Method::PATCH,
+            "/api/v1/quadlets/web.container",
+            &vieja,
+            edicion("web"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(cuerpo["error"]["code"], "reauth_required");
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("web.container"))
+                .expect("el fichero sigue"),
+            "[Container]\nImage=vieja\n",
+            "sin step-up no se toca el fichero"
+        );
+
+        let (status, cuerpo) = peticion_con_cookie(
+            &entorno.app(),
+            Method::DELETE,
+            "/api/v1/quadlets/web.container",
+            &vieja,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(cuerpo["error"]["code"], "reauth_required");
+        assert!(entorno.quadlet_dir().join("web.container").exists());
+
+        // Crear es ordinario: ni con la autenticación vieja pide step-up.
+        let (status, _) = peticion_json_con_cookie(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/quadlets",
+            &vieja,
+            peticion_valida("nueva"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+
+        let (status, _) = peticion_json_con_cookie(
+            &entorno.app(),
+            Method::PATCH,
+            "/api/v1/quadlets/web.container",
+            &reciente,
+            edicion("web"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "con 14 minutos la edición ejecuta");
+
+        let (status, _) = peticion_con_cookie(
+            &entorno.app(),
+            Method::DELETE,
+            "/api/v1/quadlets/web.container",
+            &reciente,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "con 14 minutos el borrado ejecuta");
+        assert!(!entorno.quadlet_dir().join("web.container").exists());
+    }
+
+    /// Escenario «Quadlet propia protegida»: ni con autenticación
+    /// reciente se edita o borra la Quadlet declarada de podpot.
+    #[tokio::test]
+    async fn la_quadlet_propia_no_se_edita_ni_se_borra() {
+        let entorno = entorno_oidc_con_extra(
+            Arc::new(FakeSystemd::demo()),
+            EMISOR_CAIDO,
+            &[
+                ("PODPOT_SELF_UNIT", "podpot.service"),
+                ("PODPOT_SELF_QUADLET", "podpot.container"),
+            ],
+        )
+        .await;
+        std::fs::write(
+            entorno.quadlet_dir().join("podpot.container"),
+            "[Container]\nImage=podpot\n",
+        )
+        .expect("la quadlet propia se escribe");
+        let reciente = cookie_de_sesion_con_auth_time_hace(60);
+
+        let (status, cuerpo) = peticion_json_con_cookie(
+            &entorno.app(),
+            Method::PATCH,
+            "/api/v1/quadlets/podpot.container",
+            &reciente,
+            edicion("podpot"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(cuerpo["error"]["code"], "protected_unit");
+
+        let (status, cuerpo) = peticion_con_cookie(
+            &entorno.app(),
+            Method::DELETE,
+            "/api/v1/quadlets/podpot.container",
+            &reciente,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(cuerpo["error"]["code"], "protected_unit");
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("podpot.container"))
+                .expect("la quadlet propia sigue"),
+            "[Container]\nImage=podpot\n"
+        );
+    }
+
+    /// Escenario «Edición bloqueada por contenido no modelado»: la API
+    /// traduce la guarda a `409 unmodelled_content` y el fichero queda
+    /// intacto.
+    #[tokio::test]
+    async fn editar_contenido_no_modelado_da_409() {
+        let entorno = entorno().await;
+        std::fs::write(
+            entorno.quadlet_dir().join("web.container"),
+            "[Container]\nImage=vieja\nUser=1000\n",
+        )
+        .expect("el fichero se escribe");
+
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::PATCH,
+            "/api/v1/quadlets/web.container",
+            edicion("web"),
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(cuerpo["error"]["code"], "unmodelled_content");
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("web.container"))
+                .expect("el fichero sigue"),
+            "[Container]\nImage=vieja\nUser=1000\n"
+        );
     }
 }

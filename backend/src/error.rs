@@ -116,6 +116,18 @@ const CODE_CSRF_REJECTED: &str = "csrf_rejected";
 /// El código de un cuerpo de petición por encima del límite de la API.
 const CODE_PAYLOAD_TOO_LARGE: &str = "payload_too_large";
 
+/// El código de una acción delicada con la autenticación demasiado vieja:
+/// hay sesión, pero toca reautenticarse antes de ejecutarla.
+const CODE_REAUTH_REQUIRED: &str = "reauth_required";
+
+/// El código de la unidad propia declarada: no se puede parar ni borrar o
+/// editar su Quadlet desde el panel.
+const CODE_PROTECTED_UNIT: &str = "protected_unit";
+
+/// El código de una edición bloqueada porque el fichero actual lleva
+/// contenido que el formulario no modela y se perdería al reescribir.
+const CODE_UNMODELLED_CONTENT: &str = "unmodelled_content";
+
 /// El mensaje con el que el cliente recibe que su identidad no tiene acceso.
 ///
 /// Genérico a propósito: no revela qué usuarios o grupos sí están permitidos.
@@ -198,6 +210,21 @@ pub enum AppError {
     #[error("{0}")]
     PayloadTooLarge(String),
 
+    /// La acción es delicada y la autenticación tiene más de 15 minutos.
+    ///
+    /// Distinto del `401` y del `forbidden`: hay sesión válida y permitida,
+    /// pero no reciente. El panel lo mira para guiar a reautenticarse y
+    /// confirmar la acción otra vez; la acción no se ha ejecutado.
+    #[error("{0}")]
+    ReauthRequired(String),
+
+    /// La unidad es la propia declarada y la operación está bloqueada.
+    ///
+    /// Pararla o borrar/editar su Quadlet no se puede ni reautenticando:
+    /// es una guarda del despliegue, no de la sesión.
+    #[error("{0}")]
+    ProtectedUnit(String),
+
     /// Un servicio de terceros —el proveedor de identidad— falló.
     ///
     /// Es el desenlace del descubrimiento, del canje del código o del JWKS: la
@@ -275,6 +302,14 @@ impl IntoResponse for AppError {
                 CODE_PAYLOAD_TOO_LARGE,
                 motivo,
             ),
+            Self::ReauthRequired(motivo) => {
+                tracing::debug!(motivo = %motivo, "acción delicada sin autenticación reciente");
+                (StatusCode::FORBIDDEN, CODE_REAUTH_REQUIRED, motivo)
+            }
+            Self::ProtectedUnit(motivo) => {
+                tracing::debug!(motivo = %motivo, "operación sobre la unidad propia bloqueada");
+                (StatusCode::FORBIDDEN, CODE_PROTECTED_UNIT, motivo)
+            }
             // El 502 no publica la causa del proveedor: es del operador y va al
             // registro.
             Self::BadGateway(causa) => {
@@ -481,6 +516,21 @@ fn traducir_quadlet(causa: QuadletError) -> (StatusCode, &'static str, String) {
                 StatusCode::NOT_FOUND,
                 CODE_NOT_FOUND,
                 "no existe una quadlet con ese nombre en el directorio de quadlets".to_owned(),
+            )
+        }
+        QuadletError::UnmodelledContent { file_name } => {
+            tracing::debug!(
+                fichero = %file_name,
+                "edición bloqueada: el fichero lleva contenido no modelado"
+            );
+
+            (
+                StatusCode::CONFLICT,
+                CODE_UNMODELLED_CONTENT,
+                "el fichero actual lleva contenido que el formulario no modela \
+                 —comentarios, claves o secciones ajenas— y editarlo desde el \
+                 panel lo perdería: edítalo fuera del panel"
+                    .to_owned(),
             )
         }
         QuadletError::Systemd(causa) => traducir_systemd(causa),

@@ -14,6 +14,12 @@ use thiserror::Error;
 use tokio::sync::broadcast;
 
 pub mod dbus;
+/// El doble de systemd: solo en tests y desarrollo debug.
+///
+/// En release no compila, y la configuración rechaza pedirlo: un panel
+/// enseñando unidades inventadas creyendo que enseña la máquina es peor
+/// que un panel que no arranca.
+#[cfg(any(test, debug_assertions))]
 pub mod fake;
 
 /// Las extensiones de unidad que podpot acepta como nombre de unidad.
@@ -534,6 +540,25 @@ impl UnitStatus {
     }
 }
 
+/// Exige que una unidad sea una Quadlet reconocida para accionar o leer
+/// sus logs.
+///
+/// Podpot gobierna Quadlets, no todo el gestor de usuario: una unidad que
+/// systemd conoce pero que no salió de un fichero Quadlet —de escritorio,
+/// transitoria, normal— se contesta como no encontrada, sin pedir la
+/// operación al gestor. La regla es la misma del listado
+/// ([`UnitStatus::is_quadlet`]) y vive en la capa systemd para que ningún
+/// llamador pueda saltársela.
+pub fn exigir_quadlet(estado: &UnitStatus) -> Result<(), SystemdError> {
+    if estado.is_quadlet() {
+        return Ok(());
+    }
+
+    Err(SystemdError::UnitNotFound {
+        unit: estado.name.as_str().to_owned(),
+    })
+}
+
 /// Las tres acciones de control que la API expone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnitAction {
@@ -636,6 +661,9 @@ pub trait SystemdClient: Send + Sync + fmt::Debug {
     async fn status(&self, unit: &UnitName) -> Result<UnitStatus, SystemdError>;
 
     /// Ejecuta la acción sobre la unidad y **espera** su resultado.
+    ///
+    /// Solo sobre Quadlets reconocidas: una unidad que no lo sea se
+    /// contesta como no encontrada sin pedir la operación al gestor.
     ///
     /// Devuelve el estado en el que queda la unidad. Las operaciones de systemd
     /// son asíncronas —devuelven un *job*—, así que volver de aquí significa que
@@ -1392,6 +1420,33 @@ mod tests {
             matches!(&error, SystemdError::UnitNotFound { unit } if unit == "fantasma.service"),
             "se esperaba «no existe» nombrando la unidad: {error}"
         );
+    }
+
+    /// Accionar una unidad que systemd conoce pero que no es Quadlet se
+    /// contesta como no encontrada y no se ejecuta: ni el estado cambia ni
+    /// el contador de acciones del doble se mueve.
+    #[tokio::test]
+    async fn accionar_una_unidad_no_quadlet_no_la_ejecuta() {
+        let cliente = FakeSystemd::con([UnitStatus {
+            unit_file_state: UnitFileState::Enabled,
+            ..unidad("cron.service", ActiveState::Active, "running")
+        }]);
+
+        let cron = UnitName::parse("cron.service").expect("nombre válido");
+        for accion in [UnitAction::Start, UnitAction::Stop, UnitAction::Restart] {
+            let error = cliente
+                .action(&cron, accion)
+                .await
+                .expect_err("una unidad no Quadlet no se acciona");
+            assert!(
+                matches!(&error, SystemdError::UnitNotFound { unit } if unit == "cron.service"),
+                "se esperaba «no existe»: {error}"
+            );
+        }
+
+        assert_eq!(cliente.acciones(), 0, "ninguna acción pudo ejecutarse");
+        let estado = cliente.status(&cron).await.expect("la unidad existe");
+        assert_eq!(estado.active_state, ActiveState::Active);
     }
 
     /// Y preguntar por su estado falla igual, no informa de una unidad parada.

@@ -53,6 +53,34 @@ pub struct SessionIdentity {
     pub auth_time: u64,
 }
 
+/// Exige autenticación reciente para una acción delicada.
+///
+/// Es el ayudante que los manejadores de borrar y editar Quadlets y de
+/// reiniciar la unidad propia llaman antes de ejecutar nada: si el
+/// `auth_time` de la sesión falta o tiene más de 15 minutos, contesta
+/// `403` con código `reauth_required` y la acción no se ejecuta. El panel
+/// lo detecta, guía a reautenticarse y el usuario confirma otra vez.
+///
+/// Sin identidad no se exige nada: eso solo ocurre en modo `disabled`
+/// —loopback sin proveedor—, donde no hay a dónde reautenticarse. En modo
+/// `oidc` el *gate* garantiza identidad antes de llegar al manejador, así
+/// que la ausencia no abre ninguna puerta.
+pub fn exigir_autenticacion_reciente(identidad: Option<&SessionIdentity>) -> Result<(), AppError> {
+    let Some(identidad) = identidad else {
+        return Ok(());
+    };
+
+    if session::autenticacion_reciente(identidad.auth_time, get_current_timestamp()) {
+        return Ok(());
+    }
+
+    Err(AppError::ReauthRequired(
+        "esta acción es delicada y exige reautenticarse: la autenticación \
+         tiene más de 15 minutos"
+            .to_owned(),
+    ))
+}
+
 /// Motivo con el que se rechaza una petición que no trae una cookie de sesión
 /// válida.
 ///

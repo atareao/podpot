@@ -6,6 +6,9 @@
 //! contrato del trait se prueba sin bus. La segunda, que permite arrancar podpot
 //! en un sitio sin systemd (`PODPOT_SYSTEMD=fake`) y ver el panel en marcha.
 //!
+//! Solo compila en tests y desarrollo debug: en release el módulo ni
+//! existe y la configuración rechaza pedirlo.
+//!
 //! Lo que **no** es: el doble no conoce el sistema. Sus datos son los que se le
 //! hayan dado con [`FakeSystemd::con`] y nada más, así que no sirve para
 //! observar systemd ni para desplegar. Por eso comparte con el cliente real la
@@ -22,7 +25,7 @@ use tokio::sync::broadcast;
 
 use super::{
     ActiveState, ProgresoDeJob, ProgresoDeTrabajos, SystemdClient, SystemdError, UnitAction,
-    UnitFileState, UnitName, UnitOrigin, UnitStatus, UnitWatcher,
+    UnitFileState, UnitName, UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
 };
 
 /// Cuántos avisos de cambio caben antes de perder el más viejo.
@@ -54,6 +57,13 @@ pub struct FakeSystemd {
     /// **ocurre** —una por creación—, y con un booleano una recarga de más
     /// pasaría desapercibida.
     recargas: AtomicU32,
+    /// Cuántas acciones se han **ejecutado** de verdad.
+    ///
+    /// Solo cuenta las que pasan la guarda de Quadlet y mutan el estado:
+    /// es lo que permite a las pruebas medir que una acción rechazada
+    /// —unidad no Quadlet, unidad propia protegida, sin reautenticar— no
+    /// llegó a ejecutarse.
+    acciones: AtomicU32,
     /// El canal de avisos de cambio ([`UnitWatcher`]).
     ///
     /// El doble no mira systemd, así que no hay ninguna señal que reenviar: los
@@ -83,6 +93,7 @@ impl FakeSystemd {
         Self {
             unidades: Mutex::new(BTreeMap::new()),
             recargas: AtomicU32::new(0),
+            acciones: AtomicU32::new(0),
             avisos,
             trabajos,
         }
@@ -133,6 +144,11 @@ impl FakeSystemd {
     /// Cuántas recargas se le han pedido.
     pub fn recargas(&self) -> u32 {
         self.recargas.load(Ordering::SeqCst)
+    }
+
+    /// Cuántas acciones se han ejecutado de verdad.
+    pub fn acciones(&self) -> u32 {
+        self.acciones.load(Ordering::SeqCst)
     }
 
     /// Emite un aviso de cambio, como si systemd hubiera señalado algo.
@@ -207,6 +223,12 @@ impl SystemdClient for FakeSystemd {
                 .ok_or_else(|| SystemdError::UnitNotFound {
                     unit: unit.as_str().to_owned(),
                 })?;
+
+        // La misma guarda que el cliente real: solo Quadlets reconocidas.
+        // Una unidad conocida pero ajena se contesta como no encontrada y
+        // no se muta ni se cuenta como ejecutada.
+        exigir_quadlet(estado)?;
+        self.acciones.fetch_add(1, Ordering::SeqCst);
 
         // Los dos desenlaces que importan: parar deja la unidad parada y las
         // otras dos la dejan en marcha. Arrancar lo que ya está en marcha no es

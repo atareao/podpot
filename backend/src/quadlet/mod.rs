@@ -223,6 +223,18 @@ pub enum QuadletError {
         causa: std::io::Error,
     },
 
+    /// El fichero actual lleva contenido que el formulario no modela.
+    ///
+    /// Comentarios, claves desconocidas, secciones ajenas o formato no
+    /// canónico: reescribir desde el struct tipado lo perdería en silencio,
+    /// así que la edición se bloquea con el fichero intacto hasta que
+    /// llegue el editor seguro.
+    #[error("la quadlet `{file_name}` lleva contenido no modelado y editarla lo perdería")]
+    UnmodelledContent {
+        /// El nombre de fichero que no se puede editar desde el panel.
+        file_name: String,
+    },
+
     /// El paso por systemd falló.
     ///
     /// Se reutiliza tal cual —`UnitRejected` y `Transport` incluidos— porque la

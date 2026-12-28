@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::response::ApiResponse;
 use crate::auth::middleware::SessionIdentity;
+use crate::auth::state::{AuthState, PendingLogin};
 use crate::auth::{oidc, session};
 use crate::error::AppError;
 use crate::state::AppState;
@@ -47,12 +48,101 @@ const DESTINO_PANEL: &str = "/";
 /// sin cookie y sin revelar la lista.
 const DESTINO_DENEGADO: &str = "/?acceso=denegado";
 
+/// Longitud máxima del retorno local tras el login.
+///
+/// El panel vuelve a rutas suyas cortas (`/`, `/?editar=web.container`):
+/// 512 caracteres sobran y acotan lo que un retorno inventado puede
+/// colar en la `Location` del callback.
+const RETORNO_MAXIMO: usize = 512;
+
+/// Valida el retorno pedido tras el login y devuelve la ruta a usar.
+///
+/// Solo vale una ruta **local**: empieza por una sola barra, sin barra
+/// invertida, sin caracteres de control y con longitud acotada. Cualquier
+/// otra cosa —una URL externa, `//otro-host`, `\\otro-host`, un retorno
+/// larguísimo— cae a la raíz: el callback nunca redirige fuera del panel
+/// por mucho que se lo pidan en la consulta del login.
+fn retorno_local(pedido: Option<&str>) -> String {
+    let Some(ruta) = pedido else {
+        return DESTINO_PANEL.to_owned();
+    };
+
+    let valida = ruta.len() <= RETORNO_MAXIMO
+        && ruta.starts_with('/')
+        && !ruta.starts_with("//")
+        && !ruta.contains('\\')
+        && !ruta
+            .chars()
+            .any(|caracter| caracter.is_control() || caracter.is_whitespace());
+
+    if valida {
+        ruta.to_owned()
+    } else {
+        DESTINO_PANEL.to_owned()
+    }
+}
+
+/// Parámetros de la consulta del login.
+///
+/// `reauth=1` pide reautenticación delicada y `return_to` la ruta local a
+/// la que volver; los dos son opcionales y el retorno se valida en el
+/// servidor, nunca se confía en el panel.
+#[derive(Debug, Deserialize)]
+pub struct LoginParams {
+    /// `1` o `true` para step-up; cualquier otra cosa es login normal.
+    reauth: Option<String>,
+    /// Ruta local de vuelta pedida; inválida o externa cae a la raíz.
+    return_to: Option<String>,
+}
+
+impl LoginParams {
+    /// ¿Este login es una reautenticación delicada?
+    fn es_reauth(&self) -> bool {
+        matches!(self.reauth.as_deref(), Some("1") | Some("true"))
+    }
+}
+
+/// La sesión que ya había al pedir el login, si había una utilizable.
+///
+/// Devuelve `(sub, jti)` solo si la cookie verifica, la identidad sigue
+/// en la lista permitida y el `jti` no está revocado ni cerrado por
+/// logout: es la sesión que el step-up tiene que conservar —mismo `sub`,
+/// mismo `jti`—. Una sesión muerta no cuenta: el login es entonces un
+/// login nuevo y no resucita nada.
+async fn sesion_existente(auth: &AuthState, jar: &CookieJar) -> Option<(String, Option<String>)> {
+    let cookie = jar.get(SESSION_COOKIE_NAME)?;
+    let claims = session::verify(&auth.secret, cookie.value()).ok()?;
+
+    if !auth.settings.allowlist.permite(
+        &claims.sub,
+        &claims.email,
+        claims.email_verified,
+        &claims.groups,
+    ) {
+        return None;
+    }
+
+    if let Some(jti) = claims.jti.as_deref()
+        && (auth.esta_revocado(jti).await || auth.esta_revocado_por_logout(jti).await)
+    {
+        return None;
+    }
+
+    Some((claims.sub, claims.jti))
+}
+
 /// `GET /api/v1/auth/login` — pública.
 ///
-/// Redirige al `authorization_endpoint` del proveedor con los seis parámetros
-/// del flujo, guarda el `state`/`nonce` emitidos y **no** emite sesión: la cookie
-/// llega con el callback.
-pub async fn login(State(state): State<AppState>) -> Response {
+/// Redirige al `authorization_endpoint` del proveedor con los parámetros
+/// del flujo, guarda el login pendiente y **no** emite sesión: la cookie
+/// llega con el callback. Con `reauth=1` es el step-up de una acción
+/// delicada —la URL lleva `prompt=login` y `max_age=0`— y `return_to`
+/// fija la ruta local de vuelta, validada en el servidor.
+pub async fn login(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    params: Result<Query<LoginParams>, QueryRejection>,
+) -> Response {
     // La ruta sólo se monta en modo `Oidc` (el router), así que este camino es
     // inalcanzable por construcción. No se confía en ello: sin estado de
     // autenticación se contesta el `5xx` genérico en vez de un `panic`.
@@ -61,6 +151,19 @@ pub async fn login(State(state): State<AppState>) -> Response {
             .into_response();
     };
 
+    // Una consulta que el extractor no sabe leer no es un login a medias:
+    // se trata como login normal a la raíz, sin reautenticación ni retorno
+    // inventados. El detalle de serde no se publica.
+    let params = match params {
+        Ok(Query(params)) => params,
+        Err(_) => LoginParams {
+            reauth: None,
+            return_to: None,
+        },
+    };
+    let reauth = params.es_reauth();
+    let destino = retorno_local(params.return_to.as_deref());
+
     // El descubrimiento cacheado o su reintento. Si falla, el error ya es un
     // `BadGateway`, que traduce a `502` con la envoltura y el mensaje genérico.
     let discovery = match oidc::discovery_cached(auth).await {
@@ -68,13 +171,18 @@ pub async fn login(State(state): State<AppState>) -> Response {
         Err(error) => return error.into_response(),
     };
 
-    let solicitud = oidc::build_authorization_url(auth.settings.as_ref(), &discovery);
+    let solicitud = oidc::build_authorization_url(auth.settings.as_ref(), &discovery, reauth);
 
-    // El `state` se guarda con su marca de tiempo y junto al `nonce` emitido: el
-    // callback comparará ese `nonce` con el del ID token al verificar. La
-    // respuesta no emite cookie: la sesión llega con el callback.
-    auth.registrar_login(&solicitud.state, &solicitud.nonce)
-        .await;
+    // El login pendiente guarda el `nonce`, el destino ya validado, si es
+    // step-up y qué sesión había: el callback comparará el `nonce` con el
+    // del ID token y, en step-up, el `sub` con el esperado. La respuesta
+    // no emite cookie: la sesión llega con el callback.
+    let existente = sesion_existente(auth, &jar).await;
+    auth.registrar_login(
+        &solicitud.state,
+        PendingLogin::nuevo(solicitud.nonce, destino, reauth, existente),
+    )
+    .await;
 
     redireccion_302(&solicitud.url)
 }
@@ -106,7 +214,10 @@ fn redireccion_302(destino: &str) -> Response {
 ///
 /// Retorno del proveedor: consume el `state`, canjea el código, verifica el ID
 /// token y, si todo cuadra y la identidad está en la lista permitida, emite
-/// la cookie de sesión y vuelve al panel. Autenticarse no basta: fuera de
+/// la cookie de sesión y vuelve a la ruta local guardada. En un step-up
+/// exige además el mismo `sub` que la sesión existente y un `auth_time`
+/// fresco, conserva el `jti` y no reejecuta la acción delicada.
+/// Autenticarse no basta: fuera de
 /// lista se vuelve a la portada con acceso denegado, sin cookie y sin
 /// revelar la lista. El resto de rechazos contesta la envoltura.
 ///
@@ -178,6 +289,21 @@ pub async fn callback(
         Err(error) => return error.into_response(),
     };
 
+    // En un step-up, otro usuario no sustituye la sesión en silencio: si
+    // había sesión al pedirlo, el ID token tiene que ser del mismo `sub`.
+    // Se comprueba antes que la lista para que el rechazo sea el del
+    // intento inválido y no un «acceso denegado» engañoso.
+    if pendiente.reauth
+        && let Some(esperado) = pendiente.sub_esperado.as_deref()
+        && identidad.sub != esperado
+    {
+        tracing::warn!(
+            sub = %identidad.sub,
+            "step-up rechazado: el proveedor autenticó a otro usuario"
+        );
+        return AppError::Unauthorized(INTENTO_INVALIDO.to_owned()).into_response();
+    }
+
     // La lista se aplica antes de guardar el refresh_token y de emitir
     // cookie: una identidad denegada no deja nada que renovar.
     if !auth.settings.allowlist.permite(
@@ -194,11 +320,30 @@ pub async fn callback(
         return redireccion_302(DESTINO_DENEGADO);
     }
 
+    // En un step-up el `auth_time` tiene que ser fresco de verdad:
+    // presente, no futuro más allá del margen de reloj y no anterior al
+    // inicio de este login menos ese margen. Si el proveedor ignoró
+    // `prompt=login`/`max_age=0` o no devuelve `auth_time`, se falla
+    // cerrado: sin cookie nueva, la ventana reciente no se actualiza y la
+    // acción delicada sigue sin poder ejecutarse.
+    if pendiente.reauth && !auth_time_fresco(identidad.auth_time, pendiente.emitido_en) {
+        tracing::warn!(
+            auth_time = identidad.auth_time,
+            "step-up rechazado: el proveedor no devolvió un auth_time fresco"
+        );
+        return AppError::Unauthorized(INTENTO_INVALIDO.to_owned()).into_response();
+    }
+
     // Toda sesión emitida lleva `jti`: es el identificador con el que se ata el
     // `refresh_token` del proveedor —si lo emite— a la sesión. Sin `refresh_token`
     // el `jti` viaja igualmente, así que toda sesión tiene con qué identificarse y
-    // la renovación no depende de que exista el refresco.
-    let jti = session::nuevo_jti();
+    // la renovación no depende de que exista el refresco. Tras un step-up de la
+    // misma sesión se conserva su `jti`: es la misma sesión reautenticada, no
+    // una nueva, y su `refresh_token` sigue atado al mismo identificador.
+    let jti = match (pendiente.reauth, pendiente.jti_esperado) {
+        (true, Some(jti)) => jti,
+        _ => session::nuevo_jti(),
+    };
 
     if let Some(refresh_token) = canje.refresh_token.as_deref() {
         auth.guardar_refresh_token(&jti, refresh_token).await;
@@ -214,12 +359,31 @@ pub async fn callback(
         Err(error) => return error.into_response(),
     };
 
-    redireccion_302_al_panel(cookie)
+    redireccion_302_con_cookie(cookie, &pendiente.destino)
 }
 
-/// `302` al panel con la cookie de sesión en `Set-Cookie`.
-fn redireccion_302_al_panel(cookie: Cookie<'static>) -> Response {
-    let mut respuesta = redireccion_302(DESTINO_PANEL);
+/// ¿El `auth_time` de un step-up es fresco para un login pedido en
+/// `emitido_en`?
+///
+/// Fresco es haber autenticado para este login: presente, no más allá del
+/// margen de reloj en el futuro y no antes del inicio del login menos ese
+/// margen —los dos relojes, el del proveedor y el de podpot, pueden
+/// desfasar segundos—. Un `auth_time` viejo dentro de la ventana de 15
+/// minutos no vale: sería la autenticación de antes, no la del step-up.
+fn auth_time_fresco(auth_time: u64, emitido_en: u64) -> bool {
+    let ahora = jsonwebtoken::get_current_timestamp();
+
+    auth_time > 0
+        && auth_time <= ahora.saturating_add(session::MARGEN_DE_RELOJ)
+        && auth_time.saturating_add(session::MARGEN_DE_RELOJ) >= emitido_en
+}
+
+/// `302` a la ruta local guardada con la cookie de sesión en `Set-Cookie`.
+///
+/// El destino ya pasó la validación de retorno local al pedir el login:
+/// aquí no se vuelve a juzgar ni se arrastra ningún parámetro del flujo.
+fn redireccion_302_con_cookie(cookie: Cookie<'static>, destino: &str) -> Response {
+    let mut respuesta = redireccion_302(destino);
 
     match HeaderValue::from_str(&cookie.to_string()) {
         Ok(valor) => {
@@ -338,9 +502,10 @@ mod tests {
     use crate::auth::session::SESSION_COOKIE_NAME;
     use crate::test_support::proveedor_falso::{IdToken, ProveedorFalso};
     use crate::test_support::{
-        EMAIL, OIDC_CLIENT_ID, cookie_de_sesion, cookie_de_sesion_con_identidad,
-        entorno_oidc_con_emisor, entorno_oidc_con_lista, header_texto, identidad_de_prueba,
-        peticion, peticion_con_cookie, peticion_cruda, valor_de_cookie,
+        EMAIL, OIDC_CLIENT_ID, SECRETO, cookie_de_sesion, cookie_de_sesion_con_identidad,
+        cookie_de_sesion_con_jti_y_auth_time_hace, entorno_oidc_con_emisor, entorno_oidc_con_lista,
+        header_texto, identidad_de_prueba, peticion, peticion_con_cookie, peticion_cruda,
+        valor_de_cookie,
     };
 
     /// Extrae el `state` y el `nonce` de la `Location` de un login.
@@ -1004,6 +1169,189 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN, "sin el grupo no entra");
         assert_eq!(cuerpo["error"]["code"], "forbidden");
+    }
+
+    /// Recorre un step-up completo: login `reauth=1` con la cookie vieja y
+    /// el retorno pedido, y callback con el token que fabrique `fabricar`.
+    /// Devuelve la `Location` del login y la respuesta del callback.
+    async fn step_up_con(
+        entorno: &crate::test_support::Entorno,
+        proveedor: &ProveedorFalso,
+        cookie_existente: &str,
+        retorno: &str,
+        fabricar: impl FnOnce(&ProveedorFalso, &str) -> String,
+    ) -> (String, axum::response::Response) {
+        let login = peticion_con_cookie_cruda(
+            &entorno.app(),
+            Method::GET,
+            &format!("/api/v1/auth/login?reauth=1&return_to={retorno}"),
+            cookie_existente,
+        )
+        .await;
+        let location = header_texto(&login, header::LOCATION).expect("el 302 trae Location");
+        let (state, nonce) = state_y_nonce(&location);
+
+        proveedor
+            .montar_token_endpoint(&fabricar(proveedor, &nonce))
+            .await;
+
+        let respuesta = peticion_cruda(
+            &entorno.app(),
+            Method::GET,
+            &format!("/api/v1/auth/callback?code=un-codigo&state={state}"),
+        )
+        .await;
+
+        (location, respuesta)
+    }
+
+    /// Escenario «Reautenticación delicada»: el login de step-up lleva
+    /// `prompt=login` y `max_age=0`, y tras el callback la cookie nueva
+    /// conserva el `jti`, trae `auth_time` fresco y vuelve a la ruta local.
+    #[tokio::test]
+    async fn el_step_up_conserva_la_sesion_y_vuelve_a_la_ruta_local() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_emisor(&proveedor.issuer).await;
+        let vieja = cookie_de_sesion_con_jti_y_auth_time_hace("jti-de-la-sesion", 16 * 60);
+
+        let (location, respuesta) = step_up_con(
+            &entorno,
+            &proveedor,
+            &vieja,
+            "%2F%3Feditar%3Dweb.container",
+            |proveedor, nonce| {
+                proveedor.firmar(&IdToken::valido(&proveedor.issuer, OIDC_CLIENT_ID, nonce))
+            },
+        )
+        .await;
+
+        assert!(
+            location.contains("prompt=login") && location.contains("max_age=0"),
+            "el step-up pide reautenticación al proveedor: {location}"
+        );
+        assert_eq!(respuesta.status(), StatusCode::FOUND);
+        assert_eq!(
+            header_texto(&respuesta, header::LOCATION).as_deref(),
+            Some("/?editar=web.container"),
+            "el retorno local válido se respeta"
+        );
+
+        let cabecera =
+            header_texto(&respuesta, header::SET_COOKIE).expect("el step-up emite cookie nueva");
+        let valor =
+            valor_de_cookie(&cabecera, SESSION_COOKIE_NAME).expect("la cookie nueva trae valor");
+        let claims = crate::auth::session::verify(
+            &crate::secret::SecretString::new(SECRETO.to_owned()),
+            &valor,
+        )
+        .expect("la cookie nueva verifica");
+        assert_eq!(
+            claims.jti.as_deref(),
+            Some("jti-de-la-sesion"),
+            "es la misma sesión reautenticada, no una nueva"
+        );
+        assert!(
+            crate::auth::session::autenticacion_reciente(
+                claims.auth_time,
+                jsonwebtoken::get_current_timestamp()
+            ),
+            "el auth_time nuevo abre la ventana reciente"
+        );
+    }
+
+    /// Escenario «Retorno local validado»: externo, doble barra, barra
+    /// invertida, controles y longitud excesiva caen a la raíz; la ruta
+    /// local con consulta se respeta.
+    #[test]
+    fn el_retorno_externo_o_invalido_cae_a_la_raiz() {
+        assert_eq!(
+            super::retorno_local(Some("/?editar=web.container")),
+            "/?editar=web.container"
+        );
+        assert_eq!(super::retorno_local(Some("/")), "/");
+        assert_eq!(super::retorno_local(None), "/");
+        assert_eq!(super::retorno_local(Some("")), "/");
+        assert_eq!(super::retorno_local(Some("https://otro.example/")), "/");
+        assert_eq!(super::retorno_local(Some("//otro.example/")), "/");
+        assert_eq!(super::retorno_local(Some("/\\otro.example")), "/");
+        assert_eq!(super::retorno_local(Some("/\ninyectado")), "/");
+        assert_eq!(super::retorno_local(Some("/con espacio")), "/");
+        assert_eq!(super::retorno_local(Some("relativa")), "/");
+        assert_eq!(
+            super::retorno_local(Some(&format!("/{}", "a".repeat(600)))),
+            "/",
+            "un retorno larguísimo no cuela en la Location"
+        );
+    }
+
+    /// Escenario «Otro usuario no sustituye la sesión»: reautenticarse
+    /// como otra persona rechaza el callback sin emitir cookie.
+    #[tokio::test]
+    async fn el_step_up_con_otro_sub_no_sustituye_la_sesion() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_emisor(&proveedor.issuer).await;
+        let vieja = cookie_de_sesion_con_jti_y_auth_time_hace("jti-de-la-sesion", 16 * 60);
+
+        let (_, respuesta) =
+            step_up_con(&entorno, &proveedor, &vieja, "%2F", |proveedor, nonce| {
+                token_con(proveedor, nonce, |claims| {
+                    claims.sub = "otro-sub".to_owned();
+                })
+            })
+            .await;
+
+        assert_eq!(respuesta.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            header_texto(&respuesta, header::SET_COOKIE).is_none(),
+            "otro sub no emite cookie ni sustituye la sesión"
+        );
+    }
+
+    /// Escenario «Sin auth_time fresco no hay ventana»: un `auth_time`
+    /// viejo —el proveedor ignoró el step-up— o ausente rechaza el
+    /// callback sin cookie nueva.
+    #[tokio::test]
+    async fn el_step_up_sin_auth_time_fresco_no_actualiza_la_ventana() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_emisor(&proveedor.issuer).await;
+        let vieja = cookie_de_sesion_con_jti_y_auth_time_hace("jti-de-la-sesion", 16 * 60);
+
+        let (_, respuesta) =
+            step_up_con(&entorno, &proveedor, &vieja, "%2F", |proveedor, nonce| {
+                token_con(proveedor, nonce, |claims| {
+                    claims.auth_time = jsonwebtoken::get_current_timestamp() - 3600;
+                })
+            })
+            .await;
+        assert_eq!(
+            respuesta.status(),
+            StatusCode::UNAUTHORIZED,
+            "auth_time viejo"
+        );
+        assert!(header_texto(&respuesta, header::SET_COOKIE).is_none());
+
+        let issuer = proveedor.issuer.clone();
+        let (_, respuesta) =
+            step_up_con(&entorno, &proveedor, &vieja, "%2F", |proveedor, nonce| {
+                let ahora = jsonwebtoken::get_current_timestamp();
+                proveedor.firmar_claims(&serde_json::json!({
+                    "iss": issuer,
+                    "aud": OIDC_CLIENT_ID,
+                    "sub": crate::test_support::SUB,
+                    "email": EMAIL,
+                    "email_verified": true,
+                    "nonce": nonce,
+                    "iat": ahora,
+                    "exp": ahora + 600,
+                }))
+            })
+            .await;
+        assert_eq!(
+            respuesta.status(),
+            StatusCode::UNAUTHORIZED,
+            "sin auth_time"
+        );
+        assert!(header_texto(&respuesta, header::SET_COOKIE).is_none());
     }
 
     /// Lanza una petición con cookie y devuelve la respuesta sin leer el cuerpo.

@@ -27,7 +27,7 @@ use crate::api::response::ApiResponse;
 use crate::error::AppError;
 use crate::registros::{COLA_INICIAL, LineaDeRegistro};
 use crate::state::AppState;
-use crate::systemd::UnitName;
+use crate::systemd::{UnitName, exigir_quadlet};
 
 /// El nombre del evento que lleva cada línea.
 ///
@@ -62,7 +62,9 @@ const LATIDO: Duration = Duration::from_secs(15);
 /// Empieza a seguir el contenedor de la unidad y sirve su **cola inicial** —las
 /// últimas [`COLA_INICIAL`] líneas— y después cada línea nueva.
 ///
-/// Si la unidad no tiene contenedor —un `.volume`, un `.network`— o Podman no
+/// Si la unidad no es una Quadlet reconocida, `404` con `unit_not_found`
+/// aunque systemd la conozca. Si la unidad no tiene contenedor —un
+/// `.volume`, un `.network`— o Podman no
 /// contesta, la petición falla **antes** de abrir el flujo: un `404` o un `503`
 /// con la envoltura de siempre, no un `text/event-stream` que nunca trae nada.
 pub async fn stream(
@@ -70,6 +72,12 @@ pub async fn stream(
     Path(nombre): Path<String>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, std::io::Error>> + Send + 'static>, AppError> {
     let unidad = UnitName::parse(&nombre)?;
+
+    // Solo Quadlets reconocidas: una unidad que systemd conoce pero que no
+    // salió de una Quadlet contesta `unit_not_found` sin abrir el flujo ni
+    // preguntar a Podman por un contenedor que no es de podpot gobernar.
+    let estado = state.systemd.status(&unidad).await?;
+    exigir_quadlet(&estado)?;
 
     let lineas = state.registros.seguir(&unidad, COLA_INICIAL).await?;
 
@@ -198,9 +206,12 @@ mod tests {
 
     use crate::registros::fake::FakeRegistros;
     use crate::registros::{CAPACIDAD_DE_REGISTROS, LineaDeRegistro, Origen};
+    use crate::systemd::fake::FakeSystemd;
+    use crate::systemd::{ActiveState, UnitFileState, UnitName, UnitOrigin, UnitStatus};
     use crate::test_support::{
-        body_json, cookie_de_sesion, entorno_con_registros, entorno_oidc_con_registros,
-        header_texto, peticion, peticion_cruda, peticion_cruda_con_cookie,
+        body_json, cookie_de_sesion, entorno_con_extra, entorno_con_registros,
+        entorno_oidc_con_registros, header_texto, peticion, peticion_cruda,
+        peticion_cruda_con_cookie,
     };
 
     use super::{EVENTO, EVENTO_TERMINAL, LATIDO, RETRY, flujo};
@@ -264,7 +275,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/centinela-db.service/logs/stream",
+            "/api/v1/units/podpot-demo-db.service/logs/stream",
         )
         .await;
 
@@ -300,7 +311,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/centinela-db.service/logs/stream",
+            "/api/v1/units/podpot-demo-db.service/logs/stream",
         )
         .await;
 
@@ -327,7 +338,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/centinela-db.service/logs/stream",
+            "/api/v1/units/podpot-demo-db.service/logs/stream",
         )
         .await;
         let mut cuerpo = respuesta.into_body().into_data_stream();
@@ -367,7 +378,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/centinela-db.service/logs/stream",
+            "/api/v1/units/podpot-demo-db.service/logs/stream",
         )
         .await;
         let mut cuerpo = respuesta.into_body().into_data_stream();
@@ -427,7 +438,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/datos-volume.service/logs/stream",
+            "/api/v1/units/podpot-demo-web.service/logs/stream",
         )
         .await;
 
@@ -444,7 +455,7 @@ mod tests {
         assert!(
             cuerpo["error"]["message"]
                 .as_str()
-                .is_some_and(|mensaje| mensaje.contains("datos-volume.service")),
+                .is_some_and(|mensaje| mensaje.contains("podpot-demo-web.service")),
             "el error tiene que nombrar la unidad: {cuerpo}"
         );
     }
@@ -458,7 +469,7 @@ mod tests {
         let (status, cuerpo) = peticion(
             &entorno.app(),
             Method::POST,
-            "/api/v1/units/centinela-db.service/logs/stream",
+            "/api/v1/units/podpot-demo-db.service/logs/stream",
         )
         .await;
 
@@ -475,7 +486,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/centinela-db.service/logs/stream",
+            "/api/v1/units/podpot-demo-db.service/logs/stream",
         )
         .await;
 
@@ -500,7 +511,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cookie(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/centinela-db.service/logs/stream",
+            "/api/v1/units/podpot-demo-db.service/logs/stream",
             &cookie_de_sesion(),
         )
         .await;
@@ -535,5 +546,29 @@ mod tests {
             RETRY <= Duration::from_secs(30),
             "un retry muy largo deja el visor muerto tras una caída"
         );
+    }
+
+    /// Escenario «Logs de unidad no Quadlet»: `404 unit_not_found` aunque
+    /// systemd la conozca, sin abrir el flujo.
+    #[tokio::test]
+    async fn los_logs_de_una_unidad_no_quadlet_dan_unit_not_found() {
+        let fake = Arc::new(FakeSystemd::con([UnitStatus {
+            name: UnitName::sin_validar("cron.service"),
+            active_state: ActiveState::Active,
+            sub_state: "running".to_owned(),
+            unit_file_state: UnitFileState::Enabled,
+            origin: UnitOrigin::desde("/usr/lib/systemd/system/cron.service"),
+        }]));
+        let entorno = entorno_con_extra(fake, &[]).await;
+
+        let (status, cuerpo) = peticion(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/units/cron.service/logs/stream",
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(cuerpo["error"]["code"], "unit_not_found");
     }
 }

@@ -31,3 +31,23 @@ export function obtenerSesion(): Promise<Sesion> {
 export function cerrarLaSesion(): Promise<null> {
   return peticion<null>('/auth/logout', { method: 'POST' })
 }
+
+/**
+ * URL del login de reautenticación delicada con retorno local.
+ *
+ * El retorno lo valida el servidor —una sola barra inicial, sin barra
+ * invertida ni controles— y un retorno externo o inválido cae a la raíz:
+ * aquí solo se construye la consulta.
+ */
+export function urlDeReautenticacion(retorno: string): string {
+  return `/api/v1/auth/login?reauth=1&return_to=${encodeURIComponent(retorno)}`
+}
+
+/**
+ * Salta a reautenticarse: es una navegación, no una petición de datos.
+ * Al volver, la acción delicada **no** se reejecuta sola: se confirma de
+ * nuevo con la ventana reciente ya abierta.
+ */
+export function irAReautenticar(retorno: string): void {
+  window.location.href = urlDeReautenticacion(retorno)
+}
