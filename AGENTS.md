@@ -1,31 +1,65 @@
 # podpot — Instrucciones para agentes
 
-> Las directivas globales del entorno (OpenSpec SDD + TDD, tags de estado, gitflow + gitmoji, planes/documentación, subagentes, ahorro de contexto) se inyectan en cada sesión desde `~/.config/opencode/AGENTS.md`. Aquí solo lo **específico de este repositorio**; no se repiten.
+> Las directivas globales del entorno (OpenSpec SDD + TDD, tags de estado,
+> gitflow + gitmoji, planes/documentación, subagentes, ahorro de contexto) se
+> inyectan en cada sesión desde la configuración global del agente. Aquí solo
+> lo **específico de este repositorio**; no se repiten.
 
-**Qué es podpot:** panel web para gestionar **quadlets de Podman** de la instancia **rootless** de systemd (`systemctl --user`). Dos funciones: (1) mostrar el estado de cada contenedor y controlarlo (start/stop/restart/…); (2) **crear** quadlets nuevas.
+**Qué es podpot:** panel web para gestionar **Quadlets de Podman** de la
+instancia **rootless** de systemd de usuario. La especificación de producto
+nueva manda sobre el estado anterior: paridad funcional con dockrs sobre
+Quadlets, tarjetas por etiqueta `podpot.stack`, recursos sin dueña, tres
+verdades con discrepancias visibles, OIDC obligatorio fuera de loopback y
+despliegue como contenedor con su propio Quadlet.
 
-**Estado: greenfield con arquitectura validada.** No hay código aún. El *spike* de despliegue (abajo) ya está **en verde**: D-Bus al systemd de usuario funciona desde el contenedor con el montaje correcto.
+**Estado: panel funcional anterior a la especificación, en fase 0.** Hay
+código, tests y CI. La fase 0 (seguridad y publicación inmediata) se sigue en
+`plans/PLAN-032.md`; el modelo nuevo llega en fases posteriores. No presentes
+el objetivo como si ya existiera, ni el estado actual como si fuera el
+objetivo.
 
-## Arquitectura decidida
+## Estado actual frente a objetivo
+
+| Tema | Estado actual | Objetivo | Cambia en |
+|---|---|---|---|
+| Agrupación | Prefijo de nombre y `groups.toml` | Solo `Label=podpot.stack=<nombre>`, clave fija | Fase 1 |
+| Descubrimiento | Unidades generadas por systemd | Raíz de `~/.config/containers/systemd`, sin drop-ins | Fase 1 |
+| Tipos | `.pod` creable, `.kube` listable | `.container`, `.volume`, `.network`, `.image`, `.build` | Fase 1 |
+| Recursos | Dentro del grupo | Ficha propia sin dueña, referencias desde tarjetas | Fase 1 |
+| Editor | Formulario tipado que reescribe y puede perder claves no modeladas | Editor seguro con validación del generador, conflicto y copia previa | Guarda en fase 0 PR 6; editor en fase 2 |
+| Logs | API de Podman | journald por unidad más salida de acciones | Fase 3 |
+| Acceso a systemd/Podman | D-Bus directo, sin invocar binarios | Híbrido: D-Bus, API de Podman y CLI canónica (generador `--dryrun`, `journalctl`) | Fases 2-3 |
+| Autenticación | OIDC genérico opcional, sin lista permitida | OIDC obligatorio fuera de loopback, lista permitida, sesión de 7 días, reautenticación delicada | Fase 0 PR 3-6 |
+| Persistencia | SQLite con `DATABASE_URL` obligatoria | Sin base de datos: ajustes en HOME, auditoría en journal | Fase 0 PR 2 |
+| Despliegue | Sin vía soportada; compose retirado en fase 0 PR 1 | Contenedor con Quadlet propio, HOME completo y sockets, `keep-id` | Fase 0 PR 7 |
+| Frontend | React + TypeScript + Ant Design, solo español | Bilingüe español/inglés, compilado e incrustado | Fase 6 |
+| Publicación | MIT, versión alineada, imagen amd64 manual | Igual, con medición de ligereza publicada | Fase 0 PR 1 y 7 |
+
+## Arquitectura que no cambia
 
 | Tema | Decisión |
 |---|---|
 | Backend | Rust + **Axum** |
 | Frontend | React + TypeScript + **Ant Design** (Vite, pnpm, Vitest) |
-| Interfaz con systemd | **D-Bus directo (`zbus`)** contra `org.freedesktop.systemd1` — **no** shell-out a `systemctl` |
-| Alcance | **Solo rootless** (`--user`); nunca unidades de sistema/root |
-| Persistencia | **SQLite** vía `sqlx`, migraciones embebidas, WAL |
-| Despliegue | **Contenedor** rootless (patrón kesto) — **validado** (ver Spike) |
-| Autenticación | Bind a **loopback** en dev; **OIDC opcional** (patrón kesto) para exposición |
+| Alcance | **Solo rootless** (systemd de usuario); nunca unidades de sistema |
+| Despliegue | **Contenedor** rootless con su propio Quadlet |
+| Licencia | **MIT**, Lorenzo Carbonell, 2026, también en el frontend |
+| Telemetría | Cero; sin llamadas a casa |
 
-### Por qué D-Bus y no shell-out
+### Por qué D-Bus para las unidades
 
-- Una quadlet **es** una unidad systemd: el estado autoritativo vive en **systemd**, no en Podman. **La API de Podman no puede accionar una quadlet**; solo systemd puede.
-- qctl usa shell-out a `systemctl --user`, pero aquí se elige D-Bus por: estado **tipado** (sin parsear texto), **push** con `PropertiesChanged` para el panel en vivo (SSE), y no cargar el binario `systemctl` en la imagen.
+Una Quadlet **es** una unidad systemd: el estado autoritativo de la unidad vive
+en **systemd**, no en Podman, y solo systemd puede accionarla. D-Bus da estado
+tipado sin parsear texto y empuje con `PropertiesChanged` para el panel en
+vivo por SSE. La API de Podman y la CLI canónica entran donde D-Bus no llega:
+consumo, terminal, validación con el generador y logs de journald.
 
 ## Spike validado (2026-11-21) — receta que funciona
 
-Probado en esta máquina (podman 6.1.4, systemd **262.1-1-arch**, uid 1000, `Linger=yes`) sobre la unidad desechable `podpot-spike.service` y sobre quadlets reales (`centinela-db.service`): `GetVersion`, `Get(ActiveState)`, `StartUnit`/`StopUnit` y `Get(UnitFileState)` responden desde el contenedor.
+Probado con podman 6.1.4, systemd 262.1-1-arch, uid 1000 y `Linger=yes` sobre
+una unidad desechable y sobre Quadlets reales: `GetVersion`,
+`Get(ActiveState)`, `StartUnit`/`StopUnit` y `Get(UnitFileState)` responden
+desde el contenedor.
 
 **Receta obligatoria** (ninguna pieza es opcional):
 
@@ -37,40 +71,60 @@ podman run --rm --userns=keep-id \
   podpot ...
 ```
 
-- **`--userns=keep-id` es imprescindible.** Sin él, el bus montado existe pero **no responde** (`Did not receive a reply`): el uid del contenedor debe coincidir con el del host (1000). Es el fallo más fácil de no diagnosticar.
-- ❌ **No uses `--userns=keep-id` + `apk`/`apt` en runtime**: con keep-id el proceso corre como uid 1000 (no root) y la instalación de paquetes falla (`Unable to open log: Permission denied`). **Bakea todas las dependencias en la imagen y corre como el usuario no-root del host.**
-- El bus de usuario (`/run/user/<uid>/bus`) es `srw-rw-rw-`; se puede montar el socket o el directorio `/run/user/<uid>` completo.
-- En el host hace falta `loginctl enable-linger $USER` (ya está activo aquí) para que el usuario/systemd existan sin sesión.
+- **`--userns=keep-id` es imprescindible.** Sin él, el bus montado existe pero
+  **no responde**: el uid del contenedor debe coincidir con el del host. Es el
+  fallo más fácil de no diagnosticar.
+- No uses `--userns=keep-id` con instalación de paquetes en runtime: con
+  keep-id el proceso corre como el usuario del host, no como root, y la
+  instalación falla. **Hornea todas las dependencias en la imagen.**
+- El bus de usuario se puede montar como socket o como directorio
+  `/run/user/<uid>` completo.
+- En el host hace falta linger activo para que el usuario y su systemd existan
+  sin sesión.
 
 ## Trampas que un agente rompería por defecto
 
-- **Nombres de unidad escapados en D-Bus** (`foo.service` → `foo_2eservice`; `-` → `_2d`; `.` → `_2e`). No pases el basename crudo a las rutas `/org/freedesktop/systemd1/unit/*`.
-- **`StartUnit`/`StopUnit`/`RestartUnit` son asíncronos**: devuelven un *job* (`/org/freedesktop/systemd1/job/<id>`). Confirma por `PropertiesChanged`/consulta del job; no asumas éxito inmediato.
-- **El nombre de unidad sale del basename**, no de `ContainerName=`: `<stem>.service` para `.container`, `<stem>-volume.service` para `.volume`, `<stem>-network.service` para `.network`. `ServiceName=` cambia el nombre de la **unidad**; `ContainerName=` solo el del contenedor Podman.
-- Las quadlets aparecen como unidades **`UnitFileState=generated`** (no `enabled`/`disabled`): no las trates como unidades normales al filtrar.
-- **Migraciones con prefijo numérico entero** (`0001_init.sql`), **no** forma Flyway `V001__x.sql`: `sqlx::migrate!()` parte por el primer `_` y hace `parts[0].parse::<i64>()`.
-- **`foreign_keys` en las opciones de conexión del pool**, nunca en un `PRAGMA` suelto (el `ON DELETE CASCADE` no ocurre sin que nada lo delate).
-- El descubrimiento de quadlets **solo mira el primer nivel** de los directorios fuente (divergencia consciente con el runtime real, que es recursivo). Heredado de qctl.
+- **Nombres de unidad escapados en D-Bus**: el basename crudo no va en las
+  rutas de unidad; `-` y `.` se escapan. No pases el nombre sin escapar.
+- **`StartUnit`/`StopUnit`/`RestartUnit` son asíncronos**: devuelven un job.
+  Confirma por `PropertiesChanged` o consultando el job; no asumas éxito
+  inmediato.
+- **El nombre de unidad sale del basename del archivo**, no de
+  `ContainerName=`: `<stem>.service` para `.container`, `<stem>-volume.service`
+  para `.volume`, `<stem>-network.service` para `.network`. `ServiceName=`
+  cambia el nombre de la unidad; `ContainerName=` solo el del contenedor.
+- Las Quadlets aparecen como unidades **`UnitFileState=generated`**: no las
+  trates como unidades normales al filtrar.
+- El descubrimiento actual **solo mira el primer nivel** de los directorios
+  fuente. El objetivo es la raíz de `~/.config/containers/systemd`, sin
+  recursión y sin drop-ins.
+- Mientras SQLite siga presente (hasta el PR 2 de la fase 0): migraciones con
+  prefijo numérico entero y `foreign_keys` en las opciones de conexión del
+  pool, nunca en un `PRAGMA` suelto.
 
-## Layout (decidido)
+## Layout
 
 ```text
-backend/     Rust + Axum (D-Bus, SQLite, API REST + SSE)
+backend/     Rust + Axum (D-Bus, API REST + SSE)
 frontend/    React + TS + Antd (Vite, pnpm, Vitest)
-backend/migrations/  esquema SQLite (sqlx embebido, resuelto por `sqlx::migrate!`)
-docs/        un documento por feature
-plans/       planes de implementación
+docs/        un documento por feature; los superados llevan nota histórica
+plans/       planes de implementación, uno por trabajo
+openspec/    especificaciones y changes del protocolo SDD
+scripts/     comprobaciones sin dependencias, como la de publicación
 ```
 
-`backend/` + `frontend/`, **no** `src/` + `ui/` (que es la convención de kesto: **no la mezcles aquí**).
+## Proceso
 
-## Proceso (paridad con kesto, sin repetir el detalle)
-
-Todo pasa por un **`.justfile`** con `check` (fmt → clippy → test), `check-all` (incluye `ui-*`) y el ciclo gitflow/OpenSpec/planes. Frontend con **pnpm**. Los detalles del ciclo están en las directivas globales y en `/data/rust/kesto/AGENTS.md`; no los dupliques aquí.
-
-## Referencias del entorno (leer antes de diseñar)
-
-| Ruta | Qué reutilizar |
-|---|---|
-| `/data/rust/qctl` | Lógica de quadlets: descubrimiento (`./quadlets/` + `.`, primer nivel), enlaces en `$HOME/.config/containers/systemd`, stacks root `~/.config/containers/available`, nombres de unidad, colisiones de basename, pruebas con shims |
-| `/data/rust/kesto` | Patrón de app completa: Axum + `sqlx`/SQLite + OIDC + SSE, `compose.yaml`, `.justfile`, gitflow, `Dockerfile`, layout `src/`+`ui/` (referencia, no se copia) |
+- **OpenSpec antes que código**: ningún cambio de comportamiento sin change
+  aprobado en `openspec/changes/`, validación estricta y archivo del change al
+  cerrar.
+- **Gitflow**: nada directo en `main` ni en `development`; ramas `feature/*` o
+  `chore/*` hacia `development`, commits con gitmoji y conventional commits.
+  Detalle en [GIT_FLOW.md](GIT_FLOW.md).
+- **Calidad**: todo pasa por el `.justfile` — `just check-all` replica el CI,
+  `just publication-check` guarda el escaparate y `just justfile-check` el
+  formato del propio justfile. Frontend con **pnpm**.
+- **Planes**: un plan por trabajo en `plans/PLAN-NNN.md`; al cerrarlo se
+  renombra a `-ARCHIVED`, nunca se borra.
+- **Versionado**: mientras la mayor sea 0, un cambio rompiente sube minor. La
+  1.0 se decide expresamente, no por la puerta de atrás.

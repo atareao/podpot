@@ -20,8 +20,8 @@ user := "atareao"
 name := "podpot"
 port := "8080"
 
-# Base de datos local (desarrollo, fuera del contenedor). El contenedor usa
-# `sqlite:///app/data/podpot.db` (ver compose.yaml).
+# Base de datos local (desarrollo, fuera del contenedor). SQLite se retira
+# entera en el PR 2 de la fase 0; el ejemplo compose ya se retiró en el PR 1.
 database_url := env_var_or_default("DATABASE_URL", "sqlite://data/podpot.db")
 db_file := env_var_or_default("PODPOT_DB_FILE", "data/podpot.db")
 
@@ -77,6 +77,11 @@ justfile-check:
 # Aplica formato al .justfile.
 justfile-fmt:
     @just --fmt
+
+# Línea base de publicación: licencia, versiones alineadas y sin ejemplos
+# inseguros. Es la misma comprobación que corre en CI y antes de release.
+publication-check:
+    @scripts/check-publication.sh
 
 # ── Panel (React + Antd, en frontend/) ─────────────────────────────────────
 

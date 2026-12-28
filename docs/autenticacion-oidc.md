@@ -1,5 +1,9 @@
 # autenticacion-oidc — inicio de sesión OIDC opcional
 
+> **Documento histórico.** Describe OIDC opcional como estado deseado, superado por la especificación
+> nueva y por la fase 0 (`plans/PLAN-032.md`). Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Autenticación **opcional** para poder exponer el panel fuera de loopback. Por defecto (`disabled`) la app sigue abierta como hoy; con las variables del proveedor (`oidc`) exige sesión para toda la superficie de negocio mediante un **flujo OIDC** y una **sesión JWT en cookie**. Reutiliza el patrón ya probado de **kesto**.
