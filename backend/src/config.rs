@@ -721,9 +721,7 @@ mod tests {
     /// nombra la variable, nunca el valor por defecto.
     #[test]
     fn un_bind_vacio_no_cae_al_defecto() {
-        let error = Config::from_source(fuente(&[
-            ("BIND_ADDRESS", ""),
-        ]))
+        let error = Config::from_source(fuente(&[("BIND_ADDRESS", "")]))
         .expect_err("un BIND_ADDRESS vacío no puede dar una configuración en pie");
 
         assert_eq!(
@@ -749,9 +747,7 @@ mod tests {
             "localhost",
             "127.0.0.1:no-es-un-puerto",
         ] {
-            let error = Config::from_source(fuente(&[
-                ("BIND_ADDRESS", malo),
-            ]))
+            let error = Config::from_source(fuente(&[("BIND_ADDRESS", malo)]))
             .expect_err("un BIND_ADDRESS malformado no puede dar una configuración en pie");
 
             assert!(
@@ -812,9 +808,7 @@ mod tests {
     /// Requisito «Variables del entorno»: `RUST_LOG` definida se respeta.
     #[test]
     fn rust_log_definida_se_respeta() {
-        let config = Config::from_source(fuente(&[
-            ("RUST_LOG", "podpot=debug,tower_http=warn"),
-        ]))
+        let config = Config::from_source(fuente(&[("RUST_LOG", "podpot=debug,tower_http=warn")]))
         .expect("RUST_LOG es un filtro válido");
 
         assert_eq!(config.log_filter, "podpot=debug,tower_http=warn");
@@ -827,15 +821,11 @@ mod tests {
         let config = Config::from_source(minimo()).expect("la configuración mínima debe leerse");
         assert_eq!(config.systemd_backend, SystemdBackend::Dbus);
 
-        let config = Config::from_source(fuente(&[
-            ("PODPOT_SYSTEMD", "fake"),
-        ]))
+        let config = Config::from_source(fuente(&[("PODPOT_SYSTEMD", "fake")]))
         .expect("`fake` es un backend conocido");
         assert_eq!(config.systemd_backend, SystemdBackend::Fake);
 
-        let error = Config::from_source(fuente(&[
-            ("PODPOT_SYSTEMD", "telepatia"),
-        ]))
+        let error = Config::from_source(fuente(&[("PODPOT_SYSTEMD", "telepatia")]))
         .expect_err("un backend desconocido no puede arrancar");
         assert!(
             matches!(

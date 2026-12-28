@@ -75,14 +75,7 @@ async fn main() -> ExitCode {
     let (disparador, apagado) = watch::channel(false);
 
     // 7. Escucha y apagado: el estado se compone con las piezas ya resueltas.
-    let estado = AppState::new(
-        config,
-        systemd,
-        trabajos,
-        registros,
-        eventos,
-        apagado,
-    );
+    let estado = AppState::new(config, systemd, trabajos, registros, eventos, apagado);
     let direccion = estado.bind_address();
 
     let listener = match tokio::net::TcpListener::bind(direccion).await {
@@ -114,7 +107,6 @@ async fn main() -> ExitCode {
     // El fan-out mira el mismo canal de cierre, así que termina solo; se espera
     // para no dejar una tarea a la espalda.
     let _ = fanout.await;
-
 
     match resultado {
         Ok(()) => {

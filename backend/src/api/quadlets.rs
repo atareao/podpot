@@ -72,8 +72,7 @@ pub async fn crear(
         AppError::BadRequest("el cuerpo no es una creación de quadlet válida".to_owned())
     })?;
 
-    let resultado =
-        service::crear(&state.config.quadlet_dir, state.systemd.as_ref(), draft).await;
+    let resultado = service::crear(&state.config.quadlet_dir, state.systemd.as_ref(), draft).await;
     registrar_accion(
         identidad.as_ref().map(|Extension(i)| i),
         "create",
@@ -116,13 +115,8 @@ pub async fn editar(
 ) -> Result<(StatusCode, ApiResponse<QuadletOutcome>), AppError> {
     let draft = borrador_de_edicion(&cuerpo)?;
 
-    let resultado = service::editar(
-        &state.config.quadlet_dir,
-        state.systemd.as_ref(),
-        &nombre,
-        draft,
-    )
-    .await;
+    let resultado =
+        service::editar(&state.config.quadlet_dir, state.systemd.as_ref(), &nombre, draft).await;
     registrar_accion(
         identidad.as_ref().map(|Extension(i)| i),
         "edit",
@@ -160,8 +154,8 @@ pub async fn borrar(
     identidad: Option<Extension<SessionIdentity>>,
     Path(nombre): Path<String>,
 ) -> Result<(StatusCode, ApiResponse<QuadletOutcome>), AppError> {
-    let resultado =
-        service::borrar(&state.config.quadlet_dir, state.systemd.as_ref(), &nombre).await;
+    let resultado = service::borrar(&state.config.quadlet_dir, state.systemd.as_ref(), &nombre)
+        .await;
     registrar_accion(
         identidad.as_ref().map(|Extension(i)| i),
         "delete",
