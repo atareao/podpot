@@ -44,9 +44,17 @@ primero. Ver `plans/PLAN-032.md`.
   usuario. La sesión dura 7 días, con renovación deslizante en las últimas
   24 horas; cerrar sesión la invalida en el servidor mientras el proceso
   vive. No hay roles: todos los permitidos pueden todo. La fase 0 aún no
-  está cerrada (quedan endurecimiento HTTP, reautenticación delicada y el
-  ejemplo Quadlet), así que no despliegues un estado intermedio como si lo
-  estuviera.
+  está cerrada (quedan reautenticación delicada y el ejemplo Quadlet),
+  así que no despliegues un estado intermedio como si lo estuviera.
+- **La superficie HTTP está endurecida.** Toda petición exige un `Host`
+  permitido (`PODPOT_ALLOWED_HOSTS` o loopback); las mutaciones exigen
+  la cabecera `x-podpot-request: 1`, así que los clientes API que
+  mutaban solo con cookie tienen que añadirla; un `Origin` ajeno en
+  mutaciones y SSE se rechaza; las respuestas llevan CSP restrictiva y
+  cabeceras de seguridad (HSTS solo con redirect HTTPS); el cuerpo de
+  la API se acota a 1 MiB; y la salud pública solo dice estado y modo
+  de autenticación. Un proxy inverso tiene que preservar el `Host`
+  público, declarado en `PODPOT_ALLOWED_HOSTS`.
 - Durante la fase 0 **no hay vía de despliegue soportada** hasta que llegue el
   ejemplo Quadlet. El desarrollo local en loopback es la vía segura.
 - Editar desde el formulario tipado puede perder claves que el formulario no

@@ -14,6 +14,7 @@ pub mod jobs;
 pub mod logs;
 pub mod quadlets;
 pub mod response;
+pub mod security;
 pub mod stream;
 pub mod units;
 
@@ -82,34 +83,45 @@ pub fn router(state: AppState) -> Router {
     // La salud es lo único público en cualquier modo.
     let public = Router::new().route("/health", get(health::health));
 
-    // La superficie de negocio: las unidades, sus acciones, la creación y
-    // edición de quadlets y el canal en vivo. Cuelga de aquí, y no de la mitad
-    // pública, por construcción: el *gate* la alcanza sin que nadie tenga que
+    // La superficie de negocio se parte en lecturas, canales SSE y
+    // mutaciones porque la capa de seguridad HTTP se cuelga solo de las
+    // dos últimas —CSRF y Origin en mutaciones, Origin en SSE— con
+    // `route_layer`, como el *gate*: así no alcanza a los *fallbacks* y
+    // el `404`/`405` con envoltura se preserva. Una ruta de mutación
+    // nueva tiene que nacer en `mutaciones`, o nacerá sin guarda CSRF.
+    // Todo cuelga de la mitad de negocio, y no de la pública, por
+    // construcción: el *gate* la alcanza sin que nadie tenga que
     // acordarse.
-    let negocio = Router::new()
+    let lecturas = Router::new()
         .route("/units", get(units::listar))
-        // La ruta del canal en vivo va **antes** que la de la acción —dos
-        // segmentos frente a tres— para que `stream` no se confunda con un nombre
-        // de unidad: el router resuelve por forma, no por orden, pero leerlo así
-        // deja claro que son dos recursos distintos. El SSE queda protegido por el
-        // mismo *gate* que el resto: no hay ninguna excepción en el router.
+        .route("/quadlets/{name}", get(quadlets::leer));
+
+    // Los canales en vivo: dos segmentos los de unidades y trabajos,
+    // cuatro el de logs, así que ninguno se confunde con la acción de
+    // tres. El SSE queda protegido por el mismo *gate* que el resto:
+    // no hay ninguna excepción en el router.
+    let canales = Router::new()
         .route("/units/stream", get(stream::stream))
-        // El canal de progreso de los jobs: dos segmentos, como el de unidades, y
-        // por eso no se confunde con ninguna acción. Es su propio recurso —los jobs
-        // de systemd, no las unidades— y va bajo el mismo *gate* que el resto.
         .route("/jobs/stream", get(jobs::stream))
-        // El canal de logs de una unidad: cuatro segmentos, así que no se confunde
-        // con la acción —tres—. Cuelga de la mitad de negocio y por eso el *gate*
-        // lo cubre sin ninguna excepción, igual que el canal en vivo.
         .route("/units/{name}/logs/stream", get(logs::stream))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            security::mutacion_o_sse,
+        ));
+
+    let mutaciones = Router::new()
         .route("/units/{name}/{action}", post(units::accionar))
         .route("/quadlets", post(quadlets::crear))
         .route(
             "/quadlets/{name}",
-            get(quadlets::leer)
-                .patch(quadlets::editar)
-                .delete(quadlets::borrar),
-        );
+            axum::routing::patch(quadlets::editar).delete(quadlets::borrar),
+        )
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            security::mutacion_o_sse,
+        ));
+
+    let negocio = lecturas.merge(canales).merge(mutaciones);
 
     // Con proveedor, el flujo de entrada es público y las rutas de sesión, de
     // negocio; sin él, ni unas ni otras se declaran —contestan el `404` de la
@@ -120,7 +132,17 @@ pub fn router(state: AppState) -> Router {
             public
                 .route("/auth/login", get(auth::login))
                 .route("/auth/callback", get(auth::callback))
-                .route("/auth/logout", post(auth::logout)),
+                // El logout es público pero muta: lleva la guarda CSRF
+                // igual que el resto de mutaciones, o una página ajena
+                // podría cerrar la sesión de quien la visita.
+                .merge(
+                    Router::new()
+                        .route("/auth/logout", post(auth::logout))
+                        .route_layer(axum::middleware::from_fn_with_state(
+                            state.clone(),
+                            security::mutacion_o_sse,
+                        )),
+                ),
             negocio.route("/auth/session", get(auth::session)),
         ),
         None => (public, negocio),
@@ -170,10 +192,17 @@ pub fn router(state: AppState) -> Router {
     // El fallback del router es lo que atiende todo lo que no es de la API: con
     // panel, sus ficheros (y el `index.html` para lo que no sea fichero); sin
     // panel, el `404` de la casa.
+    // La capa global de seguridad envuelve todo —API, panel y
+    // *fallbacks*—: Host permitido, cuerpo de la API acotado y
+    // cabeceras en toda respuesta.
     match state.config.static_dir.as_deref() {
         Some(dir) => app.fallback_service(panel(dir)),
         None => app.fallback(ruta_inexistente),
     }
+    .layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        security::global,
+    ))
     .with_state(state)
 }
 
@@ -230,16 +259,19 @@ mod tests {
         dir
     }
 
-    /// Escenario «Salud disponible»: sin autenticación, `200` y el modo de escucha.
+    /// Escenario «Salud disponible»: sin autenticación, `200`, estado y
+    /// modo, sin versión ni bind.
     #[tokio::test]
-    async fn la_ruta_de_salud_esta_viva_y_dice_donde_escucha() {
+    async fn la_ruta_de_salud_esta_viva_y_es_minima() {
         let entorno = entorno().await;
 
         let (status, cuerpo) = peticion(&entorno.app(), Method::GET, "/api/v1/health").await;
 
         assert_eq!(status, StatusCode::OK);
         assert_eq!(cuerpo["data"]["status"], "ok");
-        assert_eq!(cuerpo["data"]["bind_address"], "127.0.0.1:8080");
+        assert_eq!(cuerpo["data"]["auth_mode"], "disabled");
+        assert!(cuerpo["data"].get("version").is_none(), "{cuerpo}");
+        assert!(cuerpo["data"].get("bind_address").is_none(), "{cuerpo}");
     }
 
     /// Escenario «Recurso desconocido»: también en los errores, la envoltura.
@@ -504,17 +536,6 @@ mod tests {
         let (_, cuerpo) = peticion(&entorno.app(), Method::GET, "/api/v1/health").await;
 
         assert_eq!(cuerpo["data"]["auth_mode"], "disabled");
-    }
-
-    /// La salud trae la versión del paquete: el panel la muestra y el contrato de
-    /// la interfaz la espera.
-    #[tokio::test]
-    async fn la_salud_publica_la_version() {
-        let entorno = entorno().await;
-
-        let (_, cuerpo) = peticion(&entorno.app(), Method::GET, "/api/v1/health").await;
-
-        assert_eq!(cuerpo["data"]["version"], env!("CARGO_PKG_VERSION"));
     }
 
     // --- El canal en vivo, bajo el mismo *gate* ------------------------------

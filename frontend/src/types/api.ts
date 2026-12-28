@@ -188,9 +188,9 @@ export interface ProgresoDeJob {
  */
 export type ModoDeAutenticacion = 'disabled' | 'oidc'
 
-/** `GET /api/v1/health` (público) — versión y modo de autenticación. */
+/** `GET /api/v1/health` (público) — estado y modo de autenticación, nada más. */
 export interface Health {
-  version: string
+  status: string
   auth_mode: ModoDeAutenticacion
 }
 

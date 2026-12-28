@@ -11,8 +11,8 @@ import { unidad } from '../../../tests/fixtures'
  * porque es la integración lo que estas pruebas afirman.
  */
 
-const SALUD_OIDC = { version: '0.1.0', auth_mode: 'oidc' } as const
-const SALUD_DISABLED = { version: '0.1.0', auth_mode: 'disabled' } as const
+const SALUD_OIDC = { status: 'ok', auth_mode: 'oidc' } as const
+const SALUD_DISABLED = { status: 'ok', auth_mode: 'disabled' } as const
 const SESION = { sub: 'ana', email: 'ana@example.org', auth_time: null, recent_auth_until: null } as const
 
 function respuesta(status: number, cuerpo: unknown): Response {

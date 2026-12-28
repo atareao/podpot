@@ -47,7 +47,7 @@ function enrutar(manejador: (url: string) => Response | undefined) {
   fetchFalso.mockImplementation(async (entrada) => {
     const url = String(entrada)
     if (url.endsWith('/health')) {
-      return respuestaFalsa(200, { version: '0.1.0', auth_mode: 'oidc' })
+      return respuestaFalsa(200, { status: 'ok', auth_mode: 'oidc' })
     }
     const respuesta = manejador(url)
     if (respuesta === undefined) throw new Error(`ruta inesperada: ${url}`)
@@ -67,7 +67,7 @@ afterEach(() => {
 describe('useSesion', () => {
   it('lee el modo de autenticación de /health', async () => {
     fetchFalso.mockResolvedValue(
-      respuestaFalsa(200, { version: '0.1.0', auth_mode: 'disabled' }),
+      respuestaFalsa(200, { status: 'ok', auth_mode: 'disabled' }),
     )
 
     montar(<Sonda />)
@@ -77,7 +77,7 @@ describe('useSesion', () => {
 
   it('en modo disabled no llama a ninguna ruta de /auth', async () => {
     fetchFalso.mockResolvedValue(
-      respuestaFalsa(200, { version: '0.1.0', auth_mode: 'disabled' }),
+      respuestaFalsa(200, { status: 'ok', auth_mode: 'disabled' }),
     )
 
     montar(<Sonda />)
