@@ -722,7 +722,7 @@ mod tests {
     #[test]
     fn un_bind_vacio_no_cae_al_defecto() {
         let error = Config::from_source(fuente(&[("BIND_ADDRESS", "")]))
-        .expect_err("un BIND_ADDRESS vacío no puede dar una configuración en pie");
+            .expect_err("un BIND_ADDRESS vacío no puede dar una configuración en pie");
 
         assert_eq!(
             error,
@@ -748,7 +748,7 @@ mod tests {
             "127.0.0.1:no-es-un-puerto",
         ] {
             let error = Config::from_source(fuente(&[("BIND_ADDRESS", malo)]))
-            .expect_err("un BIND_ADDRESS malformado no puede dar una configuración en pie");
+                .expect_err("un BIND_ADDRESS malformado no puede dar una configuración en pie");
 
             assert!(
                 matches!(
@@ -809,7 +809,7 @@ mod tests {
     #[test]
     fn rust_log_definida_se_respeta() {
         let config = Config::from_source(fuente(&[("RUST_LOG", "podpot=debug,tower_http=warn")]))
-        .expect("RUST_LOG es un filtro válido");
+            .expect("RUST_LOG es un filtro válido");
 
         assert_eq!(config.log_filter, "podpot=debug,tower_http=warn");
     }
@@ -822,11 +822,11 @@ mod tests {
         assert_eq!(config.systemd_backend, SystemdBackend::Dbus);
 
         let config = Config::from_source(fuente(&[("PODPOT_SYSTEMD", "fake")]))
-        .expect("`fake` es un backend conocido");
+            .expect("`fake` es un backend conocido");
         assert_eq!(config.systemd_backend, SystemdBackend::Fake);
 
         let error = Config::from_source(fuente(&[("PODPOT_SYSTEMD", "telepatia")]))
-        .expect_err("un backend desconocido no puede arrancar");
+            .expect_err("un backend desconocido no puede arrancar");
         assert!(
             matches!(
                 error,
@@ -854,10 +854,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         let ruta = dir.path().to_str().expect("la ruta de prueba es UTF-8");
 
-        let mut config = Config::from_source(fuente(&[
-            ("PODPOT_STATIC_DIR", ruta),
-        ]))
-        .expect("un directorio de panel existente es configuración válida");
+        let mut config = Config::from_source(fuente(&[("PODPOT_STATIC_DIR", ruta)]))
+            .expect("un directorio de panel existente es configuración válida");
 
         config.confirmar_panel();
 
@@ -868,10 +866,8 @@ mod tests {
     /// configuración no toca el sistema de ficheros.
     #[test]
     fn podpot_static_dir_se_lee_tal_y_como_llega() {
-        let config = Config::from_source(fuente(&[
-            ("PODPOT_STATIC_DIR", "/no/existe/este/panel"),
-        ]))
-        .expect("un panel ausente no puede impedir el arranque");
+        let config = Config::from_source(fuente(&[("PODPOT_STATIC_DIR", "/no/existe/este/panel")]))
+            .expect("un panel ausente no puede impedir el arranque");
 
         assert_eq!(
             config.static_dir.as_deref(),
@@ -884,10 +880,9 @@ mod tests {
     /// rompe el arranque, se arranca sólo como API.
     #[test]
     fn un_podpot_static_dir_inexistente_se_descarta_al_confirmar() {
-        let mut config = Config::from_source(fuente(&[
-            ("PODPOT_STATIC_DIR", "/no/existe/este/panel"),
-        ]))
-        .expect("un panel ausente no puede impedir el arranque");
+        let mut config =
+            Config::from_source(fuente(&[("PODPOT_STATIC_DIR", "/no/existe/este/panel")]))
+                .expect("un panel ausente no puede impedir el arranque");
 
         config.confirmar_panel();
 
@@ -898,10 +893,8 @@ mod tests {
     /// suyas: describe lo que sí puede contar.
     #[test]
     fn describe_cuenta_lo_que_puede_contar() {
-        let config = Config::from_source(fuente(&[
-            ("BIND_ADDRESS", "127.0.0.1:9999"),
-        ]))
-        .expect("la configuración se lee");
+        let config = Config::from_source(fuente(&[("BIND_ADDRESS", "127.0.0.1:9999")]))
+            .expect("la configuración se lee");
 
         let descrito = config.describe();
 
@@ -957,10 +950,8 @@ mod tests {
         std::fs::write(&fichero, "no soy un directorio").expect("el fichero de prueba se escribe");
         let ruta = fichero.to_str().expect("la ruta de prueba es UTF-8");
 
-        let error = Config::from_source(fuente(&[
-            ("PODPOT_QUADLET_DIR", ruta),
-        ]))
-        .expect_err("un destino que no es un directorio no puede dar un arranque");
+        let error = Config::from_source(fuente(&[("PODPOT_QUADLET_DIR", ruta)]))
+            .expect_err("un destino que no es un directorio no puede dar un arranque");
 
         assert!(
             matches!(
@@ -986,10 +977,9 @@ mod tests {
     /// estar en pie, porque la creación no inventa directorios.
     #[test]
     fn un_podpot_quadlet_dir_ausente_no_arranca() {
-        let error = Config::from_source(fuente(&[
-            ("PODPOT_QUADLET_DIR", "/no/existe/esta/carpeta"),
-        ]))
-        .expect_err("un destino que no existe no puede dar un arranque");
+        let error =
+            Config::from_source(fuente(&[("PODPOT_QUADLET_DIR", "/no/existe/esta/carpeta")]))
+                .expect_err("un destino que no existe no puede dar un arranque");
 
         assert!(
             matches!(
@@ -1009,10 +999,8 @@ mod tests {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         let ruta = dir.path().to_str().expect("la ruta de prueba es UTF-8");
 
-        let config = Config::from_source(fuente(&[
-            ("PODPOT_QUADLET_DIR", ruta),
-        ]))
-        .expect("un directorio existente es configuración válida");
+        let config = Config::from_source(fuente(&[("PODPOT_QUADLET_DIR", ruta)]))
+            .expect("un directorio existente es configuración válida");
 
         assert_eq!(config.quadlet_dir, dir.path());
     }
@@ -1040,9 +1028,10 @@ mod tests {
     /// se explica al pedir los registros, no impidiendo el arranque—.
     #[test]
     fn un_podpot_podman_socket_definido_se_respeta() {
-        let config = Config::from_source(fuente(&[
-            ("PODPOT_PODMAN_SOCKET", "/otro/sitio/podman.sock"),
-        ]))
+        let config = Config::from_source(fuente(&[(
+            "PODPOT_PODMAN_SOCKET",
+            "/otro/sitio/podman.sock",
+        )]))
         .expect("un socket declarado es configuración válida");
 
         assert_eq!(

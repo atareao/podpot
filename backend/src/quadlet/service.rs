@@ -304,9 +304,14 @@ mod tests {
         fichero(dir.path(), "web.container", "[Container]\nImage=vieja\n");
         let systemd = Arc::new(FakeSystemd::new());
 
-        let quadlet = editar(dir.path(), systemd.as_ref(), "web.container", contenedor("web"))
-            .await
-            .expect("la edición tiene que salir bien");
+        let quadlet = editar(
+            dir.path(),
+            systemd.as_ref(),
+            "web.container",
+            contenedor("web"),
+        )
+        .await
+        .expect("la edición tiene que salir bien");
 
         assert_eq!(quadlet.file_name, "web.container");
         assert_eq!(quadlet.unit_name.as_str(), "web.service");
@@ -327,9 +332,14 @@ mod tests {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         let systemd = Arc::new(FakeSystemd::new());
 
-        let error = editar(dir.path(), systemd.as_ref(), "web.container", contenedor("web"))
-            .await
-            .expect_err("no se puede editar una quadlet que no existe");
+        let error = editar(
+            dir.path(),
+            systemd.as_ref(),
+            "web.container",
+            contenedor("web"),
+        )
+        .await
+        .expect_err("no se puede editar una quadlet que no existe");
 
         assert!(
             matches!(error, QuadletError::NotFound { .. }),
@@ -358,9 +368,14 @@ mod tests {
         let systemd = Arc::new(FakeSystemd::new());
 
         // El recurso es `web.container`, pero el borrador pretente otro stem.
-        let error = editar(dir.path(), systemd.as_ref(), "web.container", contenedor("otro"))
-            .await
-            .expect_err("renombrar no está permitido");
+        let error = editar(
+            dir.path(),
+            systemd.as_ref(),
+            "web.container",
+            contenedor("otro"),
+        )
+        .await
+        .expect_err("renombrar no está permitido");
 
         assert!(
             matches!(error, QuadletError::InvalidName { .. }),
