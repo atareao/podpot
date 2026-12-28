@@ -17,11 +17,13 @@
 //! plano, y aquí toda respuesta fallida tiene que llevar la envoltura.
 
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use serde::Serialize;
 
+use crate::api::registrar_accion;
 use crate::api::response::ApiResponse;
+use crate::auth::middleware::SessionIdentity;
 use crate::error::AppError;
 use crate::quadlet::{Quadlet, QuadletDraft, QuadletKind, service};
 use crate::state::AppState;
@@ -55,6 +57,7 @@ impl From<Quadlet> for QuadletOutcome {
 /// `POST /api/v1/quadlets` — crea una quadlet de un tipo soportado.
 pub async fn crear(
     State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
     cuerpo: Bytes,
 ) -> Result<(StatusCode, ApiResponse<QuadletOutcome>), AppError> {
     // El cuerpo se deserializa a mano, y no con un extractor `Json`, porque un
@@ -69,13 +72,17 @@ pub async fn crear(
         AppError::BadRequest("el cuerpo no es una creación de quadlet válida".to_owned())
     })?;
 
-    let quadlet = service::crear(
-        &state.config.quadlet_dir,
-        state.systemd.as_ref(),
-        &state.pool,
-        draft,
-    )
-    .await?;
+    let resultado = service::crear(&state.config.quadlet_dir, state.systemd.as_ref(), draft).await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "create",
+        resultado
+            .as_ref()
+            .map(|q| q.file_name.as_str())
+            .unwrap_or("quadlet"),
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    let quadlet = resultado?;
 
     Ok((StatusCode::CREATED, ApiResponse::new(quadlet.into())))
 }
@@ -102,19 +109,26 @@ fn borrador_de_edicion(cuerpo: &[u8]) -> Result<QuadletDraft, AppError> {
 /// porque el recurso ya existía.
 pub async fn editar(
     State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
     Path(nombre): Path<String>,
     cuerpo: Bytes,
 ) -> Result<(StatusCode, ApiResponse<QuadletOutcome>), AppError> {
     let draft = borrador_de_edicion(&cuerpo)?;
 
-    let quadlet = service::editar(
+    let resultado = service::editar(
         &state.config.quadlet_dir,
         state.systemd.as_ref(),
-        &state.pool,
         &nombre,
         draft,
     )
-    .await?;
+    .await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "edit",
+        &nombre,
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    let quadlet = resultado?;
 
     Ok((StatusCode::OK, ApiResponse::new(quadlet.into())))
 }
@@ -142,15 +156,18 @@ pub async fn leer(
 /// `200` con la misma envoltura confirma el nombre de fichero borrado.
 pub async fn borrar(
     State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
     Path(nombre): Path<String>,
 ) -> Result<(StatusCode, ApiResponse<QuadletOutcome>), AppError> {
-    let quadlet = service::borrar(
-        &state.config.quadlet_dir,
-        state.systemd.as_ref(),
-        &state.pool,
+    let resultado =
+        service::borrar(&state.config.quadlet_dir, state.systemd.as_ref(), &nombre).await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "delete",
         &nombre,
-    )
-    .await?;
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    let quadlet = resultado?;
 
     Ok((StatusCode::OK, ApiResponse::new(quadlet.into())))
 }
@@ -162,7 +179,6 @@ mod tests {
     use axum::http::{Method, StatusCode};
     use serde_json::json;
 
-    use crate::error::INTERNAL_MESSAGE;
     use crate::systemd::SystemdError;
     use crate::systemd::fake::FakeSystemd;
     use crate::test_support::{
@@ -744,24 +760,21 @@ mod tests {
         assert!(cuerpo.get("data").is_none());
     }
 
-    /// Las operaciones registradas, en el orden en que se escribieron.
-    async fn operaciones(entorno: &crate::test_support::Entorno) -> Vec<(String, String)> {
-        sqlx::query_as::<_, (String, String)>(
-            "SELECT operation, file_name FROM quadlet_operations ORDER BY id",
-        )
-        .fetch_all(&entorno.state().pool)
-        .await
-        .expect("la tabla de operaciones tiene que existir")
-    }
-
-    /// Escenario «Operación registrada» (API): la ruta es la capa fina de siempre
-    /// —no decide nada—, así que lo que queda apuntado en la base es lo que apunta
-    /// el servicio. Se comprueba de punta a punta: una edición deja una `edit` y un
-    /// borrado deja una `delete`, con su nombre de fichero.
+    /// Sin base de datos, crear, editar y borrar por la API dependen sólo del
+    /// fichero y de la recarga: ya no hay registro posterior que pueda fallar
+    /// después del hecho.
     #[tokio::test]
-    async fn una_edicion_por_la_api_queda_registrada() {
+    async fn crear_editar_y_borrar_por_la_api_sin_base_de_datos() {
         let entorno = entorno().await;
-        con_fichero(entorno.quadlet_dir());
+
+        let (status, _) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/quadlets",
+            peticion_valida("web"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
 
         let (status, _) = peticion_json(
             &entorno.app(),
@@ -770,19 +783,7 @@ mod tests {
             edicion("web"),
         )
         .await;
-
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            operaciones(&entorno).await,
-            [("edit".to_owned(), "web.container".to_owned())]
-        );
-    }
-
-    /// La otra mitad: el `DELETE` deja su operación con el tipo que le toca.
-    #[tokio::test]
-    async fn un_borrado_por_la_api_queda_registrado() {
-        let entorno = entorno().await;
-        con_fichero(entorno.quadlet_dir());
 
         let (status, _) = peticion(
             &entorno.app(),
@@ -790,71 +791,10 @@ mod tests {
             "/api/v1/quadlets/web.container",
         )
         .await;
-
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(
-            operaciones(&entorno).await,
-            [("delete".to_owned(), "web.container".to_owned())]
-        );
-    }
-    /// Escenario «Fallo de persistencia en la edición/borrado»: la edición se
-    /// completa en disco, pero si el registro no se puede escribir la respuesta es
-    /// un `500` genérico —sin causa, sin dato y sin deshacer el hecho—. Se fuerza
-    /// de forma determinista cerrando el pool: cualquier consulta falla y no
-    /// depende de los permisos del disco. Fija el desenlace unificado de
-    /// `QuadletError::Persistencia` en el camino de edición.
-    #[tokio::test]
-    async fn un_fallo_de_persistencia_en_la_edicion_da_500() {
-        let entorno = entorno().await;
-        con_fichero(entorno.quadlet_dir());
-        entorno.state().pool.close().await;
-
-        let (status, cuerpo) = peticion_json(
-            &entorno.app(),
-            Method::PATCH,
-            "/api/v1/quadlets/web.container",
-            edicion("web"),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(cuerpo["error"]["code"], "internal");
-        assert_eq!(cuerpo["error"]["message"], INTERNAL_MESSAGE);
-        assert!(cuerpo.get("data").is_none());
-        assert_eq!(
-            std::fs::read_to_string(entorno.quadlet_dir().join("web.container"))
-                .expect("el fichero tiene que estar"),
-            "[Container]\nImage=docker.io/library/nginx:latest\n",
-            "el hecho ocurrido no se deshace porque falle el registro"
-        );
-    }
-
-    /// La otra mitad del requisito unificado: la **creación** también falla con un
-    /// `500` genérico si el registro no se puede escribir —sin causa, sin dato y sin
-    /// deshacer el hecho—. Se fuerza cerrando el pool: cuando `registrar` falla, el
-    /// fichero ya está escrito, así que el hecho ocurrido no se revierte.
-    #[tokio::test]
-    async fn un_fallo_de_persistencia_en_la_creacion_da_500() {
-        let entorno = entorno().await;
-        entorno.state().pool.close().await;
-
-        let (status, cuerpo) = peticion_json(
-            &entorno.app(),
-            Method::POST,
-            "/api/v1/quadlets",
-            peticion_valida("web"),
-        )
-        .await;
-
-        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(cuerpo["error"]["code"], "internal");
-        assert_eq!(cuerpo["error"]["message"], INTERNAL_MESSAGE);
-        assert!(cuerpo.get("data").is_none());
-        assert_eq!(
-            std::fs::read_to_string(entorno.quadlet_dir().join("web.container"))
-                .expect("el fichero tiene que estar"),
-            "[Container]\nImage=docker.io/library/nginx:latest\n",
-            "el hecho ocurrido no se deshace porque falle el registro"
+        assert!(
+            !entorno.quadlet_dir().join("web.container").exists(),
+            "el fichero tenía que desaparecer"
         );
     }
 

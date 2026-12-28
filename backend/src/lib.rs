@@ -3,7 +3,7 @@
 //!
 //! El crate es una biblioteca además de un binario por un motivo concreto: el
 //! binario (`src/main.rs`) es sólo la composición —configuración, registro,
-//! base, cliente de systemd, escucha— y toda la lógica vive aquí, donde las
+//! cliente de systemd, escucha— y toda la lógica vive aquí, donde las
 //! pruebas pueden alcanzarla sin levantar un proceso.
 //!
 //! Los módulos públicos fijan el contrato de la aplicación:
@@ -13,7 +13,7 @@
 //! * [`api`] — el servidor HTTP: envoltura JSON, rutas y manejadores.
 //! * [`auth`] — la autenticación OIDC: sesión, flujo de entrada y *gate*.
 //! * [`fanout`] — el fan-out: convierte avisos de cambio en instantáneas publicadas.
-//! * [`quadlet`] — la creación de quadlets nuevas: dominio, escritura y registro.
+//! * [`quadlet`] — la creación de quadlets nuevas: dominio y escritura.
 //! * [`state`] — el estado compartido que se inyecta en los manejadores.
 //! * [`server`] — la escucha y el apagado ordenado.
 
@@ -22,7 +22,6 @@
 pub mod api;
 pub mod auth;
 pub mod config;
-pub mod db;
 pub mod error;
 pub mod fanout;
 pub mod quadlet;

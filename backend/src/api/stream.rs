@@ -338,7 +338,6 @@ mod tests {
         let fuente = TempDir::new().expect("directorio fuente");
         let defend = fuente.path().to_str().expect("ruta UTF-8").to_owned();
         let config = Config::from_source(move |clave| match clave {
-            "DATABASE_URL" => Some("sqlite::memory:".to_owned()),
             "HOME" => Some("/home/tester".to_owned()),
             "XDG_RUNTIME_DIR" => Some("/run/user/1000".to_owned()),
             "PODPOT_QUADLET_DIR" => Some(defend.clone()),

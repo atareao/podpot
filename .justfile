@@ -20,10 +20,6 @@ user := "atareao"
 name := "podpot"
 port := "8080"
 
-# Base de datos local (desarrollo, fuera del contenedor). SQLite se retira
-# entera en el PR 2 de la fase 0; el ejemplo compose ya se retiró en el PR 1.
-database_url := env_var_or_default("DATABASE_URL", "sqlite://data/podpot.db")
-db_file := env_var_or_default("PODPOT_DB_FILE", "data/podpot.db")
 
 # El bus y el socket de Podman viven bajo el runtime dir del usuario.
 runtime_dir := `echo "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"`
@@ -122,14 +118,12 @@ ui-check: ui-typecheck ui-typecheck-tests ui-lint ui-test ui-build
 # Levanta el backend en local. El panel va aparte, en otra terminal:
 # `just ui-dev` (o se sirve compilado vía PODPOT_STATIC_DIR).
 #
-# `mkdir -p data` es necesario: el arranque no crea directorios y SQLite quiere
-# el directorio del fichero ya en pie. El binario corre desde la RAÍZ para que
-# `sqlite://data/podpot.db` (relativo) apunte a `./data/`.
+# Sin base de datos: no hay directorio de datos que crear ni variable que
+# pasar. Si tu entorno aún define la antigua, el arranque falla nombrándola.
 dev:
     #!/usr/bin/env bash
     set -euo pipefail
-    mkdir -p data
-    RUST_LOG="${RUST_LOG:-debug}" DATABASE_URL='{{ database_url }}' \
+    RUST_LOG="${RUST_LOG:-debug}" \
         cargo run --manifest-path backend/Cargo.toml
 
 # ── Imagen y contenedor (podman-first) ─────────────────────────────────────
@@ -159,11 +153,9 @@ run:
         --userns=keep-id \
         -v {{ runtime_dir }}:{{ runtime_dir }} \
         -v "${HOME}/.config/containers/systemd:${HOME}/.config/containers/systemd" \
-        -v podpot_data:/app/data \
         -e DBUS_SESSION_BUS_ADDRESS="unix:path={{ runtime_dir }}/bus" \
         -e XDG_RUNTIME_DIR="{{ runtime_dir }}" \
         -e BIND_ADDRESS="0.0.0.0:8080" \
-        -e DATABASE_URL="sqlite:///app/data/podpot.db" \
         -e PODPOT_STATIC_DIR="/app/static" \
         -e HOME="${HOME}" \
         -e RUST_LOG="info" \
@@ -360,30 +352,6 @@ feature-new slug:
         fi
     done
     printf 'docs/FEATURE-%03d-%s.md\n' "${next}" "{{ slug }}"
-
-# ── Base de datos (SQLite + SQLx) ─────────────────────────────────────────
-
-# Crea la base de datos local y aplica las migraciones.
-#
-# Las migraciones viven en `backend/migrations/` con prefijo numérico entero
-# (`0001_init.sql`), no en la forma Flyway: de ahí el `--source` explícito.
-db-setup:
-    mkdir -p data
-    sqlx database create --database-url {{ database_url }}
-    sqlx migrate run --database-url {{ database_url }} --source backend/migrations
-
-# Añade una migración vacía al directorio de migraciones del backend.
-migrate-add migration_name:
-    sqlx migrate add --source backend/migrations {{ migration_name }}
-
-# Abre un shell sqlite3 sobre la base de datos local.
-db-shell:
-    sqlite3 {{ db_file }}
-
-# Borra la base de datos local (irrecuperable). Recréala con: just db-setup.
-db-reset:
-    rm -f {{ db_file }} {{ db_file }}-wal {{ db_file }}-shm
-    @echo "✅ Base de datos local borrada. Recréala con: just db-setup"
 
 # ── Limpieza ───────────────────────────────────────────────────────────────
 

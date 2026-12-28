@@ -398,19 +398,6 @@ fn traducir_quadlet(causa: QuadletError) -> (StatusCode, &'static str, String) {
                 INTERNAL_MESSAGE.to_owned(),
             )
         }
-        QuadletError::Persistencia { file_name, causa } => {
-            tracing::error!(
-                fichero = %file_name,
-                error = %causa,
-                "no se pudo registrar la operación sobre la quadlet"
-            );
-
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                CODE_INTERNAL,
-                INTERNAL_MESSAGE.to_owned(),
-            )
-        }
         QuadletError::NotFound { file_name } => {
             tracing::debug!(fichero = %file_name, "la quadlet no existe");
 

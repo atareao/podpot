@@ -126,7 +126,6 @@ mod tests {
     fn config_con_quadlet_dir(dir: &Path) -> Config {
         let dir = dir.to_str().expect("ruta UTF-8").to_owned();
         Config::from_source(move |clave| match clave {
-            "DATABASE_URL" => Some("sqlite::memory:".to_owned()),
             "HOME" => Some("/home/tester".to_owned()),
             "XDG_RUNTIME_DIR" => Some("/run/user/1000".to_owned()),
             "PODPOT_QUADLET_DIR" => Some(dir.clone()),

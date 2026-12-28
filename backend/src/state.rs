@@ -1,10 +1,9 @@
 //! El estado compartido que se inyecta en los manejadores.
 //!
-//! Siete piezas y todas se clonan en cada petición —es lo que hace axum con el
+//! Seis piezas y todas se clonan en cada petición —es lo que hace axum con el
 //! estado—, así que ninguna copia nada gordo: la configuración va detrás de un
-//! `Arc` porque no cambia desde el arranque, el pool de SQLite ya es un `Arc` por
-//! dentro —y clonarlo es lo que hace que todas las peticiones hablen por **las
-//! mismas** conexiones—, el cliente de systemd, el progreso de los trabajos y la
+//! `Arc` porque no cambia desde el arranque, el cliente de systemd, el progreso
+//! de los trabajos y la
 //! fuente de registros van detrás de un `Arc<dyn …>` porque son objetos que guardan
 //! su propia conexión —o su propio canal—, y los dos canales son clones de
 //! manejadores de tokio, que por dentro son un `Arc`.
@@ -12,7 +11,6 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch};
 
 use crate::auth::AuthState;
@@ -35,13 +33,6 @@ pub struct AppState {
     /// No se vuelve a leer del entorno en ninguna petición: lo que el proceso
     /// decidió al arrancar es lo que vale, y la ruta de salud publica justo eso.
     pub config: Arc<Config>,
-    /// El pool de SQLite, con el esquema ya al día.
-    ///
-    /// Ninguna ruta lo usa todavía —en esta entrega el estado de las unidades es
-    /// de systemd, no de podpot—, pero está en el estado porque es el único
-    /// sitio por el que pasa todo lo compuesto al arrancar: la primera ruta que
-    /// escriba en la base no tendrá que tocar esa composición.
-    pub pool: SqlitePool,
     /// El cliente de systemd: el real, o el doble si la configuración lo pidió.
     pub systemd: Arc<dyn SystemdClient>,
     /// El progreso de los trabajos de systemd, para el canal de trabajos.
@@ -105,7 +96,6 @@ impl AppState {
     /// `Oidc`.
     pub fn new(
         config: Config,
-        pool: SqlitePool,
         systemd: Arc<dyn SystemdClient>,
         trabajos: Arc<dyn ProgresoDeTrabajos>,
         registros: Arc<dyn FuenteDeRegistros>,
@@ -116,7 +106,6 @@ impl AppState {
 
         Self {
             config: Arc::new(config),
-            pool,
             systemd,
             trabajos,
             registros,

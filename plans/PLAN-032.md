@@ -10,8 +10,8 @@ el PR 7 y pasar la puerta de release.
 
 | Orden | PR | Rama | Estado |
 |---:|---|---|---|
-| 1 | Contención editorial, licencia y versión | `chore/phase0-publication-baseline` | hecho en local, pendiente de CI y PR |
-| 2 | Retirada completa de SQLite | `chore/remove-sqlite` | pendiente |
+| 1 | Contención editorial, licencia y versión | `chore/phase0-publication-baseline` | hecho: PR #78 fusionado en `development`, CI en verde |
+| 2 | Retirada completa de SQLite | `chore/remove-sqlite` | en curso |
 | 3 | Cerradura de exposición en configuración | por crear | pendiente |
 | 4 | Lista permitida OIDC y sesión de 7 días | por crear | pendiente |
 | 5 | Endurecimiento HTTP y CSRF | por crear | pendiente |

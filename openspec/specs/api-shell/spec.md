@@ -70,7 +70,7 @@ El servidor SHALL dejar de aceptar conexiones nuevas y cerrar los recursos ante 
 #### Scenario: Terminación limpia
 
 - **WHEN** el proceso recibe `SIGTERM`
-- **THEN** SHALL terminar el servidor y liberar el pool y el cliente D-Bus antes de salir
+- **THEN** SHALL terminar el servidor y liberar el cliente D-Bus antes de salir
 
 #### Scenario: Terminación con un stream abierto
 
