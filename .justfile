@@ -81,7 +81,7 @@ justfile-fmt:
 # Línea base de publicación: licencia, versiones alineadas y sin ejemplos
 # inseguros. Es la misma comprobación que corre en CI y antes de release.
 publication-check:
-    @scripts/check-publication.sh
+    @bash scripts/check-publication.sh
 
 # ── Panel (React + Antd, en frontend/) ─────────────────────────────────────
 
