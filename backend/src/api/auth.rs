@@ -1026,6 +1026,11 @@ mod tests {
                 Request::builder()
                     .method(method)
                     .uri(uri)
+                    .header(header::HOST, crate::test_support::HOST_DE_PRUEBA)
+                    .header(
+                        crate::api::security::CABECERA_CSRF,
+                        crate::api::security::VALOR_CSRF,
+                    )
                     .header(header::COOKIE, cookie)
                     .body(Body::empty())
                     .expect("la petición de prueba se construye siempre"),

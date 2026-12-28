@@ -544,6 +544,33 @@ impl Config {
         self.static_dir = None;
     }
 
+    /// Los hosts públicos permitidos que gobiernan la capa HTTP.
+    ///
+    /// Vacío en modo `disabled` —sin OIDC no hay hosts que declarar— y en
+    /// OIDC loopback sin [`ALLOWED_HOSTS_VAR`]: en los dos casos la capa
+    /// HTTP acepta solo loopback.
+    pub fn allowed_hosts(&self) -> &[String] {
+        match &self.auth {
+            AuthMode::Oidc(settings) => &settings.allowed_hosts,
+            AuthMode::Disabled => &[],
+        }
+    }
+
+    /// Si el redirect OIDC configurado es HTTPS.
+    ///
+    /// Es la señal de que el panel se sirve por HTTPS —tras el proxy— y
+    /// lo que decide HSTS en la capa HTTP: en loopback HTTP no se fija
+    /// HTTPS donde no lo hay.
+    pub fn redirect_es_https(&self) -> bool {
+        match &self.auth {
+            AuthMode::Oidc(settings) => settings
+                .redirect_url
+                .get(..8)
+                .is_some_and(|esquema| esquema.eq_ignore_ascii_case("https://")),
+            AuthMode::Disabled => false,
+        }
+    }
+
     /// Un volcado de la configuración para el registro de arranque.
     ///
     /// No lleva ningún secreto —ni el de firma ni el `client_secret` del
@@ -957,7 +984,7 @@ fn normalizar_host(entrada: &str) -> Option<String> {
 ///
 /// El host IPv6 vuelve entre corchetes, como se escribe en una URL y en una
 /// cabecera `Host`; el nombre vuelve en minúsculas y sin punto final.
-fn partir_host_puerto(entrada: &str) -> Option<(String, Option<u16>)> {
+pub(crate) fn partir_host_puerto(entrada: &str) -> Option<(String, Option<u16>)> {
     if entrada.is_empty()
         || entrada.contains(['/', '@', '*', '%', ' ', '\t'])
         || entrada.contains("://")

@@ -206,6 +206,28 @@ pub async fn entorno_oidc_con_lista(
     .await
 }
 
+/// Un entorno en modo `oidc` con hosts permitidos y redirect dados.
+///
+/// Es la puerta de la capa HTTP: la lista de hosts y el esquema del
+/// redirect deciden Host, Origin y HSTS.
+pub async fn entorno_oidc_con_hosts(hosts: &str, redirect: &str) -> Entorno {
+    montar_con_vars(
+        Arc::new(FakeSystemd::demo()),
+        None,
+        &[
+            ("PODPOT_OIDC_ISSUER_URL", EMISOR_CAIDO),
+            ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+            ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+            ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", SUB),
+            ("PODPOT_ALLOWED_HOSTS", hosts),
+            ("PODPOT_OIDC_REDIRECT_URL", redirect),
+        ],
+        Arc::new(FakeRegistros::new()),
+    )
+    .await
+}
+
 /// Un entorno en modo `oidc` con la fuente de registros que se le inyecte.
 ///
 /// Es la puerta del canal de logs bajo el *gate*: con sesión, el flujo se abre y
@@ -448,6 +470,75 @@ fn no_se_usa() -> SystemdError {
     }
 }
 
+/// El `Host` que las peticiones de prueba traen por defecto: el loopback
+/// del bind de prueba, que la capa HTTP acepta.
+pub const HOST_DE_PRUEBA: &str = "127.0.0.1:8080";
+
+/// Construye la petición de prueba con Host permitido y, si muta, la
+/// cabecera CSRF: es lo que el panel manda de verdad. Los casos negativos
+/// usan [`peticion_cruda_con_cabeceras`], que no pone nada por su cuenta.
+fn peticion_de_prueba(method: Method, uri: &str, cuerpo: Body) -> Request<Body> {
+    let mut constructor = Request::builder()
+        .method(method.clone())
+        .uri(uri)
+        .header(axum::http::header::HOST, HOST_DE_PRUEBA);
+
+    if matches!(
+        method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        constructor = constructor.header(
+            crate::api::security::CABECERA_CSRF,
+            crate::api::security::VALOR_CSRF,
+        );
+    }
+
+    constructor
+        .body(cuerpo)
+        .expect("la petición de prueba se construye siempre")
+}
+
+/// Lanza una petición con las cabeceras exactas que se le den, sin poner
+/// Host ni CSRF por su cuenta, y devuelve la respuesta sin leer el cuerpo.
+///
+/// Es la puerta de los casos negativos de la capa HTTP: host ajeno,
+/// mutación sin cabecera, origen cruzado.
+pub async fn peticion_cruda_con_cabeceras(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    cabeceras: &[(&str, &str)],
+    cuerpo: Option<String>,
+) -> Response {
+    let mut constructor = Request::builder().method(method).uri(uri);
+    for (nombre, valor) in cabeceras {
+        constructor = constructor.header(*nombre, *valor);
+    }
+
+    app.clone()
+        .oneshot(
+            constructor
+                .body(cuerpo.map_or_else(Body::empty, Body::from))
+                .expect("la petición de prueba se construye siempre"),
+        )
+        .await
+        .expect("el router no puede fallar al atender")
+}
+
+/// Como [`peticion_cruda_con_cabeceras`], devolviendo código y cuerpo JSON.
+pub async fn peticion_con_cabeceras(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    cabeceras: &[(&str, &str)],
+    cuerpo: Option<String>,
+) -> (StatusCode, serde_json::Value) {
+    let respuesta = peticion_cruda_con_cabeceras(app, method, uri, cabeceras, cuerpo).await;
+    let status = respuesta.status();
+
+    (status, body_json(respuesta).await)
+}
+
 /// Lanza una petición contra el router y devuelve la respuesta **sin leer** el
 /// cuerpo.
 ///
@@ -457,24 +548,14 @@ fn no_se_usa() -> SystemdError {
 /// van llegando.
 pub async fn peticion_cruda(app: &Router, method: Method, uri: &str) -> Response {
     app.clone()
-        .oneshot(
-            Request::builder()
-                .method(method)
-                .uri(uri)
-                .body(Body::empty())
-                .expect("la petición de prueba se construye siempre"),
-        )
+        .oneshot(peticion_de_prueba(method, uri, Body::empty()))
         .await
         .expect("el router no puede fallar al atender")
 }
 
 /// Lanza una petición contra el router y devuelve el código y el cuerpo JSON.
 pub async fn peticion(app: &Router, method: Method, uri: &str) -> (StatusCode, serde_json::Value) {
-    let peticion = Request::builder()
-        .method(method)
-        .uri(uri)
-        .body(Body::empty())
-        .expect("la petición de prueba se construye siempre");
+    let peticion = peticion_de_prueba(method, uri, Body::empty());
 
     let respuesta = app
         .clone()
@@ -498,12 +579,11 @@ pub async fn peticion_json(
     uri: &str,
     cuerpo: serde_json::Value,
 ) -> (StatusCode, serde_json::Value) {
-    let peticion = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("content-type", "application/json")
-        .body(Body::from(cuerpo.to_string()))
-        .expect("la petición de prueba se construye siempre");
+    let mut peticion = peticion_de_prueba(method, uri, Body::from(cuerpo.to_string()));
+    peticion.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
 
     let respuesta = app
         .clone()
@@ -524,13 +604,7 @@ pub async fn peticion_json(
 pub async fn peticion_texto(app: &Router, method: Method, uri: &str) -> (StatusCode, String) {
     let respuesta = app
         .clone()
-        .oneshot(
-            Request::builder()
-                .method(method)
-                .uri(uri)
-                .body(Body::empty())
-                .expect("la petición de prueba se construye siempre"),
-        )
+        .oneshot(peticion_de_prueba(method, uri, Body::empty()))
         .await
         .expect("el router no puede fallar al atender");
 
@@ -676,15 +750,16 @@ pub async fn peticion_cruda_con_cookie(
     uri: &str,
     cookie: &str,
 ) -> Response {
+    let mut peticion = peticion_de_prueba(method, uri, Body::empty());
+    peticion.headers_mut().insert(
+        axum::http::header::COOKIE,
+        cookie
+            .parse()
+            .expect("la cookie de prueba es una cabecera válida"),
+    );
+
     app.clone()
-        .oneshot(
-            Request::builder()
-                .method(method)
-                .uri(uri)
-                .header(axum::http::header::COOKIE, cookie)
-                .body(Body::empty())
-                .expect("la petición de prueba se construye siempre"),
-        )
+        .oneshot(peticion)
         .await
         .expect("el router no puede fallar al atender")
 }

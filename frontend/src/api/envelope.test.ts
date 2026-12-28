@@ -39,6 +39,13 @@ describe('esErrorSinAcceso', () => {
 
   it('otro 403 u otro estado no lo es', () => {
     expect(esErrorSinAcceso(new ErrorDeApi(403, 'otro', 'sin acceso'))).toBe(false)
+    // Un rechazo CSRF, de host o de origen no es pérdida de sesión ni
+    // acceso denegado por lista: no descarta la sesión.
+    for (const codigo of ['csrf_rejected', 'host_not_allowed', 'origin_not_allowed']) {
+      const error = new ErrorDeApi(403, codigo, 'rechazado')
+      expect(esErrorSinAcceso(error)).toBe(false)
+      expect(esErrorDeSesion(error)).toBe(false)
+    }
     expect(esErrorSinAcceso(new ErrorDeApi(401, 'unauthorized', 'sin sesión'))).toBe(false)
   })
 

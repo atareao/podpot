@@ -40,9 +40,17 @@ cleanup. That model is specified and is being built in phases; phase 0
   it means no entry — grant the scope or allowlist by user. Sessions last
   7 days, sliding-renewed in their last 24 hours; signing out invalidates
   the session server-side while the process lives. There are no roles:
-  everyone allowed can do everything. Phase 0 is not closed yet (HTTP
-  hardening, step-up reauthentication and the example Quadlet are still
-  pending), so do not deploy an intermediate state as if it were.
+  everyone allowed can do everything. Phase 0 is not closed yet
+  (step-up reauthentication and the example Quadlet are still pending),
+  so do not deploy an intermediate state as if it were.
+- **The HTTP surface is hardened.** Every request must carry an allowed
+  `Host` (`PODPOT_ALLOWED_HOSTS` or loopback); mutations require the
+  `x-podpot-request: 1` header, so API clients that mutated with only a
+  cookie must add it; a foreign `Origin` on mutations and SSE is
+  rejected; responses carry a restrictive CSP and security headers
+  (HSTS only with an HTTPS redirect); API bodies are capped at 1 MiB;
+  and public health reports only status and auth mode. A reverse proxy
+  must preserve the public `Host`, declared in `PODPOT_ALLOWED_HOSTS`.
 - During phase 0 there is **no supported deployment path** until the example
   Quadlet lands. Local development on loopback is the safe way to run it.
 - Editing from the typed form can drop keys the form does not model, until the

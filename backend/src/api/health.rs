@@ -1,9 +1,11 @@
 //! La ruta pública de salud.
 //!
 //! Es lo que un orquestador consulta para saber si el proceso está en pie, así
-//! que no lleva autenticación y no toca la base ni el bus de D-Bus: un monitor
-//! que dependiera de systemd no podría distinguir «podpot está roto» de
-//! «systemd está ocupado».
+//! que no lleva autenticación y no toca el bus de D-Bus: un monitor que
+//! dependiera de systemd no podría distinguir «podpot está roto» de «systemd
+//! está ocupado». Publica lo mínimo —estado y modo de autenticación—: ni la
+//! versión ni la dirección de escucha, que solo servían para reconocer el
+//! despliegue a quien no tiene sesión.
 
 use axum::extract::State;
 use serde::Serialize;
@@ -16,10 +18,6 @@ use crate::state::AppState;
 pub struct Health {
     /// Estado del proceso: `ok` mientras se pueda atender.
     pub status: &'static str,
-    /// La versión del binario, tomada del propio paquete.
-    pub version: &'static str,
-    /// El modo de escucha, tal y como lo resolvió la configuración.
-    pub bind_address: String,
     /// El modo de autenticación activo: `oidc` o `disabled`.
     ///
     /// Es lo que el panel consulta —antes de llamar a ninguna ruta protegida—
@@ -29,12 +27,10 @@ pub struct Health {
     pub auth_mode: &'static str,
 }
 
-/// `GET /api/v1/health` — el proceso está vivo y escucha donde dice.
+/// `GET /api/v1/health` — el proceso está vivo, y nada más que eso.
 pub async fn health(State(state): State<AppState>) -> ApiResponse<Health> {
     ApiResponse::new(Health {
         status: "ok",
-        version: env!("CARGO_PKG_VERSION"),
-        bind_address: state.bind_address().to_string(),
         auth_mode: state.config.auth.as_str(),
     })
 }

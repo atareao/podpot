@@ -103,6 +103,19 @@ const CODE_UNAUTHORIZED: &str = "unauthorized";
 /// vez de «sin sesión», sin reintentar en bucle.
 const CODE_FORBIDDEN: &str = "forbidden";
 
+/// El código de un `Host` ausente, malformado o fuera de la lista permitida.
+const CODE_HOST_NOT_ALLOWED: &str = "host_not_allowed";
+
+/// El código de un `Origin` ajeno en una mutación o un flujo SSE.
+const CODE_ORIGIN_NOT_ALLOWED: &str = "origin_not_allowed";
+
+/// El código de una mutación sin la cabecera CSRF, o con `Sec-Fetch-Site`
+/// cruzado: la cookie sola no basta para mutar.
+const CODE_CSRF_REJECTED: &str = "csrf_rejected";
+
+/// El código de un cuerpo de petición por encima del límite de la API.
+const CODE_PAYLOAD_TOO_LARGE: &str = "payload_too_large";
+
 /// El mensaje con el que el cliente recibe que su identidad no tiene acceso.
 ///
 /// Genérico a propósito: no revela qué usuarios o grupos sí están permitidos.
@@ -161,6 +174,29 @@ pub enum AppError {
     /// con el `sub` en el sitio que la decide.
     #[error("{0}")]
     Forbidden(String),
+
+    /// El `Host` de la petición no está permitido.
+    ///
+    /// El valor que llegó no se repite: el motivo nombra la guarda, no el
+    /// host ajeno, que es de quien pregunta.
+    #[error("{0}")]
+    HostNotAllowed(String),
+
+    /// El `Origin` de una mutación o un flujo SSE no está permitido.
+    #[error("{0}")]
+    OriginNotAllowed(String),
+
+    /// Una mutación sin la cabecera CSRF, o con `Sec-Fetch-Site` cruzado.
+    ///
+    /// Distinto del `forbidden` de lista permitida: aquí la identidad puede
+    /// ser válida y lo que falta es la cabecera que una página ajena no
+    /// puede poner.
+    #[error("{0}")]
+    CsrfRejected(String),
+
+    /// El cuerpo de la petición supera el límite de la API.
+    #[error("{0}")]
+    PayloadTooLarge(String),
 
     /// Un servicio de terceros —el proveedor de identidad— falló.
     ///
@@ -222,6 +258,23 @@ impl IntoResponse for AppError {
                 tracing::debug!(motivo = %motivo, "identidad fuera de la lista permitida");
                 (StatusCode::FORBIDDEN, CODE_FORBIDDEN, motivo)
             }
+            Self::HostNotAllowed(motivo) => {
+                tracing::debug!(motivo = %motivo, "host no permitido");
+                (StatusCode::FORBIDDEN, CODE_HOST_NOT_ALLOWED, motivo)
+            }
+            Self::OriginNotAllowed(motivo) => {
+                tracing::debug!(motivo = %motivo, "origen no permitido");
+                (StatusCode::FORBIDDEN, CODE_ORIGIN_NOT_ALLOWED, motivo)
+            }
+            Self::CsrfRejected(motivo) => {
+                tracing::debug!(motivo = %motivo, "mutación rechazada por CSRF");
+                (StatusCode::FORBIDDEN, CODE_CSRF_REJECTED, motivo)
+            }
+            Self::PayloadTooLarge(motivo) => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                CODE_PAYLOAD_TOO_LARGE,
+                motivo,
+            ),
             // El 502 no publica la causa del proveedor: es del operador y va al
             // registro.
             Self::BadGateway(causa) => {

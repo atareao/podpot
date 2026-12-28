@@ -33,9 +33,15 @@ export interface OpcionesDePeticion {
   signal?: AbortSignal
 }
 
-function cabeceras(llevaCuerpo: boolean): HeadersInit {
+const METODOS_QUE_MUTAN = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+
+function cabeceras(metodo: string, llevaCuerpo: boolean): HeadersInit {
   const cabeceras: Record<string, string> = { accept: 'application/json' }
   if (llevaCuerpo) cabeceras['content-type'] = 'application/json'
+  // La cabecera CSRF que la API exige en mutaciones: una página ajena no
+  // puede ponerla sin preflight CORS, y podpot no concede CORS. En GET no
+  // va: leer no muta y los canales SSE ni siquiera pueden ponerla.
+  if (METODOS_QUE_MUTAN.has(metodo)) cabeceras['x-podpot-request'] = '1'
   return cabeceras
 }
 
@@ -59,7 +65,7 @@ export async function peticion<T>(ruta: string, opciones: OpcionesDePeticion = {
     respuesta = await fetch(url, {
       method: opciones.method ?? 'GET',
       credentials: 'same-origin',
-      headers: cabeceras(opciones.cuerpo !== undefined),
+      headers: cabeceras(opciones.method ?? 'GET', opciones.cuerpo !== undefined),
       body: opciones.cuerpo === undefined ? undefined : JSON.stringify(opciones.cuerpo),
       signal: opciones.signal,
     })

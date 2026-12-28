@@ -17,7 +17,7 @@
 import { peticion } from './client'
 import type { Health, Sesion } from '../types/api'
 
-/** `GET /api/v1/health` — versión y modo de autenticación. */
+/** `GET /api/v1/health` — estado y modo de autenticación. */
 export function obtenerSalud(): Promise<Health> {
   return peticion<Health>('/health')
 }

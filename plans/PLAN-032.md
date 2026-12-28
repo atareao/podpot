@@ -13,8 +13,8 @@ el PR 7 y pasar la puerta de release.
 | 1 | Contención editorial, licencia y versión | `chore/phase0-publication-baseline` | hecho: PR #78 fusionado en `development`, CI en verde |
 | 2 | Retirada completa de SQLite | `chore/remove-sqlite` | hecho: PR #79 fusionado en `development`, CI en verde |
 | 3 | Cerradura de exposición en configuración | `feature/exposure-guard` | hecho: PR #80 fusionado en `development`, CI en verde |
-| 4 | Lista permitida OIDC y sesión de 7 días | `feature/oidc-allowlist-session` | en curso |
-| 5 | Endurecimiento HTTP y CSRF | por crear | pendiente |
+| 4 | Lista permitida OIDC y sesión de 7 días | `feature/oidc-allowlist-session` | hecho: PR #81 fusionado en `development`, CI en verde |
+| 5 | Endurecimiento HTTP y CSRF | `feature/http-hardening` | en curso |
 | 6 | Reautenticación delicada y guardas provisionales | por crear | pendiente |
 | 7 | Quadlet de ejemplo, migración y cierre | por crear | pendiente |
 
