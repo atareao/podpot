@@ -56,7 +56,7 @@ jobs:
       # Guarda previa: licencia y versiones coherentes antes de bumpear.
       # Si el escaparate está roto, no se etiqueta ni se publica nada.
       - name: Check publication baseline
-        run: scripts/check-publication.sh
+        run: bash scripts/check-publication.sh
 
       # Bump según los conventional commits desde el último tag:
       #   * `BREAKING CHANGE` o `!:`  → major

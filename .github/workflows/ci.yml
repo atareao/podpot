@@ -117,7 +117,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Check publication baseline
-        run: scripts/check-publication.sh
+        run: bash scripts/check-publication.sh
 
   image:
     name: Image build (no push)
