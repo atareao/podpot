@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Alert, App, Button, Card, Space, Spin, Typography } from 'antd'
 import { TablaDeUnidades } from '../components/TablaDeUnidades/TablaDeUnidades'
 import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPanel'
@@ -134,7 +134,7 @@ export default function Unidades() {
   } | null>(null)
   // El retorno de la reautenticación se procesa una sola vez, cuando el
   // listado ya cargó: los refrescos en vivo no deben reabrir la edición.
-  const retornoProcesado = useRef(false)
+  const [retornoProcesado, setRetornoProcesado] = useState(false)
   // Unidades y acción de una operación masiva en vuelo: bloquea los controles
   // del stack y añade el aviso de progreso mientras llegan las peticiones.
   const [enLote, setEnLote] = useState<{
@@ -164,36 +164,42 @@ export default function Unidades() {
    * `?reautenticado=1` se avisa de que hay que confirmar de nuevo. La
    * acción delicada **nunca** se reejecuta sola.
    */
-  useEffect(() => {
-    if (retornoProcesado.current || unidades.data === undefined) return
-    const parametros = new URLSearchParams(window.location.search)
-    const editar = parametros.get('editar')
-    const reautenticado = parametros.get('reautenticado')
-    if (editar === null && reautenticado === null) {
-      retornoProcesado.current = true
-      return
-    }
-    retornoProcesado.current = true
-    window.history.replaceState(null, '', window.location.pathname)
+  // Abrir la edición es estado derivado de la vuelta y del listado: se
+  // ajusta durante el render —el patrón de React para «ajustar estado
+  // cuando cambia una prop», como en `useRegistrosDeUnidad`— en vez de en
+  // un efecto, que provocaría renders en cascada.
+  if (!retornoProcesado && unidades.data !== undefined) {
+    setRetornoProcesado(true)
+    const editar = new URLSearchParams(window.location.search).get('editar')
     if (editar !== null) {
       const unidad = unidades.data.find((candidata) => candidata.file_name === editar)
       if (unidad !== undefined) {
         const valores = leerBorrador(editar)
         if (valores !== null) setBorrador({ file_name: editar, valores })
         setEnEdicion(unidad)
-        avisar(
-          'success',
-          'Reautenticación completada: revisa el borrador y guarda de nuevo.',
-        )
-        return
       }
     }
+  }
+
+  // El aviso y la limpieza de la URL sí son efectos: corren una vez al
+  // cargar el listado y la URL limpia impide repetirlos en refrescos.
+  useEffect(() => {
+    if (unidades.data === undefined) return
+    const parametros = new URLSearchParams(window.location.search)
+    const editar = parametros.get('editar')
+    if (editar === null && parametros.get('reautenticado') === null) return
+    window.history.replaceState(null, '', window.location.pathname)
+    const reabreEdicion =
+      editar !== null &&
+      unidades.data.some((candidata) => candidata.file_name === editar)
     avisar(
       'success',
-      'Reautenticación completada: confirma de nuevo la acción delicada.',
+      reabreEdicion
+        ? 'Reautenticación completada: revisa el borrador y guarda de nuevo.'
+        : 'Reautenticación completada: confirma de nuevo la acción delicada.',
     )
     // `avisar` se recrea en cada render; el efecto solo debe correr al
-    // cargar el listado, y el ref impide repetirlo.
+    // cargar el listado, y la URL limpia impide repetirlo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [unidades.data])
 
