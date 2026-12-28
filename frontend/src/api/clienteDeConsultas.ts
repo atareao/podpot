@@ -1,5 +1,5 @@
 import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
-import { esErrorDeSesion } from './envelope'
+import { esErrorDeSesion, esErrorSinAcceso } from './envelope'
 import { claves } from '../hooks/claves'
 
 /**
@@ -31,7 +31,7 @@ function anteUnError(
   clave: readonly unknown[] | undefined,
   cliente: QueryClient,
 ): void {
-  if (!esErrorDeSesion(error)) return
+  if (!esErrorDeSesion(error) && !esErrorSinAcceso(error)) return
   if (esLaClaveDeSesion(clave)) return
   void cliente.invalidateQueries({ queryKey: claves.sesion })
 }
@@ -43,7 +43,7 @@ function anteUnError(
  * gastaría una petición de más.
  */
 function mereceReintento(intentos: number, error: unknown): boolean {
-  return !esErrorDeSesion(error) && intentos < 1
+  return !esErrorDeSesion(error) && !esErrorSinAcceso(error) && intentos < 1
 }
 
 export function crearClienteDeConsultas(): QueryClient {

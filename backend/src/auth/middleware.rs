@@ -10,13 +10,14 @@
 //! camino es uno: leer la cookie, verificar el JWT y dejar la identidad en las
 //! *extensions* de la petición.
 //!
-//! La sesión se renueva de forma **deslizante**: cuando al token válido le quedan
-//! dos horas o menos de vida, el *gate* lo reemite y lo añade a la respuesta en
-//! `Set-Cookie`. Así el operador no vuelve a entrar en mitad de una jornada. La
-//! renovación no cambia el cuerpo ni el código de la respuesta: sólo añade la
-//! cabecera. No hay tope absoluto de vida —cada renovación vuelve a empezar las
-//! ocho horas— y varias peticiones simultáneas pueden emitir varias cookies: la
-//! última en llegar gana en el navegador.
+//! La lista permitida se revalida en **cada petición** con los claims
+//! firmados de la sesión y la configuración actual: salir de la lista
+//! invalida la sesión viva con un `403` y la cookie borrada, sin esperar a
+//! que caduque. La sesión dura 7 días y se renueva de forma **deslizante**
+//! cuando le quedan 24 horas o menos, conservando `auth_time`. La renovación
+//! no cambia el cuerpo ni el código de la respuesta: sólo añade la cabecera.
+//! Varias peticiones simultáneas pueden emitir varias cookies: la última en
+//! llegar gana en el navegador.
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, header};
@@ -28,7 +29,7 @@ use jsonwebtoken::get_current_timestamp;
 use crate::auth::oidc;
 use crate::auth::session::{self, Claims, SESSION_COOKIE_NAME};
 use crate::auth::state::AuthState;
-use crate::error::AppError;
+use crate::error::{AppError, FORBIDDEN_MESSAGE};
 use crate::state::AppState;
 
 /// Identidad de la sesión ya verificada, tal y como la ve un manejador.
@@ -38,15 +39,18 @@ use crate::state::AppState;
 /// manejador no tiene por qué saber que la identidad viaja dentro de un JWT, ni
 /// tiene por qué verificarlo otra vez.
 ///
-/// Lleva **sólo** `sub` y `email`, no los `iat`/`exp` de
-/// [`crate::auth::session::Claims`]: la vigencia ya la comprobó el *gate*, y
-/// exponerla invitaría a reimplementar esa comprobación en cada manejador.
+/// Lleva `sub`, `email` y `auth_time`, no los grupos ni los `iat`/`exp` de
+/// [`crate::auth::session::Claims`]: la vigencia y la lista ya las comprobó
+/// el *gate*, y `auth_time` es lo que la respuesta de sesión y la futura
+/// reautenticación delicada necesitan.
 #[derive(Debug, Clone)]
 pub struct SessionIdentity {
     /// Identificador del usuario en el proveedor de identidad.
     pub sub: String,
     /// Correo del usuario.
     pub email: String,
+    /// Autenticación real ante el proveedor; `0` si no vino `auth_time`.
+    pub auth_time: u64,
 }
 
 /// Motivo con el que se rechaza una petición que no trae una cookie de sesión
@@ -88,6 +92,7 @@ pub async fn gate(
     let (identidad, renovada) = match con_cookie(&estado, &jar).await {
         Ok(ResolucionDeSesion::Valida(identidad, renovada)) => (identidad, renovada),
         Ok(ResolucionDeSesion::Revocada) => return sesion_revocada(),
+        Ok(ResolucionDeSesion::NoPermitida) => return sesion_no_permitida(),
         Err(rechazo) => return rechazo.into_response(),
     };
 
@@ -126,6 +131,8 @@ enum ResolucionDeSesion {
     Valida(SessionIdentity, Option<Box<Cookie<'static>>>),
     /// El proveedor rechazó el `refresh_token`: la sesión ya no es válida.
     Revocada,
+    /// La identidad de la sesión ya no está en la lista permitida.
+    NoPermitida,
 }
 
 /// El `401` de la sesión revocada por el proveedor: la envoltura **y** la cookie
@@ -143,6 +150,27 @@ fn sesion_revocada() -> Response {
     tracing::debug!(motivo = SESION_REVOCADA, "sesión revocada por el proveedor");
 
     let mut respuesta = AppError::Unauthorized(SIN_SESION.to_owned()).into_response();
+
+    match HeaderValue::from_str(&session::cookie_de_borrado().to_string()) {
+        Ok(valor) => {
+            respuesta.headers_mut().append(header::SET_COOKIE, valor);
+        }
+        Err(error) => {
+            tracing::error!(%error, "la Set-Cookie de borrado no es una cabecera válida");
+        }
+    }
+
+    respuesta
+}
+
+/// El `403` de la sesión fuera de lista: la envoltura **y** la cookie borrada.
+///
+/// Distinguible del `401` a propósito: quien pregunta sí se autenticó, pero
+/// su identidad ya no está permitida. El mensaje es genérico y no revela la
+/// lista; la cookie se borra para que el navegador no reintente una sesión
+/// que ya no puede entrar.
+fn sesion_no_permitida() -> Response {
+    let mut respuesta = AppError::Forbidden(FORBIDDEN_MESSAGE.to_owned()).into_response();
 
     match HeaderValue::from_str(&session::cookie_de_borrado().to_string()) {
         Ok(valor) => {
@@ -182,6 +210,24 @@ async fn con_cookie(estado: &AppState, jar: &CookieJar) -> Result<ResolucionDeSe
         .ok_or_else(|| AppError::Unauthorized(SIN_SESION.to_owned()))?;
 
     let claims = session::verify(&auth.secret, cookie.value())?;
+
+    // La lista se revalida en cada petición contra la configuración actual:
+    // retirar a alguien de la lista y reiniciar podpot mata su cookie de 7
+    // días sin esperar a que caduque. Los claims firmados traen lo necesario
+    // —`sub`, email verificado y grupos— sin llamar al proveedor.
+    if !auth.settings.allowlist.permite(
+        &claims.sub,
+        &claims.email,
+        claims.email_verified,
+        &claims.groups,
+    ) {
+        tracing::warn!(
+            sub = %claims.sub,
+            "sesión denegada: la identidad no está en la lista permitida"
+        );
+
+        return Ok(ResolucionDeSesion::NoPermitida);
+    }
 
     // La revocación es **pegajosa**: si el proveedor ya rechazó el `refresh_token`
     // de esta sesión, el `jti` está marcado y ninguna petición posterior con la
@@ -319,6 +365,26 @@ async fn renovar_con_proveedor(
                 ))
             }
             Ok(identidad) => {
+                // La identidad renovada se vuelve a contrastar con la lista:
+                // si el proveedor ya no la pone en ningún grupo permitido —o
+                // salió de la configuración—, la sesión se cierra en vez de
+                // renovarse otros 7 días.
+                if !auth.settings.allowlist.permite(
+                    &identidad.sub,
+                    &identidad.email,
+                    identidad.email_verified,
+                    &identidad.groups,
+                ) {
+                    tracing::warn!(
+                        sub = %identidad.sub,
+                        "refresh denegado: la identidad ya no está en la lista permitida"
+                    );
+                    auth.borrar_refresh_token(jti).await;
+                    auth.revocar_jti(jti).await;
+
+                    return Ok(ResolucionDeSesion::Revocada);
+                }
+
                 // La rotación es real: si el proveedor emite un `refresh_token`
                 // nuevo, sustituye al anterior bajo el mismo `jti`, de modo que la
                 // próxima renovación use el vigente.
@@ -326,11 +392,17 @@ async fn renovar_con_proveedor(
                     auth.rotar_refresh_token(jti, &nuevo).await;
                 }
 
+                // Grupos y email se actualizan desde el proveedor, pero
+                // `auth_time` se conserva: un refresh silencioso no es una
+                // reautenticación y no debe rejuvenecer la sesión.
+                let mut para_sesion = identidad.para_sesion();
+                para_sesion.auth_time = claims.auth_time;
                 let identidad = SessionIdentity {
-                    sub: identidad.sub,
-                    email: identidad.email,
+                    sub: para_sesion.sub.clone(),
+                    email: para_sesion.email.clone(),
+                    auth_time: para_sesion.auth_time,
                 };
-                let cookie = emitir_cookie(auth, &identidad, Some(jti.to_owned()));
+                let cookie = emitir_cookie(auth, para_sesion, Some(jti.to_owned()));
 
                 Ok(ResolucionDeSesion::Valida(identidad, cookie))
             }
@@ -396,6 +468,7 @@ fn identidad_de(claims: &Claims) -> SessionIdentity {
     SessionIdentity {
         sub: claims.sub.clone(),
         email: claims.email.clone(),
+        auth_time: claims.auth_time,
     }
 }
 
@@ -405,7 +478,7 @@ fn identidad_de(claims: &Claims) -> SessionIdentity {
 /// vida— y también el camino de respaldo cuando el proveedor no está disponible o
 /// el ID token del refresh no verifica: la sesión local sigue valiendo.
 fn renovacion_local(auth: &AuthState, claims: &Claims) -> Option<Box<Cookie<'static>>> {
-    emitir_cookie(auth, &identidad_de(claims), claims.jti.clone())
+    emitir_cookie(auth, session::Identidad::from(claims), claims.jti.clone())
 }
 
 /// Emite la cookie de sesión con la identidad y el `jti` dados.
@@ -415,16 +488,11 @@ fn renovacion_local(auth: &AuthState, claims: &Claims) -> Option<Box<Cookie<'sta
 /// hasta que caduque.
 fn emitir_cookie(
     auth: &AuthState,
-    identidad: &SessionIdentity,
+    identidad: session::Identidad,
     jti: Option<String>,
 ) -> Option<Box<Cookie<'static>>> {
-    match session::issue_con_jti(
-        &auth.secret,
-        identidad.sub.clone(),
-        identidad.email.clone(),
-        jti,
-    )
-    .and_then(|token| session::session_cookie(token, &auth.settings.redirect_url))
+    match session::issue_con_jti(&auth.secret, identidad, jti)
+        .and_then(|token| session::session_cookie(token, &auth.settings.redirect_url))
     {
         Ok(cookie) => Some(Box::new(cookie)),
         Err(error) => {

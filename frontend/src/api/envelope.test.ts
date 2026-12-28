@@ -1,4 +1,11 @@
-import { ErrorDeApi, ErrorDeProtocolo, SIN_SESION, esErrorDeSesion } from './envelope'
+import {
+  ErrorDeApi,
+  ErrorDeProtocolo,
+  SIN_ACCESO,
+  SIN_SESION,
+  esErrorDeSesion,
+  esErrorSinAcceso,
+} from './envelope'
 
 describe('esErrorDeSesion', () => {
   it('un ErrorDeApi 401 es un error de sesión', () => {
@@ -22,5 +29,20 @@ describe('esErrorDeSesion', () => {
 
   it('SIN_SESION es 401', () => {
     expect(SIN_SESION).toBe(401)
+  })
+})
+
+describe('esErrorSinAcceso', () => {
+  it('un ErrorDeApi 403 forbidden es acceso denegado', () => {
+    expect(esErrorSinAcceso(new ErrorDeApi(403, 'forbidden', 'sin acceso'))).toBe(true)
+  })
+
+  it('otro 403 u otro estado no lo es', () => {
+    expect(esErrorSinAcceso(new ErrorDeApi(403, 'otro', 'sin acceso'))).toBe(false)
+    expect(esErrorSinAcceso(new ErrorDeApi(401, 'unauthorized', 'sin sesión'))).toBe(false)
+  })
+
+  it('SIN_ACCESO es 403', () => {
+    expect(SIN_ACCESO).toBe(403)
   })
 })

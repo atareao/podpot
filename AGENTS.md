@@ -29,7 +29,7 @@ objetivo.
 | Editor | Formulario tipado que reescribe y puede perder claves no modeladas | Editor seguro con validación del generador, conflicto y copia previa | Guarda en fase 0 PR 6; editor en fase 2 |
 | Logs | API de Podman | journald por unidad más salida de acciones | Fase 3 |
 | Acceso a systemd/Podman | D-Bus directo, sin invocar binarios | Híbrido: D-Bus, API de Podman y CLI canónica (generador `--dryrun`, `journalctl`) | Fases 2-3 |
-| Autenticación | Cerradura de exposición en configuración desde el PR 3: sin OIDC solo loopback; OIDC exige lista permitida; fuera de loopback, hosts, redirect HTTPS y secretos por archivo. La lista aún no se aplica a identidades | Lista permitida aplicada, sesión de 7 días, reautenticación delicada | Fase 0 PR 4-6 |
+| Autenticación | Cerradura de exposición desde el PR 3 y lista permitida aplicada desde el PR 4: sin OIDC solo loopback; fuera de loopback, hosts, redirect HTTPS y secretos por archivo; autenticarse no basta —`sub`, email verificado o grupo—, revalidación por petición y sesión de 7 días | Reautenticación delicada | Fase 0 PR 6 |
 | Persistencia | Sin base de datos desde el PR 2: `DATABASE_URL` presente es error de arranque | Ajustes en HOME, auditoría en journal | Hecho en fase 0 PR 2; ajustes en fase 5 |
 | Despliegue | Sin vía soportada; compose retirado en fase 0 PR 1 | Contenedor con Quadlet propio, HOME completo y sockets, `keep-id` | Fase 0 PR 7 |
 | Frontend | React + TypeScript + Ant Design, solo español | Bilingüe español/inglés, compilado e incrustado | Fase 6 |

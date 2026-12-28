@@ -40,10 +40,12 @@ pub const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Scopes que se piden al proveedor.
 ///
-/// Incluye `openid` —sin él no hay ID token— y `email`, porque el `email` de la
-/// sesión es un claim del ID token y la mayoría de los proveedores solo lo
-/// publican con ese scope.
-pub const SCOPE: &str = "openid email";
+/// Incluye `openid` —sin él no hay ID token—, `email`, porque el email
+/// verificado puede autorizar contra la lista permitida, y `groups`, porque
+/// la pertenencia a un grupo también. Si el proveedor deja desmarcar
+/// `groups` y la lista es solo de grupos, quien lo desmarque no entra: sin
+/// claim no se inventa pertenencia.
+pub const SCOPE: &str = "openid email groups";
 
 /// Longitud del `state` y del `nonce`: 32 caracteres aleatorios.
 pub const TOKEN_LENGTH: usize = 32;
@@ -284,8 +286,22 @@ pub struct Canje {
 struct IdTokenClaims {
     /// Usuario.
     sub: String,
-    /// Correo.
-    email: String,
+    /// Correo, si el proveedor lo publica. Sin email solo autorizan `sub`
+    /// o grupo.
+    #[serde(default)]
+    email: Option<String>,
+    /// Si el proveedor verificó el email. Solo un booleano vale: un claim
+    /// malformado —la cadena "true", por ejemplo— rechaza el token en vez
+    /// de interpretarse a medias.
+    #[serde(default)]
+    email_verified: Option<bool>,
+    /// Grupos del usuario. Sin claim, lista vacía y ninguna pertenencia
+    /// inventada; si viene y no es lista de textos, el token se rechaza.
+    #[serde(default)]
+    groups: Option<Vec<String>>,
+    /// Autenticación real ante el proveedor, si la envía.
+    #[serde(default)]
+    auth_time: Option<u64>,
     /// `nonce` devuelto, que se compara con el emitido en el login.
     ///
     /// Es opcional porque en un refresh el proveedor puede no reenviarlo: la
@@ -302,8 +318,27 @@ struct IdTokenClaims {
 pub struct IdentidadVerificada {
     /// Identificador del usuario en el proveedor.
     pub sub: String,
-    /// Correo del usuario.
+    /// Correo del usuario; vacío si el proveedor no lo publica.
     pub email: String,
+    /// Si el proveedor verificó el email.
+    pub email_verified: bool,
+    /// Grupos del ID token; vacío si no vino el claim.
+    pub groups: Vec<String>,
+    /// Autenticación real ante el proveedor; `0` si no vino `auth_time`.
+    pub auth_time: u64,
+}
+
+impl IdentidadVerificada {
+    /// La identidad que se firma en la sesión.
+    pub fn para_sesion(&self) -> crate::auth::session::Identidad {
+        crate::auth::session::Identidad {
+            sub: self.sub.clone(),
+            email: self.email.clone(),
+            email_verified: self.email_verified,
+            groups: self.groups.clone(),
+            auth_time: self.auth_time,
+        }
+    }
 }
 
 /// Mensaje único con el que se rechaza un ID token que no supera la verificación.
@@ -903,7 +938,10 @@ async fn verificar_id_token_con(
 
     Ok(IdentidadVerificada {
         sub: datos.claims.sub,
-        email: datos.claims.email,
+        email: datos.claims.email.unwrap_or_default(),
+        email_verified: datos.claims.email_verified.unwrap_or(false),
+        groups: datos.claims.groups.unwrap_or_default(),
+        auth_time: datos.claims.auth_time.unwrap_or(0),
     })
 }
 
@@ -932,8 +970,9 @@ mod tests {
     };
     use crate::test_support::{
         EMAIL, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, SECRETO, SUB, ahora_en_segundos, body_json,
-        capturar_log, cookie_de_sesion_con_jti, entorno_oidc_con_emisor, header_texto,
-        peticion_cruda, peticion_cruda_con_cookie, valor_de_cookie,
+        capturar_log, cookie_de_sesion_con_jti, entorno_oidc_con_emisor, entorno_oidc_con_lista,
+        header_texto, identidad_de_prueba, peticion_cruda, peticion_cruda_con_cookie,
+        valor_de_cookie,
     };
     use tokio::sync::Barrier;
     use tokio::task::JoinSet;
@@ -945,8 +984,10 @@ mod tests {
             client_id: OIDC_CLIENT_ID.to_owned(),
             client_secret: SecretString::new(OIDC_CLIENT_SECRET.to_owned()),
             redirect_url: "http://127.0.0.1:8080/api/v1/auth/callback".to_owned(),
-            allowed_users: vec!["usuario-distinguible-1".to_owned()],
-            allowed_groups: Vec::new(),
+            allowlist: crate::config::Allowlist::nueva(
+                vec!["usuario-distinguible-1".to_owned()],
+                Vec::new(),
+            ),
             allowed_hosts: Vec::new(),
         }
     }
@@ -983,7 +1024,7 @@ mod tests {
             .split('&')
             .filter_map(|par| par.split_once('='))
             // Los valores van codificados en la URL; se decodifican para poder
-            // compararlos con lo que se pidió (`openid email`, por ejemplo).
+            // compararlos con lo que se pidió (`openid email groups`, por ejemplo).
             .map(|(clave, valor)| {
                 let valor = urlencoding::decode(valor)
                     .map(std::borrow::Cow::into_owned)
@@ -1078,8 +1119,8 @@ mod tests {
             solicitud.url
         );
         assert!(
-            solicitud.url.contains("scope=openid%20email"),
-            "el scope debe ir codificado (openid%20email): {}",
+            solicitud.url.contains("scope=openid%20email%20groups"),
+            "el scope debe ir codificado (openid%20email%20groups): {}",
             solicitud.url
         );
 
@@ -2434,6 +2475,71 @@ mod tests {
             renovada.jti.as_deref(),
             Some("jti-otro-sub"),
             "la renovación conserva el jti que ata la sesión a su refresh_token"
+        );
+    }
+
+    /// Escenario «Refresh con identidad ya no permitida»: la sesión entraba
+    /// por grupo, pero el ID token del refresh ya no trae ese grupo. La
+    /// sesión se cierra en vez de renovarse otros siete días.
+    #[tokio::test]
+    async fn un_refresh_con_identidad_ya_no_permitida_cierra_la_sesion() {
+        let proveedor = ProveedorFalso::servir().await;
+        proveedor.devolver_refresh_token(true);
+        proveedor
+            .montar_token_endpoint(&proveedor.firmar(&IdToken::valido(
+                &proveedor.issuer,
+                OIDC_CLIENT_ID,
+                "nonce-que-el-refresh-no-exige",
+            )))
+            .await;
+        let ahora = jsonwebtoken::get_current_timestamp();
+        proveedor.refresh_con_claims(&serde_json::json!({
+            "iss": proveedor.issuer,
+            "aud": OIDC_CLIENT_ID,
+            "sub": SUB,
+            "email": EMAIL,
+            "email_verified": true,
+            "groups": [],
+            "iat": ahora,
+            "exp": ahora + 600,
+        }));
+        let entorno = entorno_oidc_con_lista(&proveedor.issuer, None, Some("operadores")).await;
+
+        let auth = entorno
+            .state()
+            .auth
+            .as_ref()
+            .expect("el entorno oidc tiene estado de autenticación");
+        auth.guardar_refresh_token("jti-grupo", "refresh-vigente")
+            .await;
+
+        let mut identidad = identidad_de_prueba();
+        identidad.groups = vec!["operadores".to_owned()];
+        let token = session::issue_con_caducidad(
+            &SecretString::new(SECRETO.to_owned()),
+            identidad,
+            Some("jti-grupo".to_owned()),
+            ahora_en_segundos() + 3600,
+        )
+        .expect("la sesión de prueba se emite");
+        let cookie = format!("{SESSION_COOKIE_NAME}={token}");
+
+        let respuesta =
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+
+        assert_eq!(
+            respuesta.status(),
+            StatusCode::UNAUTHORIZED,
+            "el refresh sin el grupo permitido cierra la sesión"
+        );
+        let cabecera =
+            header_texto(&respuesta, header::SET_COOKIE).expect("el cierre borra la cookie");
+        assert!(cabecera.contains("Max-Age=0"), "cookie borrada: {cabecera}");
+        assert!(
+            auth.obtener_refresh_token_por_jti("jti-grupo")
+                .await
+                .is_none(),
+            "el refresh_token se descarta al cerrar"
         );
     }
 

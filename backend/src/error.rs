@@ -96,6 +96,18 @@ const CODE_INTERNAL: &str = "internal";
 /// portada.
 const CODE_UNAUTHORIZED: &str = "unauthorized";
 
+/// El código de una identidad autenticada pero fuera de la lista permitida.
+///
+/// Distinto del `401`: quien pregunta sí tiene sesión o acaba de autenticarse,
+/// pero no está en la lista. El panel lo mira para enseñar «sin acceso» en
+/// vez de «sin sesión», sin reintentar en bucle.
+const CODE_FORBIDDEN: &str = "forbidden";
+
+/// El mensaje con el que el cliente recibe que su identidad no tiene acceso.
+///
+/// Genérico a propósito: no revela qué usuarios o grupos sí están permitidos.
+pub const FORBIDDEN_MESSAGE: &str = "esta identidad no tiene acceso a podpot";
+
 /// El código de un fallo de un servicio de terceros (el proveedor de identidad).
 const CODE_BAD_GATEWAY: &str = "bad_gateway";
 
@@ -142,6 +154,13 @@ pub enum AppError {
     /// cuadra. El detalle se queda en el registro.
     #[error("{0}")]
     Unauthorized(String),
+
+    /// Hay identidad autenticada, pero no está en la lista permitida.
+    ///
+    /// El mensaje es genérico y no revela la lista; la denegación se registra
+    /// con el `sub` en el sitio que la decide.
+    #[error("{0}")]
+    Forbidden(String),
 
     /// Un servicio de terceros —el proveedor de identidad— falló.
     ///
@@ -198,6 +217,10 @@ impl IntoResponse for AppError {
             Self::Unauthorized(motivo) => {
                 tracing::debug!(motivo = %motivo, "petición sin sesión válida");
                 (StatusCode::UNAUTHORIZED, CODE_UNAUTHORIZED, motivo)
+            }
+            Self::Forbidden(motivo) => {
+                tracing::debug!(motivo = %motivo, "identidad fuera de la lista permitida");
+                (StatusCode::FORBIDDEN, CODE_FORBIDDEN, motivo)
             }
             // El 502 no publica la causa del proveedor: es del operador y va al
             // registro.

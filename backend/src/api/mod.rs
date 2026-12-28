@@ -640,7 +640,7 @@ mod tests {
             claims.exp
         );
 
-        for atributo in ["Max-Age=28800", "Path=/", "HttpOnly", "SameSite=Strict"] {
+        for atributo in ["Max-Age=604800", "Path=/", "HttpOnly", "SameSite=Strict"] {
             assert!(
                 set_cookie.contains(atributo),
                 "la Set-Cookie renovada no trae {atributo}: {set_cookie}"
@@ -663,8 +663,7 @@ mod tests {
             &crate::secret::SecretString::new(
                 "otro-secreto-de-pruebas-con-longitud-suficiente".to_owned(),
             ),
-            SUB.to_owned(),
-            EMAIL.to_owned(),
+            crate::test_support::identidad_de_prueba(),
         )
         .expect("la emisión con otro secreto no puede fallar");
         let cookie = format!("{}={token}", crate::auth::session::SESSION_COOKIE_NAME);
@@ -719,7 +718,7 @@ mod tests {
     #[tokio::test]
     async fn la_sesion_reciente_no_se_renueva() {
         let entorno = entorno_oidc().await;
-        let cookie = cookie_de_sesion_con_caducidad(ahora_en_segundos() + 28800);
+        let cookie = cookie_de_sesion_con_caducidad(ahora_en_segundos() + 604_800 - 60);
 
         let respuesta =
             peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;

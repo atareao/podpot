@@ -6,8 +6,9 @@
  * - **`disabled`** (desarrollo, sin proveedor de identidad): no hay capa de
  *   sesión. Las rutas `/api/v1/auth/*` **no existen** —contestan `404`—, así que
  *   el panel no debe llamarlas. Estas funciones no se invocan en ese modo.
- * - **`oidc`**: `GET /api/v1/auth/session` devuelve `{sub, email}` o `401` si no
- *   hay sesión.
+ * - **`oidc`**: `GET /api/v1/auth/session` devuelve la identidad con su
+ *   ventana de autenticación reciente, `401` si no hay sesión o `403` si la
+ *   identidad no está en la lista permitida.
  *
  * El login y el callback son **navegaciones** (`302`), no peticiones de datos:
  * se enlazan, no se hacen con `fetch`. La salida sí es una petición: `POST`.

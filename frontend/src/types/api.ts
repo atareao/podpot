@@ -201,4 +201,8 @@ export interface Health {
 export interface Sesion {
   sub: string
   email: string
+  /** Cuándo se autenticó de verdad ante el proveedor; `null` si no envió `auth_time`. */
+  auth_time: number | null
+  /** Hasta cuándo la autenticación cuenta como reciente; `null` en el mismo caso. */
+  recent_auth_until: number | null
 }

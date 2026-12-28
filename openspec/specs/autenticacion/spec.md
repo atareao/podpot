@@ -31,16 +31,16 @@ La aplicación SHALL operar en modo `disabled` o `oidc`. En modo `disabled` SHAL
 
 ### Requirement: Inicio de sesión OIDC
 
-En modo `oidc`, la aplicación SHALL exponer `GET /api/v1/auth/login`, que SHALL redirigir (302) al proveedor con un `state` de un solo uso y un `nonce`. `GET /api/v1/auth/callback` SHALL validar el `state`, canjear el código, verificar el ID token (firma y `nonce`) y, si es válido, emitir la sesión en una cookie y redirigir (302) al panel. Un `state` desconocido, caducado o reutilizado, o un ID token inválido, SHALL rechazarse sin emitir sesión.
+En modo `oidc`, la aplicación SHALL exponer `GET /api/v1/auth/login`, que SHALL redirigir (302) al proveedor con un `state` de un solo uso, un `nonce` y el scope `openid email groups`. `GET /api/v1/auth/callback` SHALL validar el `state`, canjear el código, verificar el ID token (firma y `nonce`) y, si es válido y la identidad está en la lista permitida, emitir la sesión en una cookie y redirigir (302) al panel. Un `state` desconocido, caducado o reutilizado, o un ID token inválido, SHALL rechazarse sin emitir sesión. Una identidad autenticada fuera de la lista permitida SHALL denegarse según el requisito «Lista permitida aplicada».
 
 #### Scenario: Redirección al proveedor
 
 - **WHEN** un cliente pide `GET /api/v1/auth/login`
-- **THEN** SHALL recibir un `302` al `authorization_endpoint` del proveedor con `state` y `nonce`
+- **THEN** SHALL recibir un `302` al `authorization_endpoint` del proveedor con `state`, `nonce` y scope `openid email groups`
 
 #### Scenario: Callback correcto
 
-- **WHEN** el proveedor redirige al callback con un código válido y el `state` esperado
+- **WHEN** el proveedor redirige al callback con un código válido, el `state` esperado y una identidad permitida
 - **THEN** SHALL emitir la cookie de sesión y redirigir (302) al panel
 
 #### Scenario: State reutilizado o caducado
@@ -55,17 +55,17 @@ En modo `oidc`, la aplicación SHALL exponer `GET /api/v1/auth/login`, que SHALL
 
 ### Requirement: Sesión en cookie
 
-La sesión SHALL ser un JWT firmado con un secreto de la configuración, transportado en una cookie `HttpOnly` y `SameSite=Strict`, con `Secure` únicamente cuando el redirect sea https. Cada token de sesión SHALL caducar y llevar un claim `logout_epoch` (0 si activo, >0 como instante de cierre); la sesión puede renovarse de forma deslizante sin tope absoluto de vida. `GET /api/v1/auth/session` SHALL devolver la identidad autenticada de la sesión actual. `POST /api/v1/auth/logout` SHALL borrar la cookie de sesión siempre, con independencia de que la cookie presentada verifique o no. En modo `oidc`, el *gate* SHALL renovar la sesión de forma deslizante cuando a un token válido le queden la ventana de renovación o menos. SHALL emitir una cookie nueva con la misma identidad (`sub` y `email`), con `iat` y `exp` nuevos y con la vida completa. Un token fuera de la ventana NO SHALL renovarse. Salvo en el caso de refresh rechazado por el proveedor descrito en el requisito «Refresco del ID token del proveedor», la renovación NO SHALL cambiar el cuerpo ni el código de la respuesta.
+La sesión SHALL ser un JWT firmado con un secreto de la configuración, transportado en una cookie `HttpOnly` y `SameSite=Strict`, con `Secure` únicamente cuando el redirect sea https. La sesión SHALL caducar a los 7 días de su emisión, con `Max-Age` de cookie de 604800 segundos, y SHALL firmar también email verificado, grupos, `auth_time` y un claim `logout_epoch` (0 si activo, >0 como instante de cierre). La renovación deslizante SHALL ocurrir solo cuando a un token válido le queden 24 horas o menos, reemitiendo la cookie con la vida completa y conservando `sub`, email, email verificado, grupos, `jti`, `logout_epoch` y `auth_time`: renovar SHALL NOT convertir una autenticación vieja en reciente. Un token fuera de la ventana NO SHALL renovarse. `GET /api/v1/auth/session` SHALL devolver `sub`, email, `auth_time` y `recent_auth_until`, y NO SHALL publicar grupos. `POST /api/v1/auth/logout` SHALL borrar la cookie siempre e invalidar la sesión en el servidor mientras el proceso viva. Salvo en los casos de refresh rechazado o identidad ya no permitida, la renovación NO SHALL cambiar el cuerpo ni el código de la respuesta.
 
 #### Scenario: Identidad de la sesión
 
 - **WHEN** un cliente con sesión válida pide `GET /api/v1/auth/session`
-- **THEN** SHALL recibir la identidad (identificador y correo) de esa sesión
+- **THEN** SHALL recibir `sub`, email, `auth_time` y `recent_auth_until`, sin grupos
 
 #### Scenario: Cierre de sesión
 
 - **WHEN** un cliente pide `POST /api/v1/auth/logout`
-- **THEN** SHALL eliminar la cookie de sesión y las peticiones posteriores SHALL quedar sin sesión
+- **THEN** SHALL eliminar la cookie de sesión, invalidarla en el servidor y las peticiones posteriores con la misma cookie SHALL quedar sin sesión mientras el proceso viva
 
 #### Scenario: Cierre de sesión con cookie inválida
 
@@ -82,15 +82,20 @@ La sesión SHALL ser un JWT firmado con un secreto de la configuración, transpo
 - **WHEN** se presenta una sesión caducada
 - **THEN** SHALL considerarse sin sesión
 
+#### Scenario: Vida de siete días
+
+- **WHEN** se emite una sesión
+- **THEN** su `exp` SHALL ser 7 días tras su `iat` y el `Max-Age` de la cookie SHALL ser 604800
+
 #### Scenario: Renovación dentro de la ventana
 
-- **WHEN** un cliente con sesión válida pide una ruta de negocio y al token le quedan la ventana de renovación o menos
+- **WHEN** un cliente con sesión válida pide una ruta de negocio y al token le quedan 24 horas o menos
 - **THEN** SHALL recibir `200` con la misma respuesta y una `Set-Cookie` con una sesión nueva
-- **AND** la sesión nueva SHALL conservar el mismo `sub` y `email` y un `exp` posterior
+- **AND** la sesión nueva SHALL conservar `sub`, email, grupos y `auth_time` y un `exp` posterior
 
 #### Scenario: Sesión reciente sin renovación
 
-- **WHEN** un cliente con sesión válida pide una ruta de negocio y al token le quedan más de la ventana de renovación
+- **WHEN** un cliente con sesión válida pide una ruta de negocio y al token le quedan más de 24 horas
 - **THEN** SHALL recibir `200` sin `Set-Cookie` de renovación
 
 #### Scenario: Sesión inválida sin renovación
@@ -108,38 +113,34 @@ La sesión SHALL ser un JWT firmado con un secreto de la configuración, transpo
 - **WHEN** la aplicación está en modo `disabled`
 - **THEN** NO SHALL haber renovación de sesión
 
-
-
 #### Scenario: Cierre de sesión con epoch
 
 - **WHEN** un cliente pide `POST /api/v1/auth/logout`
-- **THEN** SHALL eliminar la cookie de sesión y SHALL establecer un `logout_epoch` futuro en el mapa de revocados por logout
+- **THEN** SHALL eliminar la cookie de sesión y SHALL marcar su `jti` como cerrado en el servidor
 
 #### Scenario: Renovación rechazada por logout_epoch
 
 - **WHEN** un cliente con sesión válida pide una ruta de negocio y su `jti` está marcado como cerrado por logout
 - **THEN** SHALL recibir `401` con la envoltura y NO SHALL recibir una `Set-Cookie` de renovación
 
-#### Scenario: Renovación conserva logout_epoch
-
-- **WHEN** un cliente con sesión válida pide una ruta de negocio y su `jti` sigue marcado como cerrado por logout pero ya expiró el bloqueo
-- **THEN** SHALL recibir `200` con la misma respuesta y una `Set-Cookie` con una sesión nueva
-- **AND** la sesión nueva SHALL mantener sin marca de bloqueo de logout
-
-#### Scenario: Renovación sin logout_epoch
-
-- **WHEN** un cliente con sesión válida pide una ruta de negocio y su `jti` NO tiene marca de cierre por logout
-- **THEN** SHALL recibir `200` con la misma respuesta y una `Set-Cookie` con una sesión nueva
-- **AND** la sesión nueva NO SHALL tener ninguna marca de bloqueo
-
 ### Requirement: Protección de la superficie de negocio
 
-En modo `oidc`, la aplicación SHALL exigir sesión válida para toda la superficie de negocio (unidades, acciones, quadlets, stream y la ruta de sesión), y SHALL dejar públicas únicamente la salud, el login, el callback y el logout. Sin sesión, una petición a una ruta protegida SHALL responder `401` con la envoltura `{error}` habitual (nunca una redirección ni HTML). El stream SSE SHALL quedar protegido por el mismo mecanismo, de modo que sin sesión no se abra el flujo.
+En modo `oidc`, la aplicación SHALL exigir sesión válida y permitida para toda la superficie de negocio (unidades, acciones, quadlets, stream y la ruta de sesión), y SHALL dejar públicas únicamente la salud, el login, el callback y el logout. La lista permitida SHALL revalidarse en cada petición con los claims firmados de la sesión y la configuración actual: una sesión cuya identidad ya no esté permitida SHALL denegarse con `403`, código `forbidden` y cookie borrada, sin esperar a que caduque. Una cookie antigua sin los claims de lista SHALL denegarse. Sin sesión, una petición a una ruta protegida SHALL responder `401` con la envoltura `{error}` habitual (nunca una redirección ni HTML). El stream SSE SHALL quedar protegido por el mismo mecanismo, de modo que sin sesión no se abra el flujo.
 
 #### Scenario: Petición sin sesión
 
 - **WHEN** en modo `oidc` se pide una ruta de negocio sin cookie de sesión válida
 - **THEN** SHALL responder `401` con la envoltura `{error}`, sin redirigir
+
+#### Scenario: Sesión fuera de la lista actual
+
+- **WHEN** una sesión válida pertenece a una identidad retirada de la lista permitida
+- **THEN** SHALL responder `403` con código `forbidden` y SHALL borrarse la cookie
+
+#### Scenario: Cookie antigua sin claims de lista
+
+- **WHEN** se presenta una cookie emitida antes de firmar grupos y email verificado y la lista depende de grupos
+- **THEN** SHALL denegarse y NO SHALL aceptarse por antigüedad
 
 #### Scenario: Rutas públicas
 
@@ -153,7 +154,7 @@ En modo `oidc`, la aplicación SHALL exigir sesión válida para toda la superfi
 
 #### Scenario: Stream con sesión
 
-- **WHEN** en modo `oidc` se pide `GET /api/v1/units/stream` con sesión válida
+- **WHEN** en modo `oidc` se pide `GET /api/v1/units/stream` con sesión válida y permitida
 - **THEN** SHALL abrir el flujo con normalidad
 
 #### Scenario: Modo deshabilitado no protege
@@ -207,7 +208,7 @@ En modo `oidc`, el conjunto de claves públicas del proveedor (`JWKS`) SHALL alm
 
 ### Requirement: Refresco del ID token del proveedor
 
-En modo `oidc`, cuando el canje del código devuelve un `refresh_token`, la aplicación SHALL asociarlo a la sesión emitida mediante un identificador `jti` y conservarlo **solo en memoria**. El `refresh_token` NO SHALL exponerse al cliente ni persistirse en disco; se pierde al reiniciar el proceso. Durante la renovación deslizante, si la sesión tiene `jti` y hay `refresh_token` asociado, la aplicación SHALL solicitar un ID token nuevo al `token_endpoint` con `grant_type=refresh_token` antes de emitir la cookie. El ID token nuevo SHALL verificarse con la misma exigencia que el del callback, salvo el `nonce`, que puede no venir en un refresh. Si el proveedor devuelve un `refresh_token` nuevo, SHALL sustituir al anterior. Si el proveedor responde `invalid_grant`, la aplicación SHALL descartar el `refresh_token` y considerar la sesión sin sesión. Si el refresh falla por red o por un error del proveedor distinto de `invalid_grant`, la aplicación SHALL mantener la sesión local y renovarla como hasta ahora. Sin `refresh_token`, la renovación local NO SHALL cambiar.
+En modo `oidc`, cuando el canje del código devuelve un `refresh_token`, la aplicación SHALL asociarlo a la sesión emitida mediante un identificador `jti` y conservarlo **solo en memoria**. El `refresh_token` NO SHALL exponerse al cliente ni persistirse en disco; se pierde al reiniciar el proceso. Durante la renovación deslizante, si la sesión tiene `jti` y hay `refresh_token` asociado, la aplicación SHALL solicitar un ID token nuevo al `token_endpoint` con `grant_type=refresh_token` antes de emitir la cookie. El ID token nuevo SHALL verificarse con la misma exigencia que el del callback, salvo el `nonce`, que puede no venir en un refresh, y su identidad SHALL contrastarse con la lista permitida: si ya no está permitida, la sesión SHALL cerrarse. Si el refresh trae otro `sub`, NO SHALL cambiar la identidad local en silencio. Si el proveedor devuelve un `refresh_token` nuevo, SHALL sustituir al anterior. Si el proveedor responde `invalid_grant`, la aplicación SHALL descartar el `refresh_token` y considerar la sesión sin sesión. Si el refresh falla por red o por un error del proveedor distinto de `invalid_grant`, la aplicación SHALL mantener la sesión local y renovarla como hasta ahora. Sin `refresh_token`, la renovación local NO SHALL cambiar.
 
 #### Scenario: Captura del refresh_token en el callback
 
@@ -230,6 +231,16 @@ En modo `oidc`, cuando el canje del código devuelve un `refresh_token`, la apli
 - **WHEN** el proveedor responde `invalid_grant` al refresh
 - **THEN** SHALL descartarse el `refresh_token` y la petición SHALL recibir `401` con la cookie de sesión borrada
 
+#### Scenario: Refresh con identidad ya no permitida
+
+- **WHEN** el ID token del refresh verifica pero su identidad ya no está en la lista permitida
+- **THEN** la sesión SHALL cerrarse y la petición SHALL recibir `401` con la cookie borrada
+
+#### Scenario: Refresh con otro sub
+
+- **WHEN** el ID token del refresh trae un `sub` distinto del de la sesión
+- **THEN** NO SHALL cambiar la identidad local ni reetiquetarse la cookie
+
 #### Scenario: Proveedor no disponible durante el refresh
 
 - **WHEN** el refresh falla por red o por un error del proveedor distinto de `invalid_grant`
@@ -239,3 +250,39 @@ En modo `oidc`, cuando el canje del código devuelve un `refresh_token`, la apli
 
 - **WHEN** la sesión no tiene `refresh_token` asociado
 - **THEN** la renovación local SHALL comportarse como hasta ahora
+
+### Requirement: Lista permitida aplicada
+
+En modo `oidc`, autenticarse SHALL NOT bastar: la identidad verificada SHALL estar en la lista permitida (`PODPOT_ALLOWED_USERS` / `PODPOT_ALLOWED_GROUPS`) para obtener sesión. La coincidencia SHALL ser por `sub` exacto, por email verificado o por grupo. Un email sin verificar SHALL NOT autorizar. Sin claim `groups` en el ID token SHALL NOT inventarse pertenencia a grupo alguno: con lista solo de grupos, esa identidad SHALL ser denegada. Claims malformados (`groups` que no sea lista de textos, `email_verified` que no sea booleano) SHALL rechazar el ID token. La denegación en el callback SHALL volver a la portada con acceso denegado, sin emitir cookie y sin revelar qué usuarios o grupos sí están permitidos; en el gate SHALL responder `403` con la envoltura `{error}` y código `forbidden`. No SHALL haber roles: todos los permitidos pueden todo.
+
+#### Scenario: Permitido por sub
+
+- **WHEN** el callback verifica una identidad cuyo `sub` está en `PODPOT_ALLOWED_USERS`
+- **THEN** SHALL emitir la cookie de sesión y redirigir al panel
+
+#### Scenario: Permitido por email verificado
+
+- **WHEN** el callback verifica una identidad con email verificado presente en `PODPOT_ALLOWED_USERS`
+- **THEN** SHALL emitir la cookie de sesión y redirigir al panel
+
+#### Scenario: Email sin verificar no autoriza
+
+- **WHEN** el email coincide con la lista pero el ID token no lo marca verificado y ni `sub` ni grupo coinciden
+- **THEN** SHALL denegar sin emitir cookie
+
+#### Scenario: Permitido por grupo
+
+- **WHEN** el ID token trae un grupo presente en `PODPOT_ALLOWED_GROUPS`
+- **THEN** SHALL emitir la cookie de sesión y redirigir al panel
+
+#### Scenario: Sin claim groups con lista de grupos
+
+- **WHEN** la lista es solo de grupos y el ID token no trae claim `groups`
+- **THEN** SHALL denegar sin emitir cookie
+
+#### Scenario: Autenticado fuera de lista
+
+- **WHEN** el proveedor autentica una identidad que no coincide por `sub`, email verificado ni grupo
+- **THEN** SHALL denegar sin cookie y sin revelar la lista, volviendo a la portada con acceso denegado
+
+## MODIFIED Requirements

@@ -1,10 +1,10 @@
 //! La sesión del operador: el JWT que viaja en la cookie y los atributos de esta.
 //!
-//! La sesión no tiene estado en el servidor: es un JWT firmado con
-//! `PODPOT_SECRET` que sobrevive a un reinicio y no depende de que exista la
-//! base de datos. El *gate* lo verifica en cada petición —firma y vigencia—, así
-//! que no hay ninguna tabla ni store que consultar y ninguna sesión que revocar
-//! en el servidor: la revocación es la ausencia de una cookie válida.
+//! La sesión es un JWT firmado con `PODPOT_SECRET` que sobrevive a un
+//! reinicio y no depende de que exista base de datos. El *gate* lo verifica
+//! en cada petición —firma, vigencia y lista permitida contra la
+//! configuración actual— y el servidor guarda en memoria las revocaciones
+//! por logout y por refresh rechazado mientras el proceso vive.
 
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use jsonwebtoken::{
@@ -21,27 +21,37 @@ use crate::secret::SecretString;
 /// **exactamente** esta cookie, y el *gate* tiene que leer exactamente esta.
 pub const SESSION_COOKIE_NAME: &str = "podpot_session";
 
-/// Vida de la sesión: 8 horas.
+/// Vida de la sesión: 7 días.
 ///
-/// Es una constante del módulo, no una variable de entorno: el panel es de un
-/// solo operador y una sesión que caduque en mitad de una operación obliga a
-/// rehacer el flujo de entrada. Ocho horas cubren una jornada de trabajo.
-pub const SESSION_LIFETIME: std::time::Duration = std::time::Duration::from_secs(8 * 60 * 60);
+/// Es una constante del módulo, no una variable de entorno. Siete días es lo
+/// cerrado en el grill: el panel es de casa, la lista permitida se revalida
+/// en cada petición y la reautenticación delicada cubre las acciones que no
+/// deben fiarse de una sesión vieja.
+pub const SESSION_LIFETIME: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 
-/// Ventana de renovación deslizante: 2 horas.
+/// Ventana de renovación deslizante: 24 horas.
 ///
-/// Cuando a la sesión le quedan dos horas o menos de sus ocho de vida, el *gate*
-/// la reemite con una vida nueva. Es un margen amplio a propósito: cubre una
-/// jornada de trabajo sin que el operador vuelva a entrar, y deja tiempo de sobra
-/// para que la renovación llegue antes de que el `exp` caduque.
-pub const RENEWAL_WINDOW: std::time::Duration = std::time::Duration::from_secs(2 * 60 * 60);
+/// Cuando a la sesión le quedan 24 horas o menos de sus siete días, el *gate*
+/// la reemite con una vida nueva si sigue permitida. Renovar conserva
+/// `auth_time`: una sesión renovada no es una autenticación reciente.
+pub const RENEWAL_WINDOW: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
-/// Identidad de la sesión: exactamente `sub`, `email`, `iat`, `exp` y `logout_epoch`.
+/// Ventana de autenticación reciente: 15 minutos desde `auth_time`.
 ///
-/// La estructura es la que sella la superficie: con esos cinco campos y
-/// `deny_unknown_fields`, un token que traiga cualquier claim de más —un rol,
-/// por ejemplo— no se puede deserializar y por tanto no se acepta. No hay que
-/// acordarse de rechazarlo: no cabe.
+/// La respuesta de sesión publica `recent_auth_until` con este margen para
+/// que el panel sepa cuándo tocará reautenticar; exigirla en las acciones
+/// delicadas es el PR 6.
+pub const RECENT_AUTH_WINDOW: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// Identidad de la sesión firmada en la cookie.
+///
+/// Lleva lo mínimo para revalidar la lista permitida en cada petición sin
+/// llamar al proveedor: `sub`, email, email verificado y grupos, más
+/// `auth_time` para la reautenticación delicada. Con `deny_unknown_fields`,
+/// un token que traiga cualquier claim de más —un rol, por ejemplo— no se
+/// puede deserializar y por tanto no se acepta. No hay que acordarse de
+/// rechazarlo: no cabe. Los claims de lista son obligatorios: una cookie
+/// antigua sin ellos no deserializa y deja de valer.
 ///
 /// `logout_epoch` indica cuándo se cerró la sesión desde el servidor. Si es
 /// `Some(epoch)` y `epoch >= ahora`, ninguna petición posterior con este token
@@ -53,8 +63,19 @@ pub const RENEWAL_WINDOW: std::time::Duration = std::time::Duration::from_secs(2
 pub struct Claims {
     /// Identificador del usuario en el proveedor de identidad.
     pub sub: String,
-    /// Correo del usuario, tomado del ID token ya verificado.
+    /// Correo del usuario, tomado del ID token ya verificado. Puede venir
+    /// vacío si el proveedor no publica email.
     pub email: String,
+    /// Si el proveedor marcó el email como verificado. Solo entonces el
+    /// email puede autorizar contra la lista permitida.
+    pub email_verified: bool,
+    /// Grupos del ID token, firmados para revalidar la lista sin llamar al
+    /// proveedor. No se publican en la API ni en registros.
+    pub groups: Vec<String>,
+    /// Cuándo se autenticó de verdad ante el proveedor, en segundos desde
+    /// la época; `0` si el proveedor no envió `auth_time`. La renovación
+    /// lo conserva: renovar no es reautenticar.
+    pub auth_time: u64,
     /// Identificador opcional del usuario en el proveedor.
     pub jti: Option<String>,
     /// Momento de emisión, en segundos desde la época.
@@ -76,8 +97,38 @@ pub struct Claims {
 /// en una cabecera `Set-Cookie`. La sesión sale **sin `jti`**: es el atajo de los
 /// caminos que no asocian un `refresh_token` del proveedor. El callback usa
 /// [`issue_con_jti`] para emitir la sesión atada a su `refresh_token`.
-pub fn issue(secret: &SecretString, sub: String, email: String) -> Result<String, AppError> {
-    issue_con_jti(secret, sub, email, None)
+/// Identidad que se firma en una sesión nueva.
+///
+/// Es el subconjunto del ID token verificado que la sesión necesita para
+/// revalidar la lista permitida y medir la autenticación reciente.
+#[derive(Debug, Clone, Default)]
+pub struct Identidad {
+    /// Identificador del usuario en el proveedor.
+    pub sub: String,
+    /// Correo del usuario; puede venir vacío.
+    pub email: String,
+    /// Si el proveedor verificó el email.
+    pub email_verified: bool,
+    /// Grupos del ID token; vacío si el proveedor no los envió.
+    pub groups: Vec<String>,
+    /// Autenticación real ante el proveedor; `0` si no vino `auth_time`.
+    pub auth_time: u64,
+}
+
+impl From<&Claims> for Identidad {
+    fn from(claims: &Claims) -> Self {
+        Self {
+            sub: claims.sub.clone(),
+            email: claims.email.clone(),
+            email_verified: claims.email_verified,
+            groups: claims.groups.clone(),
+            auth_time: claims.auth_time,
+        }
+    }
+}
+
+pub fn issue(secret: &SecretString, identidad: Identidad) -> Result<String, AppError> {
+    issue_con_jti(secret, identidad, None)
 }
 
 /// Emite el JWT de sesión con un `jti` opcional.
@@ -90,14 +141,16 @@ pub fn issue(secret: &SecretString, sub: String, email: String) -> Result<String
 /// `None` queda para la emisión sin refresco y para las pruebas.
 pub fn issue_con_jti(
     secret: &SecretString,
-    sub: String,
-    email: String,
+    identidad: Identidad,
     jti: Option<String>,
 ) -> Result<String, AppError> {
     let emitido = get_current_timestamp();
     let claims = Claims {
-        sub,
-        email,
+        sub: identidad.sub,
+        email: identidad.email,
+        email_verified: identidad.email_verified,
+        groups: identidad.groups,
+        auth_time: identidad.auth_time,
         jti,
         iat: emitido,
         exp: emitido + SESSION_LIFETIME.as_secs(),
@@ -115,15 +168,17 @@ pub fn issue_con_jti(
 /// ignorando ese marcador.
 fn issue_con_jti_with_logout(
     secret: &SecretString,
-    sub: String,
-    email: String,
+    identidad: Identidad,
     jti: Option<String>,
     logout_epoch: u64,
 ) -> Result<String, AppError> {
     let emitido = get_current_timestamp();
     let claims = Claims {
-        sub,
-        email,
+        sub: identidad.sub,
+        email: identidad.email,
+        email_verified: identidad.email_verified,
+        groups: identidad.groups,
+        auth_time: identidad.auth_time,
         jti,
         iat: emitido,
         exp: emitido + SESSION_LIFETIME.as_secs(),
@@ -182,7 +237,7 @@ pub fn nuevo_jti() -> String {
 /// renueva, porque no hay sesión que alargar —el *gate* lo rechaza antes con
 /// `401`— y reemitirlo sería resucitar una sesión muerta. Devuelve `true`
 /// cuando a `claims` le quedan [`RENEWAL_WINDOW`] o menos de vida y todavía no
-/// ha llegado su `exp`. Se compara con `<=` para que el borde —exactamente dos
+/// ha llegado su `exp`. Se compara con `<=` para que el borde —exactamente 24
 /// horas— también renueve: llegar justo al umbral no es un caso que convenga
 /// dejar fuera.
 ///
@@ -224,8 +279,7 @@ pub fn renew(secret: &SecretString, claims: &Claims) -> Result<String, AppError>
     // el valor original cuando el servidor ya marcó la sesión como cerrada.
     issue_con_jti_with_logout(
         secret,
-        claims.sub.clone(),
-        claims.email.clone(),
+        Identidad::from(claims),
         claims.jti.clone(),
         logout_epoch,
     )
@@ -242,14 +296,16 @@ pub fn renew(secret: &SecretString, claims: &Claims) -> Result<String, AppError>
 #[cfg(test)]
 pub(crate) fn issue_con_caducidad(
     secret: &SecretString,
-    sub: String,
-    email: String,
+    identidad: Identidad,
     jti: Option<String>,
     exp: u64,
 ) -> Result<String, AppError> {
     let claims = Claims {
-        sub,
-        email,
+        sub: identidad.sub,
+        email: identidad.email,
+        email_verified: identidad.email_verified,
+        groups: identidad.groups,
+        auth_time: identidad.auth_time,
         jti,
         iat: get_current_timestamp(),
         exp,
@@ -320,7 +376,7 @@ pub fn session_cookie(token: String, redirect_url: &str) -> Result<Cookie<'stati
     // El crate `cookie` espera una duración del crate `time`, que es una
     // dependencia transitiva y no se puede nombrar desde aquí. La conversión
     // desde `std::time::Duration` deja que el compilador infiera el tipo del
-    // parámetro de `max_age`; con 8 horas no puede fallar, pero el error se
+    // parámetro de `max_age`; con 7 días no puede fallar, pero el error se
     // propaga tipado en vez de recurrir a un `unwrap`.
     let max_age = SESSION_LIFETIME.try_into().map_err(|_| {
         AppError::Internal("la vida de la sesión no cabe en el Max-Age de la cookie".to_owned())
@@ -351,7 +407,7 @@ mod tests {
     use jsonwebtoken::{Algorithm, EncodingKey, Header};
 
     use super::{
-        Claims, RENEWAL_WINDOW, SESSION_COOKIE_NAME, SESSION_LIFETIME, issue, renew,
+        Claims, Identidad, RENEWAL_WINDOW, SESSION_COOKIE_NAME, SESSION_LIFETIME, issue, renew,
         session_cookie, should_renew, verify,
     };
     use crate::error::AppError;
@@ -379,8 +435,18 @@ mod tests {
     }
 
     /// Emite una sesión con los valores distinguibles de estas pruebas.
+    fn identidad() -> Identidad {
+        Identidad {
+            sub: SUB.to_owned(),
+            email: EMAIL.to_owned(),
+            email_verified: true,
+            groups: vec!["operadores".to_owned()],
+            auth_time: 1_700_000_000,
+        }
+    }
+
     fn sesion() -> String {
-        issue(&secret(), SUB.to_owned(), EMAIL.to_owned()).expect("la emisión no puede fallar")
+        issue(&secret(), identidad()).expect("la emisión no puede fallar")
     }
 
     /// Cancela la firma de un JWT alterando un carácter de su contenido.
@@ -401,11 +467,14 @@ mod tests {
     /// Firma un JWT de sesión con el `exp` indicado, saltándose `issue`.
     ///
     /// Es lo que permite fabricar un token caducado: la emisión real siempre
-    /// pone `exp` a ocho horas vista.
+    /// pone `exp` a siete días vista.
     fn firmar_con_caducidad(exp: u64) -> String {
         let claims = Claims {
             sub: SUB.to_owned(),
             email: EMAIL.to_owned(),
+            email_verified: true,
+            groups: vec!["operadores".to_owned()],
+            auth_time: 1_700_000_000,
             jti: None,
             iat: exp - SESSION_LIFETIME.as_secs(),
             exp,
@@ -507,16 +576,26 @@ mod tests {
         );
     }
 
-    /// Escenario «Payload exacto»: la sesión lleva exactamente los cinco claims
-    /// y ninguno de rol, así que no hay dónde meter claims del proveedor.
+    /// Escenario «Payload exacto»: la sesión lleva exactamente sus claims
+    /// —identidad, lista y `auth_time`— y ninguno de rol.
     #[test]
-    fn el_payload_de_la_sesion_son_exactamente_los_cinco_claims() {
+    fn el_payload_de_la_sesion_son_exactamente_sus_claims() {
         let token = sesion();
 
         assert_eq!(
             claves_del_payload(&token),
-            ["email", "exp", "iat", "jti", "logout_epoch", "sub"],
-            "los claims de la sesión deben ser exactamente los seis: {token}"
+            [
+                "auth_time",
+                "email",
+                "email_verified",
+                "exp",
+                "groups",
+                "iat",
+                "jti",
+                "logout_epoch",
+                "sub"
+            ],
+            "los claims de la sesión deben ser exactamente los nueve: {token}"
         );
 
         assert!(
@@ -540,6 +619,9 @@ mod tests {
         let claims = serde_json::json!({
             "sub": SUB,
             "email": EMAIL,
+            "email_verified": true,
+            "groups": ["operadores"],
+            "auth_time": ahora,
             "iat": ahora,
             "exp": ahora + SESSION_LIFETIME.as_secs(),
             "logout_epoch": 0,
@@ -562,14 +644,19 @@ mod tests {
         );
     }
 
-    /// La vida de la sesión es una constante de ocho horas, y el `exp` del JWT y
-    /// el `Max-Age` de la cookie coinciden con ella.
+    /// La vida de la sesión es una constante de siete días, y el `exp` del JWT
+    /// y el `Max-Age` de la cookie coinciden con ella: 604800 segundos.
     #[test]
-    fn la_vida_de_la_sesion_es_una_constante_de_ocho_horas() {
+    fn la_vida_de_la_sesion_es_una_constante_de_siete_dias() {
         assert_eq!(
             SESSION_LIFETIME.as_secs(),
-            8 * 60 * 60,
-            "la vida de la sesión debe ser de 8 horas"
+            604_800,
+            "la vida de la sesión debe ser de 7 días"
+        );
+        assert_eq!(
+            RENEWAL_WINDOW.as_secs(),
+            24 * 60 * 60,
+            "la ventana de renovación debe ser de 24 horas"
         );
 
         let token = sesion();
@@ -657,6 +744,9 @@ mod tests {
         Claims {
             sub: SUB.to_owned(),
             email: EMAIL.to_owned(),
+            email_verified: true,
+            groups: vec!["operadores".to_owned()],
+            auth_time: 1_700_000_000,
             jti: None,
             iat: exp.saturating_sub(SESSION_LIFETIME.as_secs()),
             exp,
@@ -664,7 +754,7 @@ mod tests {
         }
     }
 
-    /// Escenario «Fuera de la ventana»: con más de dos horas de vida no se renueva.
+    /// Escenario «Fuera de la ventana»: con más de 24 horas de vida no se renueva.
     #[test]
     fn fuera_de_la_ventana_no_se_renueva() {
         let ahora = 1_000_000;
@@ -672,11 +762,11 @@ mod tests {
 
         assert!(
             !should_renew(&claims, ahora),
-            "una sesión con más de dos horas de vida no se renueva"
+            "una sesión con más de 24 horas de vida no se renueva"
         );
     }
 
-    /// Escenario «Borde de la ventana»: exactamente dos horas de vida sí renueva.
+    /// Escenario «Borde de la ventana»: exactamente 24 horas de vida sí renueva.
     #[test]
     fn en_el_borde_de_la_ventana_se_renueva() {
         let ahora = 1_000_000;
@@ -688,7 +778,7 @@ mod tests {
         );
     }
 
-    /// Escenario «Dentro de la ventana»: con menos de dos horas de vida se renueva.
+    /// Escenario «Dentro de la ventana»: con menos de 24 horas de vida se renueva.
     #[test]
     fn dentro_de_la_ventana_se_renueva() {
         let ahora = 1_000_000;
@@ -696,7 +786,7 @@ mod tests {
 
         assert!(
             should_renew(&claims, ahora),
-            "una sesión a menos de dos horas de caducar se renueva"
+            "una sesión a menos de 24 horas de caducar se renueva"
         );
     }
 
@@ -744,6 +834,14 @@ mod tests {
             renovada.email, original.email,
             "la renovación conserva el email"
         );
+        assert_eq!(
+            renovada.groups, original.groups,
+            "la renovación conserva los grupos"
+        );
+        assert_eq!(
+            renovada.auth_time, original.auth_time,
+            "renovar no convierte una autenticación vieja en reciente"
+        );
         assert!(
             renovada.exp > original.exp,
             "la renovación tiene que alargar la vida: {} no es mayor que {}",
@@ -762,6 +860,9 @@ mod tests {
         Claims {
             sub: SUB.to_owned(),
             email: EMAIL.to_owned(),
+            email_verified: true,
+            groups: vec!["operadores".to_owned()],
+            auth_time: 1_700_000_000,
             jti: None,
             iat: exp.saturating_sub(SESSION_LIFETIME.as_secs()),
             exp,
@@ -852,6 +953,33 @@ mod tests {
         assert_eq!(
             renovada.logout_epoch, 0,
             "si no había revocación, la renovación mantiene logout_epoch en 0"
+        );
+    }
+
+    /// Una cookie antigua, sin los claims de lista, no deserializa: deja de
+    /// valer en vez de entrar por antigüedad.
+    #[test]
+    fn una_cookie_antigua_sin_claims_de_lista_no_se_acepta() {
+        let ahora = jsonwebtoken::get_current_timestamp();
+        let claims = serde_json::json!({
+            "sub": SUB,
+            "email": EMAIL,
+            "jti": null,
+            "iat": ahora,
+            "exp": ahora + SESSION_LIFETIME.as_secs(),
+            "logout_epoch": 0,
+        });
+
+        let token = jsonwebtoken::encode(
+            &Header::new(Algorithm::HS256),
+            &claims,
+            &EncodingKey::from_secret(SECRET.as_bytes()),
+        )
+        .expect("el token de prueba debe poder firmarse");
+
+        assert!(
+            verify(&secret(), &token).is_err(),
+            "una cookie sin email_verified, groups ni auth_time no puede entrar"
         );
     }
 }
