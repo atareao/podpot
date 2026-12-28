@@ -1,5 +1,9 @@
 # FEATURE-002 — creacion-quadlets
 
+> **Documento histórico.** Describe la creación tipada anterior al modelo de tarjetas, superado por la especificación
+> nueva y por la fase 0 (`plans/PLAN-032.md`). Se conserva como historia;
+> no es la vía vigente.
+
 > Implementación del change proposal `creacion-quadlets` (`openspec/changes/creacion-quadlets/`).
 > Rama `feature/creacion-quadlets`, issue **atareao/podpot#3**.
 > Estado: **en cierre**. Plan hermano: `plans/PLAN-002.md`.

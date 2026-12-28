@@ -1,0 +1,50 @@
+# podpot
+
+[English](README.md)
+
+Panel web para gestionar **Quadlets de Podman** de la instancia rootless de
+systemd de usuario.
+
+Backend en **Rust + Axum** (`backend/`), frontend en **React + Ant Design**
+(`frontend/`). Habla con systemd por **D-Bus** (`org.freedesktop.systemd1`).
+
+## Estado actual, sin humo
+
+Lo que podpot es hoy:
+
+- Un panel rootless para unidades Quadlet ya generadas por systemd, agrupadas
+  por prefijo de nombre y `groups.toml`.
+- Creación, edición y borrado tipados de Quadlets, acciones de arranque,
+  parada y reinicio, y estado en vivo por SSE.
+- Registros desde la API de Podman e inicio de sesión OIDC genérico.
+
+Lo que podpot **todavía no es**: tarjetas agrupadas por la etiqueta
+`podpot.stack`, recursos compartidos sin dueña, zona de externos, editor
+seguro, Down, Build, Update, auto-update nativo gobernado, gráficas de
+consumo, terminal ni limpieza protegida por referencias. Ese modelo está
+especificado y se construye por fases; la fase 0 (seguridad y publicación) va
+primero. Ver `plans/PLAN-032.md`.
+
+## Avisos antes de ejecutarlo
+
+- **No expongas el panel sin OIDC y lista permitida.** El antiguo ejemplo
+  compose lo exponía en todas las interfaces sin autenticación y se ha
+  retirado.
+- Durante la fase 0 **no hay vía de despliegue soportada** hasta que llegue el
+  ejemplo Quadlet. El desarrollo local en loopback es la vía segura.
+- Editar desde el formulario tipado puede perder claves que el formulario no
+  modela, hasta que entre la guarda prevista en la fase 0. Todavía no edites
+  desde el panel archivos con claves ajenas al formulario.
+- Podpot todavía no se reconoce a sí mismo de forma completa: no pares ni
+  borres su propia unidad desde el panel.
+
+## Desarrollo
+
+El `.justfile` es el punto de entrada: `just --list`. Las puertas de calidad
+replican el CI: `just check-all` para backend y frontend,
+`just publication-check` para la línea base de publicación. Las convenciones
+viven en [AGENTS.md](AGENTS.md) y [GIT_FLOW.md](GIT_FLOW.md).
+
+## Licencia
+
+[MIT](LICENSE), Lorenzo Carbonell, 2026.

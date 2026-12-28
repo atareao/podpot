@@ -38,9 +38,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust (rustfmt + clippy)
-        uses: dtolnay/rust-toolchain@stable
+      # Rust fijado a la línea 1.97 del Containerfile, sin flotar en stable.
+      - name: Install Rust 1.97 (rustfmt + clippy)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.97"
           components: rustfmt, clippy
 
       - name: Cache Cargo
@@ -106,3 +108,34 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+  publication:
+    name: Publication baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check publication baseline
+        run: bash scripts/check-publication.sh
+
+  image:
+    name: Image build (no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Solo construir: cazar roturas del Containerfile antes de release.
+      # Publicar en ghcr.io es cosa del workflow de release, no del PR.
+      - name: Build image without pushing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Containerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

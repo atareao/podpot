@@ -1,5 +1,9 @@
 # FEATURE-001 — bootstrap-core
 
+> **Documento histórico.** Describe compose y SQLite como vía vigente, superado por la especificación
+> nueva y por la fase 0 (`plans/PLAN-032.md`). Se conserva como historia;
+> no es la vía vigente.
+
 > Implementación del change proposal `bootstrap-core` (`openspec/changes/bootstrap-core/`).
 > Rama `feature/bootstrap-core`, issue **atareao/podpot#1**.
 > Estado: **en cierre**. Plan hermano: `plans/PLAN-001.md`.

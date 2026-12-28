@@ -1,5 +1,9 @@
 # Edición y borrado de quadlets
 
+> **Documento histórico.** Describe la edición tipada que puede perder claves no modeladas, superado por la especificación
+> nueva y por la fase 0 (`plans/PLAN-032.md`). Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Cierra el ciclo de vida de las quadlets en podpot: además de listar/controlar (`bootstrap-core`) y crear (`creacion-quadlets`, issue #3), permite **consultar**, **editar** y **borrar** una quadlet existente desde el panel. Issue #5; change OpenSpec `edicion-borrado-quadlets`; plan `plans/PLAN-003-ARCHIVED.md`.
