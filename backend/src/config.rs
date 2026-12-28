@@ -123,10 +123,9 @@ pub const SECRET_FILE_VAR: &str = "PODPOT_SECRET_FILE";
 
 /// La variable con los usuarios permitidos, separados por comas.
 ///
-/// Un usuario coincide por `sub` exacto o por email verificado; la aplicación
-/// a identidades llega con la lista permitida del flujo OIDC. Aquí la lista
-/// se exige no vacía —o esta o [`ALLOWED_GROUPS_VAR`]— y se parsea sin
-/// comodines ni entradas vacías.
+/// Un usuario coincide por `sub` exacto o por email verificado. La lista se
+/// exige no vacía —o esta o [`ALLOWED_GROUPS_VAR`]—, se parsea sin comodines
+/// ni entradas vacías y se aplica en el callback y en cada petición.
 pub const ALLOWED_USERS_VAR: &str = "PODPOT_ALLOWED_USERS";
 
 /// La variable con los grupos permitidos, separados por comas.
@@ -213,6 +212,69 @@ impl fmt::Display for SystemdBackend {
     }
 }
 
+/// Lista permitida: quién puede entrar una vez autenticado.
+///
+/// Autenticarse no basta. Una identidad entra si su `sub` está en usuarios,
+/// si su email **verificado** está en usuarios o si alguno de sus grupos
+/// está en grupos. Sin claim `groups` no hay grupo que coincida: la lista
+/// vacía de grupos de la identidad no inventa pertenencia.
+///
+/// `sub` y grupos se comparan exactos, con mayúsculas: son identificadores
+/// del proveedor. El email se compara sin distinguir mayúsculas y con
+/// espacios recortados, que es como se escribe en la configuración.
+#[derive(Clone, Default)]
+pub struct Allowlist {
+    usuarios: Vec<String>,
+    grupos: Vec<String>,
+}
+
+impl Allowlist {
+    /// Construye la lista desde usuarios y grupos ya parseados.
+    pub fn nueva(usuarios: Vec<String>, grupos: Vec<String>) -> Self {
+        Self { usuarios, grupos }
+    }
+
+    /// ¿Puede entrar esta identidad?
+    pub fn permite(
+        &self,
+        sub: &str,
+        email: &str,
+        email_verificado: bool,
+        grupos: &[String],
+    ) -> bool {
+        if self.usuarios.iter().any(|usuario| usuario == sub) {
+            return true;
+        }
+        if email_verificado
+            && !email.trim().is_empty()
+            && self
+                .usuarios
+                .iter()
+                .any(|usuario| usuario.eq_ignore_ascii_case(email.trim()))
+        {
+            return true;
+        }
+        grupos
+            .iter()
+            .any(|grupo| self.grupos.iter().any(|permitido| permitido == grupo))
+    }
+
+    /// Cuántos usuarios hay, para conteos sin publicar la lista.
+    pub fn usuarios(&self) -> usize {
+        self.usuarios.len()
+    }
+
+    /// Cuántos grupos hay, para conteos sin publicar la lista.
+    pub fn grupos(&self) -> usize {
+        self.grupos.len()
+    }
+
+    #[cfg(test)]
+    fn grupos_lista(&self) -> &[String] {
+        &self.grupos
+    }
+}
+
 /// Configuración del proveedor OIDC, ya validada por la cerradura.
 ///
 /// Existe sólo cuando el modo es [`AuthMode::Oidc`]: es lo que el flujo de
@@ -232,13 +294,11 @@ pub struct OidcSettings {
     pub client_secret: SecretString,
     /// URL a la que el proveedor devuelve al usuario autenticado.
     pub redirect_url: String,
-    /// Usuarios permitidos, ya parseados y deduplicados.
+    /// Lista permitida ya parseada: quién puede entrar.
     ///
-    /// Nunca se publican enteros: el volcado de arranque y el `Debug` solo
+    /// Nunca se publica entera: el volcado de arranque y el `Debug` solo
     /// cuentan cuántos hay.
-    pub allowed_users: Vec<String>,
-    /// Grupos permitidos, ya parseados y deduplicados.
-    pub allowed_groups: Vec<String>,
+    pub allowlist: Allowlist,
     /// Hosts públicos permitidos, normalizados en minúsculas.
     ///
     /// Vacío solo en loopback, donde la variable es opcional; fuera de
@@ -254,8 +314,8 @@ impl fmt::Debug for OidcSettings {
             .field("client_id", &self.client_id)
             .field("client_secret", &self.client_secret)
             .field("redirect_url", &self.redirect_url)
-            .field("allowed_users", &self.allowed_users.len())
-            .field("allowed_groups", &self.allowed_groups.len())
+            .field("allowed_users", &self.allowlist.usuarios())
+            .field("allowed_groups", &self.allowlist.grupos())
             .field("allowed_hosts", &self.allowed_hosts)
             .finish()
     }
@@ -494,8 +554,8 @@ impl Config {
         let cerradura = match &self.auth {
             AuthMode::Oidc(settings) => format!(
                 " usuarios_permitidos={} grupos_permitidos={} hosts_permitidos={}",
-                settings.allowed_users.len(),
-                settings.allowed_groups.len(),
+                settings.allowlist.usuarios(),
+                settings.allowlist.grupos(),
                 if settings.allowed_hosts.is_empty() {
                     "ninguno".to_owned()
                 } else {
@@ -743,8 +803,7 @@ fn autenticacion(
             client_id,
             client_secret,
             redirect_url,
-            allowed_users,
-            allowed_groups,
+            allowlist: Allowlist::nueva(allowed_users, allowed_groups),
             allowed_hosts,
         }),
         Some(secret),
@@ -1247,7 +1306,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     use super::{
-        AuthMode, Config, ConfigError, DEFAULT_BIND_ADDRESS, DEFAULT_OIDC_REDIRECT_URL,
+        Allowlist, AuthMode, Config, ConfigError, DEFAULT_BIND_ADDRESS, DEFAULT_OIDC_REDIRECT_URL,
         MIN_SECRET_LEN, SystemdBackend,
     };
 
@@ -2086,7 +2145,7 @@ mod tests {
             panic!("OIDC completo tiene que encender la autenticación");
         };
         assert_eq!(
-            settings.allowed_groups,
+            settings.allowlist.grupos_lista(),
             vec!["operadores".to_owned(), "lectores".to_owned()],
             "los duplicados se deduplican y los espacios se recortan"
         );
@@ -2431,6 +2490,41 @@ mod tests {
         assert!(
             error.to_string().contains("PODPOT_OIDC_REDIRECT_URL"),
             "el error tiene que nombrar el redirect: {error}"
+        );
+    }
+
+    /// La lista permitida: `sub` exacto, email solo verificado y grupo exacto.
+    #[test]
+    fn la_lista_permitida_coincide_por_sub_email_verificado_o_grupo() {
+        let lista = Allowlist::nueva(
+            vec!["sub-1".to_owned(), "Operadora@Example.test".to_owned()],
+            vec!["operadores".to_owned()],
+        );
+
+        assert!(lista.permite("sub-1", "", false, &[]), "por sub exacto");
+        assert!(
+            lista.permite("otro", "operadora@example.test", true, &[]),
+            "por email verificado, sin distinguir mayúsculas"
+        );
+        assert!(
+            !lista.permite("otro", "operadora@example.test", false, &[]),
+            "email sin verificar no autoriza"
+        );
+        assert!(
+            lista.permite("otro", "", false, &["operadores".to_owned()]),
+            "por grupo"
+        );
+        assert!(
+            !lista.permite("otro", "", false, &["Operadores".to_owned()]),
+            "los grupos son exactos, con mayúsculas"
+        );
+        assert!(
+            !lista.permite("SUB-1", "", false, &[]),
+            "el sub es exacto, con mayúsculas"
+        );
+        assert!(
+            !lista.permite("otro", "", true, &[]),
+            "sin sub, email ni grupo no entra"
         );
     }
 }

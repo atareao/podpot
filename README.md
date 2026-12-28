@@ -32,9 +32,17 @@ cleanup. That model is specified and is being built in phases; phase 0
   (`PODPOT_ALLOWED_USERS` or `PODPOT_ALLOWED_GROUPS`), allowed hosts
   (`PODPOT_ALLOWED_HOSTS`), an HTTPS redirect and both secrets mounted as
   files (`PODPOT_OIDC_CLIENT_SECRET_FILE`, `PODPOT_SECRET_FILE`); secrets
-  from the environment are rejected outside loopback. Applying the
-  allowlist to identities lands in the next phase-0 step, so do not deploy
-  an intermediate state as if phase 0 were closed.
+  from the environment are rejected outside loopback.
+- **Authenticating is not enough.** The allowlist is applied at sign-in and
+  revalidated on every request: a user matches by exact `sub`, by verified
+  email or by group (`openid email groups` scopes). If your provider lets
+  you untick the `groups` scope and your allowlist is groups-only, unticking
+  it means no entry — grant the scope or allowlist by user. Sessions last
+  7 days, sliding-renewed in their last 24 hours; signing out invalidates
+  the session server-side while the process lives. There are no roles:
+  everyone allowed can do everything. Phase 0 is not closed yet (HTTP
+  hardening, step-up reauthentication and the example Quadlet are still
+  pending), so do not deploy an intermediate state as if it were.
 - During phase 0 there is **no supported deployment path** until the example
   Quadlet lands. Local development on loopback is the safe way to run it.
 - Editing from the typed form can drop keys the form does not model, until the

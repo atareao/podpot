@@ -17,9 +17,10 @@ const { cerrarSesion } = vi.hoisted(() => ({ cerrarSesion: vi.fn() }))
 vi.mock('./hooks/useSesion', () => ({
   useSesion: () => ({
     modo: 'oidc',
-    sesion: { sub: 'ana', email: 'ana@example.com' },
+    sesion: { sub: 'ana', email: 'ana@example.com', auth_time: null, recent_auth_until: null },
     cargando: false,
     sinSesion: false,
+    noPermitido: false,
     error: null,
     refrescar: vi.fn(),
   }),

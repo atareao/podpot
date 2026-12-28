@@ -174,6 +174,38 @@ pub async fn entorno_oidc_con_emisor(emisor: &str) -> Entorno {
     .await
 }
 
+/// Un entorno en modo `oidc` con la lista permitida que pida la prueba.
+///
+/// `usuarios` y `grupos` son el valor crudo de `PODPOT_ALLOWED_USERS` y
+/// `PODPOT_ALLOWED_GROUPS`; `None` no define la variable. Es la puerta de
+/// los escenarios de lista: solo grupos, solo email, usuario retirado.
+pub async fn entorno_oidc_con_lista(
+    emisor: &str,
+    usuarios: Option<&str>,
+    grupos: Option<&str>,
+) -> Entorno {
+    let mut vars: Vec<(&str, &str)> = vec![
+        ("PODPOT_OIDC_ISSUER_URL", emisor),
+        ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+        ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+        ("PODPOT_SECRET", SECRETO),
+    ];
+    if let Some(usuarios) = usuarios {
+        vars.push(("PODPOT_ALLOWED_USERS", usuarios));
+    }
+    if let Some(grupos) = grupos {
+        vars.push(("PODPOT_ALLOWED_GROUPS", grupos));
+    }
+
+    montar_con_vars(
+        Arc::new(FakeSystemd::demo()),
+        None,
+        &vars,
+        Arc::new(FakeRegistros::new()),
+    )
+    .await
+}
+
 /// Un entorno en modo `oidc` con la fuente de registros que se le inyecte.
 ///
 /// Es la puerta del canal de logs bajo el *gate*: con sesión, el flujo se abre y
@@ -537,18 +569,33 @@ pub fn header_texto(respuesta: &Response, nombre: HeaderName) -> Option<String> 
         .map(str::to_owned)
 }
 
+/// La identidad de la sesión de pruebas: `SUB` con email verificado y
+/// `auth_time` de ahora, sin grupos. Coincide con la lista por defecto de
+/// los entornos OIDC (`PODPOT_ALLOWED_USERS=SUB`).
+pub fn identidad_de_prueba() -> crate::auth::session::Identidad {
+    crate::auth::session::Identidad {
+        sub: SUB.to_owned(),
+        email: EMAIL.to_owned(),
+        email_verified: true,
+        groups: Vec::new(),
+        auth_time: ahora_en_segundos(),
+    }
+}
+
 /// Una cookie de sesión válida, firmada con el secreto de las pruebas.
 ///
 /// Es lo que permite entrar a la superficie de negocio sin recorrer el flujo
-/// OIDC entero: el *gate* sólo mira la firma y la vigencia, así que una cookie
-/// emitida por la misma función que la emite de verdad vale.
+/// OIDC entero: el *gate* mira firma, vigencia y lista permitida, así que una
+/// cookie emitida por la misma función que la emite de verdad vale.
 pub fn cookie_de_sesion() -> String {
-    let token = crate::auth::session::issue(
-        &SecretString::new(SECRETO.to_owned()),
-        SUB.to_owned(),
-        EMAIL.to_owned(),
-    )
-    .expect("la sesión de prueba tiene que poder emitirse");
+    cookie_de_sesion_con_identidad(identidad_de_prueba())
+}
+
+/// Una cookie de sesión con la identidad dada, firmada con el secreto de
+/// las pruebas: la puerta de los escenarios de lista en el *gate*.
+pub fn cookie_de_sesion_con_identidad(identidad: crate::auth::session::Identidad) -> String {
+    let token = crate::auth::session::issue(&SecretString::new(SECRETO.to_owned()), identidad)
+        .expect("la sesión de prueba tiene que poder emitirse");
 
     format!("{}={}", crate::auth::session::SESSION_COOKIE_NAME, token)
 }
@@ -569,7 +616,7 @@ pub fn ahora_en_segundos() -> u64 {
 /// de las pruebas.
 ///
 /// Es la puerta de los escenarios de renovación: permite colocar la sesión a
-/// punto de caducar, recién emitida o ya caducada sin esperar ocho horas. Va sin
+/// punto de caducar, recién emitida o ya caducada sin esperar siete días. Va sin
 /// `jti`: los escenarios que necesitan atar la sesión a un `refresh_token` usan
 /// [`cookie_de_sesion_con_jti`].
 pub fn cookie_de_sesion_con_caducidad(exp: u64) -> String {
@@ -584,8 +631,7 @@ pub fn cookie_de_sesion_con_caducidad(exp: u64) -> String {
 pub fn cookie_de_sesion_con_jti(jti: Option<&str>, exp: u64) -> String {
     let token = crate::auth::session::issue_con_caducidad(
         &SecretString::new(SECRETO.to_owned()),
-        SUB.to_owned(),
-        EMAIL.to_owned(),
+        identidad_de_prueba(),
         jti.map(str::to_owned),
         exp,
     )
@@ -719,6 +765,12 @@ pub mod proveedor_falso {
         pub sub: String,
         /// Correo (`email`).
         pub email: String,
+        /// Email verificado (`email_verified`).
+        pub email_verified: bool,
+        /// Grupos (`groups`).
+        pub groups: Vec<String>,
+        /// Autenticación real (`auth_time`).
+        pub auth_time: u64,
         /// `nonce` devuelto: se compara con el emitido en el login.
         pub nonce: String,
         /// Caducidad, en segundos desde la época (`exp`).
@@ -741,6 +793,9 @@ pub mod proveedor_falso {
                 aud: client_id.to_owned(),
                 sub: SUB.to_owned(),
                 email: EMAIL.to_owned(),
+                email_verified: true,
+                groups: Vec::new(),
+                auth_time: ahora,
                 nonce: nonce.to_owned(),
                 exp: ahora + 600,
                 iat: ahora,
@@ -1135,6 +1190,18 @@ pub mod proveedor_falso {
                 .lock()
                 .expect("el ID token de refresh de prueba no puede envenenarse") =
                 Some(self.firmar_claims(&claims));
+        }
+
+        /// Hace que el **refresh** devuelva un ID token con los claims dados.
+        ///
+        /// Es la puerta genérica del refresh a medida: identidad que salió
+        /// del grupo permitido, grupos nuevos, `auth_time` distinto.
+        pub fn refresh_con_claims(&self, claims: &serde_json::Value) {
+            *self
+                .id_token_refresh
+                .lock()
+                .expect("el ID token de refresh de prueba no puede envenenarse") =
+                Some(self.firmar_claims(claims));
         }
 
         /// Hace que el proveedor **rechace** el refresh con `invalid_grant`.

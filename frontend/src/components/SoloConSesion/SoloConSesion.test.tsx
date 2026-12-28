@@ -13,7 +13,7 @@ import { unidad } from '../../../tests/fixtures'
 
 const SALUD_OIDC = { version: '0.1.0', auth_mode: 'oidc' } as const
 const SALUD_DISABLED = { version: '0.1.0', auth_mode: 'disabled' } as const
-const SESION = { sub: 'ana', email: 'ana@example.org' } as const
+const SESION = { sub: 'ana', email: 'ana@example.org', auth_time: null, recent_auth_until: null } as const
 
 function respuesta(status: number, cuerpo: unknown): Response {
   return {
@@ -151,6 +151,24 @@ describe('guarda de sesión', () => {
       'href',
       '/api/v1/auth/login',
     )
+    expect(screen.queryByRole('heading', { level: 1, name: 'Quadlets' })).not.toBeInTheDocument()
+  })
+  it('autenticado no permitido muestra el aviso sin enseñar la lista', async () => {
+    instalarFetch((url) => {
+      if (url.endsWith('/api/v1/health')) return respuesta(200, { data: SALUD_OIDC })
+      if (url.endsWith('/api/v1/auth/session')) {
+        return respuesta(403, {
+          error: { code: 'forbidden', message: 'esta identidad no tiene acceso a podpot' },
+        })
+      }
+      throw new Error(`ruta inesperada: ${url}`)
+    })
+
+    montar('/')
+
+    expect(
+      await screen.findByText(/esta identidad no tiene acceso a podpot/i),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('heading', { level: 1, name: 'Quadlets' })).not.toBeInTheDocument()
   })
 })

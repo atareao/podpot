@@ -323,37 +323,36 @@ impl AuthState {
         Arc::clone(cerrojos.entry(jti.to_owned()).or_default())
     }
 
-    /// Marca un `jti` como cerrado por [`crate::api::auth::logout`]. Escribe un
-    /// instante de bloqueo (`Instant`) en el mapa de revocados; la entrada dura
-    /// [`SESSION_LIFETIME`]. El gate lo detecta en `esta_revocado_por_logout` y
-    /// rechaza cualquier renovación, cerrando la carrera entre el cierre y la
-    /// renovación automática.
+    /// Marca un `jti` como cerrado por [`crate::api::auth::logout`].
     ///
-    /// Se usa exclusivamente por el logout, nunca por el proveedor OIDC.
+    /// Guarda el instante del cierre, igual que la revocación del proveedor:
+    /// la marca dura [`SESSION_LIFETIME`] desde el cierre —lo que puede
+    /// sobrevivir la cookie cerrada— y se purga al insertar. Sin base de
+    /// datos la invalidación vive lo que el proceso: una cookie capturada
+    /// antes del logout podría revivir tras reiniciar podpot si aún no
+    /// caducó. Riesgo residual de fase 0, documentado.
     pub async fn cerrar_sesion_por_logout(&self, jti: &str) {
         let ahora = Instant::now();
-        let bloqueo_hasta = ahora + SESSION_LIFETIME; // día entero después
 
         let mut revocados = self.revocados.lock().await;
 
-        // Purga vieja al insertar, igual que en `revocar_jti`.
-        revocados.retain(|_, bloqueo_hasta| {
-            ahora.saturating_duration_since(*bloqueo_hasta) < SESSION_LIFETIME
+        revocados.retain(|_, cerrado_en| {
+            ahora.saturating_duration_since(*cerrado_en) < SESSION_LIFETIME
         });
-        revocados.insert(jti.to_owned(), bloqueo_hasta);
+        revocados.insert(jti.to_owned(), ahora);
     }
 
     /// ¿Está este `jti` marcado como cerrado por logout?
     ///
-    /// Devuelve `true` si la marca de cierre todavía no ha caducado: mientras
-    /// `bloqueo_hasta` esté dentro de [`SESSION_LIFETIME`], cualquier petición que
-    /// lleve este `jti` se considera sin sesión y el *gate* contesta `401`.
+    /// Devuelve `true` mientras la marca siga dentro de [`SESSION_LIFETIME`]
+    /// desde el cierre: cualquier petición con ese `jti` se considera sin
+    /// sesión y el *gate* contesta `401`.
     pub async fn esta_revocado_por_logout(&self, jti: &str) -> bool {
         let ahora = Instant::now();
         let revocados = self.revocados.lock().await;
 
-        revocados.get(jti).is_some_and(|bloqueo_hasta| {
-            ahora.saturating_duration_since(*bloqueo_hasta) < SESSION_LIFETIME
+        revocados.get(jti).is_some_and(|cerrado_en| {
+            ahora.saturating_duration_since(*cerrado_en) < SESSION_LIFETIME
         })
     }
 }
@@ -385,8 +384,10 @@ mod tests {
                 client_id: "podpot-panel".to_owned(),
                 client_secret: SecretString::new("secreto-de-cliente-distinguible".to_owned()),
                 redirect_url: "http://127.0.0.1:8080/api/v1/auth/callback".to_owned(),
-                allowed_users: vec!["usuario-distinguible-1".to_owned()],
-                allowed_groups: Vec::new(),
+                allowlist: crate::config::Allowlist::nueva(
+                    vec!["usuario-distinguible-1".to_owned()],
+                    Vec::new(),
+                ),
                 allowed_hosts: Vec::new(),
             },
             SecretString::new("secreto-de-firma-distinguible-000000000000000000".to_owned()),
@@ -471,7 +472,7 @@ mod tests {
         );
 
         // Se envejece la marca a mano: es la única forma de cruzar el TTL sin
-        // esperar ocho horas.
+        // esperar siete días.
         estado.revocados.lock().await.insert(
             "jti-viejo".to_owned(),
             Instant::now() - SESSION_LIFETIME - Duration::from_secs(1),

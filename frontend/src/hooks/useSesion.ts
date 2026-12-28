@@ -12,7 +12,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query'
 import { cerrarLaSesion, obtenerSalud, obtenerSesion } from '../api/sesion'
-import { esErrorDeSesion } from '../api/envelope'
+import { esErrorDeSesion, esErrorSinAcceso } from '../api/envelope'
 import { claves } from './claves'
 import type { Health, ModoDeAutenticacion, Sesion } from '../types/api'
 
@@ -23,6 +23,8 @@ export interface EstadoDeSesion {
   cargando: boolean
   /** Hay proveedor de identidad y no hay sesión: toca enseñar el botón de entrar. */
   sinSesion: boolean
+  /** Hay identidad autenticada, pero no está en la lista permitida. */
+  noPermitido: boolean
   error: Error | null
   /** Vuelve a preguntar la sesión (por ejemplo, tras entrar en otra pestaña). */
   refrescar: () => void
@@ -62,18 +64,21 @@ export function useSesion(): EstadoDeSesion {
     refetchOnMount: false,
   })
 
-  // Un `401` no es un error que enseñar: es «no hay sesión».
+  // Un `401` no es un error que enseñar: es «no hay sesión». Un `403`
+  // tampoco: es «autenticado pero no permitido», y se enseña como tal.
   const esSinSesion = esErrorDeSesion(consultaDeSesion.error)
+  const esNoPermitido = esErrorSinAcceso(consultaDeSesion.error)
   const error = salud.error ?? consultaDeSesion.error ?? null
 
   return {
     modo,
     // Tras un `401`, TanStack Query conserva el `data` anterior: `sinSesion`
     // manda y la sesión se publica como ausente, no obsoleta.
-    sesion: esSinSesion ? null : (consultaDeSesion.data ?? null),
+    sesion: esSinSesion || esNoPermitido ? null : (consultaDeSesion.data ?? null),
     cargando: salud.isPending || (modo === 'oidc' && consultaDeSesion.isPending),
     sinSesion: esSinSesion,
-    error: esSinSesion ? null : error,
+    noPermitido: esNoPermitido,
+    error: esSinSesion || esNoPermitido ? null : error,
     refrescar: () => {
       void cliente.invalidateQueries({ queryKey: claves.sesion })
     },

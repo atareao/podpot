@@ -55,6 +55,19 @@ export function esErrorDeSesion(error: unknown): boolean {
   return error instanceof ErrorDeApi && error.status === SIN_SESION
 }
 
+/** Código HTTP con el que la API dice «autenticado, pero sin acceso». */
+export const SIN_ACCESO = 403
+
+/**
+ * ¿El error es el `403` de lista permitida? Es «autenticado pero no
+ * permitido», distinto de «sin sesión»: no se reintenta ni se confunde con
+ * un fallo pasajero, y el panel lo enseña como acceso denegado sin enseñar
+ * la lista.
+ */
+export function esErrorSinAcceso(error: unknown): boolean {
+  return error instanceof ErrorDeApi && error.status === SIN_ACCESO && error.code === 'forbidden'
+}
+
 function esObjeto(valor: unknown): valor is Record<string, unknown> {
   return typeof valor === 'object' && valor !== null && !Array.isArray(valor)
 }

@@ -13,6 +13,8 @@ export interface SoloConSesionProps {
  * - **`disabled`** (desarrollo): no hay capa de sesión; deja pasar y **no** llama
  *   a ninguna ruta `/auth/*`.
  * - **`oidc` con sesión:** deja pasar.
+ * - **`oidc` autenticado no permitido:** portada con aviso de acceso denegado,
+ *   sin enseñar la lista y sin reintentar en bucle.
  * - **`oidc` sin sesión:** muestra la portada pública, donde se ofrece entrar. Un
  *   `401` de cualquier petición descarta la caché de la sesión
  *   (`clienteDeConsultas`), su relectura vuelve a dar `401` y esta guarda
@@ -24,7 +26,7 @@ export interface SoloConSesionProps {
  * panel «por si acaso» sería enseñarlo sin sesión.
  */
 export function SoloConSesion({ children }: SoloConSesionProps) {
-  const { modo, sesion, cargando, error } = useSesion()
+  const { modo, sesion, cargando, error, noPermitido } = useSesion()
 
   if (cargando) {
     return (
@@ -59,5 +61,5 @@ export function SoloConSesion({ children }: SoloConSesionProps) {
     return <>{children}</>
   }
 
-  return <Portada />
+  return <Portada accesoDenegado={noPermitido} />
 }

@@ -5,7 +5,9 @@ import { useSesion } from './useSesion'
 
 function respuestaFalsa(status: number, data: unknown): Response {
   const cuerpo = JSON.stringify(
-    status >= 400 ? { error: { code: 'unauthorized', message: 'no hay sesión' } } : { data },
+    status >= 400
+      ? { error: { code: status === 403 ? 'forbidden' : 'unauthorized', message: 'no hay sesión' } }
+      : { data },
   )
   return { status, ok: status < 400, text: async () => cuerpo } as unknown as Response
 }
@@ -18,12 +20,13 @@ function rutasLlamadas(): string[] {
 }
 
 function Sonda() {
-  const { modo, sesion, cargando, sinSesion } = useSesion()
+  const { modo, sesion, cargando, sinSesion, noPermitido } = useSesion()
   return (
     <div>
       <span data-testid="modo">{modo ?? 'cargando'}</span>
       <span data-testid="cargando">{String(cargando)}</span>
       <span data-testid="sin-sesion">{String(sinSesion)}</span>
+      <span data-testid="no-permitido">{String(noPermitido)}</span>
       <span data-testid="sub">{sesion?.sub ?? '—'}</span>
     </div>
   )
@@ -86,7 +89,7 @@ describe('useSesion', () => {
   })
 
   it('en modo oidc pide la sesión y la publica', async () => {
-    enrutar(() => respuestaFalsa(200, { sub: 'ana', email: 'ana@example.org' }))
+    enrutar(() => respuestaFalsa(200, { sub: 'ana', email: 'ana@example.org', auth_time: null, recent_auth_until: null }))
 
     montar(<Sonda />)
 
@@ -104,6 +107,18 @@ describe('useSesion', () => {
     montar(<Sonda />, { retry: 2 })
 
     await waitFor(() => expect(screen.getByTestId('sin-sesion')).toHaveTextContent('true'))
+    await new Promise((listo) => setTimeout(listo, 1200))
+
+    const llamadasASesion = rutasLlamadas().filter((url) => url.endsWith('/auth/session'))
+    expect(llamadasASesion).toHaveLength(1)
+  })
+  it('un 403 forbidden es «no permitido», no «sin sesión», y no se reintenta', async () => {
+    enrutar(() => respuestaFalsa(403, null))
+
+    montar(<Sonda />, { retry: 2 })
+
+    await waitFor(() => expect(screen.getByTestId('no-permitido')).toHaveTextContent('true'))
+    expect(screen.getByTestId('sin-sesion')).toHaveTextContent('false')
     await new Promise((listo) => setTimeout(listo, 1200))
 
     const llamadasASesion = rutasLlamadas().filter((url) => url.endsWith('/auth/session'))

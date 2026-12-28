@@ -42,6 +42,11 @@ const CALLBACK_INCOMPLETO: &str = "el callback no trae los parámetros del flujo
 /// de autorización ni el `state`.
 const DESTINO_PANEL: &str = "/";
 
+/// Destino de la vuelta cuando el proveedor autentica pero la identidad no
+/// está en la lista permitida: la portada con el aviso de acceso denegado,
+/// sin cookie y sin revelar la lista.
+const DESTINO_DENEGADO: &str = "/?acceso=denegado";
+
 /// `GET /api/v1/auth/login` — pública.
 ///
 /// Redirige al `authorization_endpoint` del proveedor con los seis parámetros
@@ -100,8 +105,10 @@ fn redireccion_302(destino: &str) -> Response {
 /// `GET /api/v1/auth/callback` — pública.
 ///
 /// Retorno del proveedor: consume el `state`, canjea el código, verifica el ID
-/// token y, si todo cuadra, emite la cookie de sesión y vuelve al panel. Todo
-/// rechazo contesta la envoltura y **no** emite cookie.
+/// token y, si todo cuadra y la identidad está en la lista permitida, emite
+/// la cookie de sesión y vuelve al panel. Autenticarse no basta: fuera de
+/// lista se vuelve a la portada con acceso denegado, sin cookie y sin
+/// revelar la lista. El resto de rechazos contesta la envoltura.
 ///
 /// La consulta se extrae **tipada** —`Result<Query<_>, QueryRejection>` y no
 /// `Query<_>` a secas— para poder traducir el rechazo del extractor: servir el
@@ -171,6 +178,22 @@ pub async fn callback(
         Err(error) => return error.into_response(),
     };
 
+    // La lista se aplica antes de guardar el refresh_token y de emitir
+    // cookie: una identidad denegada no deja nada que renovar.
+    if !auth.settings.allowlist.permite(
+        &identidad.sub,
+        &identidad.email,
+        identidad.email_verified,
+        &identidad.groups,
+    ) {
+        tracing::warn!(
+            sub = %identidad.sub,
+            "entrada denegada: la identidad no está en la lista permitida"
+        );
+
+        return redireccion_302(DESTINO_DENEGADO);
+    }
+
     // Toda sesión emitida lleva `jti`: es el identificador con el que se ata el
     // `refresh_token` del proveedor —si lo emite— a la sesión. Sin `refresh_token`
     // el `jti` viaja igualmente, así que toda sesión tiene con qué identificarse y
@@ -181,11 +204,10 @@ pub async fn callback(
         auth.guardar_refresh_token(&jti, refresh_token).await;
     }
 
-    let token =
-        match session::issue_con_jti(&auth.secret, identidad.sub, identidad.email, Some(jti)) {
-            Ok(token) => token,
-            Err(error) => return error.into_response(),
-        };
+    let token = match session::issue_con_jti(&auth.secret, identidad.para_sesion(), Some(jti)) {
+        Ok(token) => token,
+        Err(error) => return error.into_response(),
+    };
 
     let cookie = match session::session_cookie(token, &auth.settings.redirect_url) {
         Ok(cookie) => cookie,
@@ -241,6 +263,12 @@ pub struct IdentidadDeSesion {
     pub sub: String,
     /// Correo del usuario.
     pub email: String,
+    /// Cuándo se autenticó de verdad ante el proveedor; `null` si el
+    /// proveedor no envió `auth_time`.
+    pub auth_time: Option<u64>,
+    /// Hasta cuándo la autenticación cuenta como reciente
+    /// (`auth_time` + 15 minutos); `null` en el mismo caso.
+    pub recent_auth_until: Option<u64>,
 }
 
 /// `POST /api/v1/auth/logout` — pública. El logout es idempotente y borra la cookie aunque la sesión no verifique o falte.
@@ -266,6 +294,9 @@ pub async fn logout(
         && let Some(jti) = claims.jti.as_deref()
     {
         auth.cerrar_sesion_por_logout(jti).await;
+        // El refresh_token también se descarta: tras el logout no queda nada
+        // que renovar aunque una petición en vuelo lo intentara.
+        auth.borrar_refresh_token(jti).await;
     }
 
     // La `Set-Cookie` de borrado viaja por el propio frasco de la petición: es lo
@@ -279,17 +310,24 @@ pub async fn logout(
 
 /// `GET /api/v1/auth/session` — protegida.
 ///
-/// Contesta la identidad de la sesión —su `sub` y su `email`— sin devolver el
-/// JWT. Sin cookie válida, el `401` del *gate* **es** la respuesta a «¿hay
-/// sesión?».
+/// Contesta la identidad de la sesión —`sub`, email y ventana de
+/// autenticación reciente, sin grupos— sin devolver el JWT. Sin cookie
+/// válida, el `401` del *gate* **es** la respuesta a «¿hay sesión?»; con
+/// sesión fuera de lista, el `403` del *gate* es la respuesta a «¿tengo
+/// acceso?».
 pub async fn session(
     Extension(identidad): Extension<SessionIdentity>,
 ) -> ApiResponse<IdentidadDeSesion> {
     // La identidad entra por las *extensions* que dejó el *gate*: aquí no se lee
     // la cookie ni se verifica el JWT otra vez, y el token no se devuelve.
+    let auth_time = (identidad.auth_time > 0).then_some(identidad.auth_time);
+
     ApiResponse::new(IdentidadDeSesion {
         sub: identidad.sub,
         email: identidad.email,
+        auth_time,
+        recent_auth_until: auth_time
+            .map(|instante| instante.saturating_add(session::RECENT_AUTH_WINDOW.as_secs())),
     })
 }
 
@@ -300,8 +338,9 @@ mod tests {
     use crate::auth::session::SESSION_COOKIE_NAME;
     use crate::test_support::proveedor_falso::{IdToken, ProveedorFalso};
     use crate::test_support::{
-        OIDC_CLIENT_ID, cookie_de_sesion, entorno_oidc_con_emisor, header_texto, peticion,
-        peticion_con_cookie, peticion_cruda, valor_de_cookie,
+        EMAIL, OIDC_CLIENT_ID, cookie_de_sesion, cookie_de_sesion_con_identidad,
+        entorno_oidc_con_emisor, entorno_oidc_con_lista, header_texto, identidad_de_prueba,
+        peticion, peticion_con_cookie, peticion_cruda, valor_de_cookie,
     };
 
     /// Extrae el `state` y el `nonce` de la `Location` de un login.
@@ -500,6 +539,18 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(cuerpo["data"]["sub"], crate::test_support::SUB);
         assert_eq!(cuerpo["data"]["email"], crate::test_support::EMAIL);
+        let auth_time = cuerpo["data"]["auth_time"]
+            .as_u64()
+            .expect("la sesión publica auth_time");
+        assert_eq!(
+            cuerpo["data"]["recent_auth_until"].as_u64(),
+            Some(auth_time + 900),
+            "recent_auth_until es auth_time más 15 minutos"
+        );
+        assert!(
+            cuerpo["data"].get("groups").is_none(),
+            "la respuesta de sesión no publica grupos: {cuerpo}"
+        );
     }
 
     /// Escenario «Cierre de sesión»: el `logout` borra la cookie.
@@ -694,6 +745,265 @@ mod tests {
             cuerpo_revocada["error"]["code"], "unauthorized",
             "el rechazo lleva la envoltura JSON estándar"
         );
+    }
+
+    /// Recorre login y callback con el token que fabrique `fabricar` y
+    /// devuelve la respuesta del callback.
+    async fn callback_con(
+        entorno: &crate::test_support::Entorno,
+        proveedor: &ProveedorFalso,
+        fabricar: impl FnOnce(&ProveedorFalso, &str) -> String,
+    ) -> axum::response::Response {
+        let login = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/auth/login").await;
+        let location = header_texto(&login, header::LOCATION).expect("el 302 trae Location");
+        let (state, nonce) = state_y_nonce(&location);
+
+        proveedor
+            .montar_token_endpoint(&fabricar(proveedor, &nonce))
+            .await;
+
+        peticion_cruda(
+            &entorno.app(),
+            Method::GET,
+            &format!("/api/v1/auth/callback?code=un-codigo&state={state}"),
+        )
+        .await
+    }
+
+    fn token_con(
+        proveedor: &ProveedorFalso,
+        nonce: &str,
+        tocar: impl FnOnce(&mut IdToken),
+    ) -> String {
+        let mut claims = IdToken::valido(&proveedor.issuer, OIDC_CLIENT_ID, nonce);
+        tocar(&mut claims);
+        proveedor.firmar(&claims)
+    }
+
+    /// Permitido por email verificado: el `sub` no está en la lista, pero el
+    /// email verificado sí.
+    #[tokio::test]
+    async fn entra_por_email_verificado() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_lista(&proveedor.issuer, Some(EMAIL), None).await;
+
+        let respuesta = callback_con(&entorno, &proveedor, |proveedor, nonce| {
+            token_con(proveedor, nonce, |claims| {
+                claims.sub = "otro-sub".to_owned();
+                claims.email_verified = true;
+            })
+        })
+        .await;
+
+        assert_eq!(respuesta.status(), StatusCode::FOUND);
+        assert_eq!(
+            header_texto(&respuesta, header::LOCATION).as_deref(),
+            Some("/"),
+            "el email verificado en lista entra al panel"
+        );
+        assert!(
+            header_texto(&respuesta, header::SET_COOKIE).is_some(),
+            "entra con cookie de sesión"
+        );
+    }
+
+    /// Email sin verificar no autoriza aunque coincida con la lista.
+    #[tokio::test]
+    async fn el_email_sin_verificar_no_autoriza() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_lista(&proveedor.issuer, Some(EMAIL), None).await;
+
+        let respuesta = callback_con(&entorno, &proveedor, |proveedor, nonce| {
+            token_con(proveedor, nonce, |claims| {
+                claims.sub = "otro-sub".to_owned();
+                claims.email_verified = false;
+            })
+        })
+        .await;
+
+        assert_eq!(respuesta.status(), StatusCode::FOUND);
+        assert_eq!(
+            header_texto(&respuesta, header::LOCATION).as_deref(),
+            Some("/?acceso=denegado"),
+            "sin verificar no entra"
+        );
+        assert!(
+            header_texto(&respuesta, header::SET_COOKIE).is_none(),
+            "denegado sin cookie"
+        );
+    }
+
+    /// Permitido por grupo.
+    #[tokio::test]
+    async fn entra_por_grupo() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_lista(&proveedor.issuer, None, Some("operadores")).await;
+
+        let respuesta = callback_con(&entorno, &proveedor, |proveedor, nonce| {
+            token_con(proveedor, nonce, |claims| {
+                claims.sub = "otro-sub".to_owned();
+                claims.groups = vec!["lectores".to_owned(), "operadores".to_owned()];
+            })
+        })
+        .await;
+
+        assert_eq!(
+            header_texto(&respuesta, header::LOCATION).as_deref(),
+            Some("/"),
+            "el grupo permitido entra"
+        );
+        assert!(header_texto(&respuesta, header::SET_COOKIE).is_some());
+    }
+
+    /// Sin claim `groups` y lista solo de grupos: no se inventa pertenencia.
+    #[tokio::test]
+    async fn sin_claim_groups_con_lista_de_grupos_no_entra() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_lista(&proveedor.issuer, None, Some("operadores")).await;
+        let issuer = proveedor.issuer.clone();
+
+        let respuesta = callback_con(&entorno, &proveedor, |proveedor, nonce| {
+            let ahora = jsonwebtoken::get_current_timestamp();
+            proveedor.firmar_claims(&serde_json::json!({
+                "iss": issuer,
+                "aud": OIDC_CLIENT_ID,
+                "sub": "otro-sub",
+                "email": EMAIL,
+                "email_verified": true,
+                "nonce": nonce,
+                "iat": ahora,
+                "exp": ahora + 600,
+            }))
+        })
+        .await;
+
+        assert_eq!(
+            header_texto(&respuesta, header::LOCATION).as_deref(),
+            Some("/?acceso=denegado"),
+            "sin claim groups no entra con lista de grupos"
+        );
+        assert!(header_texto(&respuesta, header::SET_COOKIE).is_none());
+    }
+
+    /// Autenticado fuera de lista: sin cookie y sin revelar la lista.
+    #[tokio::test]
+    async fn autenticado_fuera_de_lista_no_entra_ni_aprende_la_lista() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_lista(
+            &proveedor.issuer,
+            Some("persona-permitida-distinguible"),
+            None,
+        )
+        .await;
+
+        let respuesta = callback_con(&entorno, &proveedor, |proveedor, nonce| {
+            token_con(proveedor, nonce, |claims| {
+                claims.sub = "otro-sub".to_owned();
+            })
+        })
+        .await;
+
+        let location = header_texto(&respuesta, header::LOCATION).expect("vuelve a la portada");
+        assert_eq!(location, "/?acceso=denegado");
+        assert!(
+            !location.contains("persona-permitida-distinguible"),
+            "la denegación no revela la lista: {location}"
+        );
+        assert!(header_texto(&respuesta, header::SET_COOKIE).is_none());
+    }
+
+    /// Claim `groups` malformado: el ID token se rechaza, no se interpreta.
+    #[tokio::test]
+    async fn un_claim_groups_malformado_rechaza_el_token() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_lista(&proveedor.issuer, None, Some("operadores")).await;
+        let issuer = proveedor.issuer.clone();
+
+        let respuesta = callback_con(&entorno, &proveedor, |proveedor, nonce| {
+            let ahora = jsonwebtoken::get_current_timestamp();
+            proveedor.firmar_claims(&serde_json::json!({
+                "iss": issuer,
+                "aud": OIDC_CLIENT_ID,
+                "sub": "otro-sub",
+                "email": EMAIL,
+                "email_verified": true,
+                "groups": "operadores",
+                "nonce": nonce,
+                "iat": ahora,
+                "exp": ahora + 600,
+            }))
+        })
+        .await;
+
+        assert_eq!(respuesta.status(), StatusCode::UNAUTHORIZED);
+        assert!(header_texto(&respuesta, header::SET_COOKIE).is_none());
+    }
+
+    /// Salir de la lista invalida la sesión viva: el gate revalida en cada
+    /// petición y contesta `403` con la cookie borrada.
+    #[tokio::test]
+    async fn salir_de_la_lista_invalida_la_sesion_viva() {
+        let proveedor = ProveedorFalso::servir().await;
+        // La configuración actual ya no permite a SUB: solo a otra persona.
+        let entorno = entorno_oidc_con_lista(&proveedor.issuer, Some("otra-persona"), None).await;
+
+        let respuesta = peticion_con_cookie_cruda(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/units",
+            &cookie_de_sesion(),
+        )
+        .await;
+
+        assert_eq!(respuesta.status(), StatusCode::FORBIDDEN);
+        let cabecera =
+            header_texto(&respuesta, header::SET_COOKIE).expect("la denegación borra la cookie");
+        assert!(cabecera.contains("Max-Age=0"), "cookie borrada: {cabecera}");
+
+        let (status, cuerpo) = peticion_con_cookie(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/auth/session",
+            &cookie_de_sesion(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(cuerpo["error"]["code"], "forbidden");
+        assert!(
+            !cuerpo.to_string().contains("otra-persona"),
+            "el 403 no revela la lista: {cuerpo}"
+        );
+    }
+
+    /// Sesión de un grupo permitido entra por el gate; la misma identidad
+    /// sin el grupo, no.
+    #[tokio::test]
+    async fn el_gate_revalida_grupos_de_la_sesion() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_lista(&proveedor.issuer, None, Some("operadores")).await;
+
+        let mut identidad = identidad_de_prueba();
+        identidad.sub = "otro-sub".to_owned();
+        identidad.groups = vec!["operadores".to_owned()];
+        let (status, _) = peticion_con_cookie(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/units",
+            &cookie_de_sesion_con_identidad(identidad.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "con el grupo permitido entra");
+
+        identidad.groups = Vec::new();
+        let (status, cuerpo) = peticion_con_cookie(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/units",
+            &cookie_de_sesion_con_identidad(identidad),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "sin el grupo no entra");
+        assert_eq!(cuerpo["error"]["code"], "forbidden");
     }
 
     /// Lanza una petición con cookie y devuelve la respuesta sin leer el cuerpo.

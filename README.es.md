@@ -35,9 +35,18 @@ primero. Ver `plans/PLAN-032.md`.
   hosts permitidos (`PODPOT_ALLOWED_HOSTS`), redirect HTTPS y los dos
   secretos montados como archivos (`PODPOT_OIDC_CLIENT_SECRET_FILE`,
   `PODPOT_SECRET_FILE`); los secretos por entorno se rechazan fuera de
-  loopback. Aplicar la lista permitida a las identidades llega en el
-  siguiente paso de la fase 0, así que no despliegues un estado intermedio
-  como si la fase 0 estuviera cerrada.
+  loopback.
+- **Autenticarse no basta.** La lista permitida se aplica al entrar y se
+  revalida en cada petición: se coincide por `sub` exacto, por email
+  verificado o por grupo (scopes `openid email groups`). Si tu proveedor
+  deja desmarcar el scope `groups` y tu lista es solo de grupos,
+  desmarcarlo significa no entrar: concede el scope o usa lista por
+  usuario. La sesión dura 7 días, con renovación deslizante en las últimas
+  24 horas; cerrar sesión la invalida en el servidor mientras el proceso
+  vive. No hay roles: todos los permitidos pueden todo. La fase 0 aún no
+  está cerrada (quedan endurecimiento HTTP, reautenticación delicada y el
+  ejemplo Quadlet), así que no despliegues un estado intermedio como si lo
+  estuviera.
 - Durante la fase 0 **no hay vía de despliegue soportada** hasta que llegue el
   ejemplo Quadlet. El desarrollo local en loopback es la vía segura.
 - Editar desde el formulario tipado puede perder claves que el formulario no
