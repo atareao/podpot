@@ -7,16 +7,21 @@ El modo de autenticación de podpot: por defecto deshabilitado (dev en loopback)
 
 ### Requirement: Modo de autenticación
 
-La aplicación SHALL operar en modo `disabled` o `oidc`. En modo `disabled` SHALL servir toda la superficie sin autenticar (comportamiento actual). En modo `oidc` SHALL exigir una sesión válida para la superficie de negocio. El modo SHALL ser `disabled` salvo que estén definidas **todas** las variables del proveedor; una definición parcial SHALL ser un error de arranque que nombra la variable que falta. El estado de salud SHALL publicar el modo activo.
+La aplicación SHALL operar en modo `disabled` o `oidc`. En modo `disabled` SHALL servir toda la superficie sin autenticar, y ese modo SHALL existir solo con bind loopback (`127.0.0.0/8` o `::1`) y sin ninguna variable de autenticación definida. En modo `oidc` SHALL exigir una sesión válida para la superficie de negocio, y la configuración SHALL exigir una lista permitida no vacía de usuarios o grupos (`PODPOT_ALLOWED_USERS` / `PODPOT_ALLOWED_GROUPS`) también en loopback. Fuera de loopback el modo `oidc` SHALL ser el único que arranca, con hosts permitidos, redirect HTTPS y secretos por archivo según el requisito de cerradura de exposición de `config`. Una definición parcial o incoherente SHALL ser un error de arranque que nombra la variable que falta. El estado de salud SHALL publicar el modo activo.
 
-#### Scenario: Modo deshabilitado por defecto
+#### Scenario: Modo deshabilitado por defecto en loopback
 
-- **WHEN** no hay ninguna variable OIDC definida
+- **WHEN** no hay ninguna variable de autenticación definida y el bind es loopback
 - **THEN** la aplicación SHALL arrancar en modo `disabled` y servir la superficie sin exigir sesión
+
+#### Scenario: Sin autenticación fuera de loopback
+
+- **WHEN** el bind no es loopback y no hay OIDC completo con lista permitida
+- **THEN** el arranque SHALL fallar y el panel NO SHALL quedar expuesto sin autenticación
 
 #### Scenario: Configuración OIDC parcial
 
-- **WHEN** se define alguna variable OIDC pero no todas
+- **WHEN** se define alguna variable de autenticación pero no todas las exigidas
 - **THEN** el arranque SHALL fallar nombrando la variable que falta, sin arrancar en un modo a medias
 
 #### Scenario: Modo OIDC anunciado
@@ -126,6 +131,7 @@ La sesión SHALL ser un JWT firmado con un secreto de la configuración, transpo
 - **WHEN** un cliente con sesión válida pide una ruta de negocio y su `jti` NO tiene marca de cierre por logout
 - **THEN** SHALL recibir `200` con la misma respuesta y una `Set-Cookie` con una sesión nueva
 - **AND** la sesión nueva NO SHALL tener ninguna marca de bloqueo
+
 ### Requirement: Protección de la superficie de negocio
 
 En modo `oidc`, la aplicación SHALL exigir sesión válida para toda la superficie de negocio (unidades, acciones, quadlets, stream y la ruta de sesión), y SHALL dejar públicas únicamente la salud, el login, el callback y el logout. Sin sesión, una petición a una ruta protegida SHALL responder `401` con la envoltura `{error}` habitual (nunca una redirección ni HTML). El stream SSE SHALL quedar protegido por el mismo mecanismo, de modo que sin sesión no se abra el flujo.

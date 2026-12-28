@@ -945,6 +945,9 @@ mod tests {
             client_id: OIDC_CLIENT_ID.to_owned(),
             client_secret: SecretString::new(OIDC_CLIENT_SECRET.to_owned()),
             redirect_url: "http://127.0.0.1:8080/api/v1/auth/callback".to_owned(),
+            allowed_users: vec!["usuario-distinguible-1".to_owned()],
+            allowed_groups: Vec::new(),
+            allowed_hosts: Vec::new(),
         }
     }
 

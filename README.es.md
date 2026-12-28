@@ -27,9 +27,17 @@ primero. Ver `plans/PLAN-032.md`.
 
 ## Avisos antes de ejecutarlo
 
-- **No expongas el panel sin OIDC y lista permitida.** El antiguo ejemplo
-  compose lo exponía en todas las interfaces sin autenticación y se ha
-  retirado.
+- **La cerradura de exposición se exige al arrancar.** Sin OIDC podpot solo
+  arranca en loopback (`127.0.0.0/8`, `::1`). Escuchar en cualquier otro
+  sitio —incluido el `0.0.0.0` de dentro de un contenedor, aunque el puerto
+  se publique solo en el loopback del anfitrión— exige OIDC completo, lista
+  permitida no vacía (`PODPOT_ALLOWED_USERS` o `PODPOT_ALLOWED_GROUPS`),
+  hosts permitidos (`PODPOT_ALLOWED_HOSTS`), redirect HTTPS y los dos
+  secretos montados como archivos (`PODPOT_OIDC_CLIENT_SECRET_FILE`,
+  `PODPOT_SECRET_FILE`); los secretos por entorno se rechazan fuera de
+  loopback. Aplicar la lista permitida a las identidades llega en el
+  siguiente paso de la fase 0, así que no despliegues un estado intermedio
+  como si la fase 0 estuviera cerrada.
 - Durante la fase 0 **no hay vía de despliegue soportada** hasta que llegue el
   ejemplo Quadlet. El desarrollo local en loopback es la vía segura.
 - Editar desde el formulario tipado puede perder claves que el formulario no

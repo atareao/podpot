@@ -167,6 +167,7 @@ pub async fn entorno_oidc_con_emisor(emisor: &str) -> Entorno {
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", SUB),
         ],
         Arc::new(FakeRegistros::new()),
     )
@@ -186,6 +187,7 @@ pub async fn entorno_oidc_con_registros(registros: Arc<FakeRegistros>) -> Entorn
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", SUB),
         ],
         registros,
     )

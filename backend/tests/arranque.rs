@@ -8,7 +8,8 @@
 //! Se arranca con el doble de systemd —no hay bus de usuario en todas las
 //! máquinas que compilan—, sin `DATABASE_URL` ni base de datos, y con
 //! `RUST_LOG=off`, para que lo que el proceso escriba no se confunda con lo que
-//! escribe la prueba.
+//! escribe la prueba. También se mide la cerradura de exposición: fuera de
+//! loopback sin OIDC el proceso no arranca.
 
 #![cfg(unix)]
 
@@ -36,6 +37,19 @@ impl Proceso {
             .current_dir(dir)
             .env("BIND_ADDRESS", direccion.to_string())
             .env_remove("DATABASE_URL")
+            // Sin ninguna variable de autenticación heredada de quien compila:
+            // la cerradura se mide contra un entorno limpio, no contra el de
+            // la máquina.
+            .env_remove("PODPOT_OIDC_ISSUER_URL")
+            .env_remove("PODPOT_OIDC_CLIENT_ID")
+            .env_remove("PODPOT_OIDC_CLIENT_SECRET")
+            .env_remove("PODPOT_OIDC_CLIENT_SECRET_FILE")
+            .env_remove("PODPOT_OIDC_REDIRECT_URL")
+            .env_remove("PODPOT_SECRET")
+            .env_remove("PODPOT_SECRET_FILE")
+            .env_remove("PODPOT_ALLOWED_USERS")
+            .env_remove("PODPOT_ALLOWED_GROUPS")
+            .env_remove("PODPOT_ALLOWED_HOSTS")
             .env("PODPOT_QUADLET_DIR", dir)
             .env("PODPOT_SYSTEMD", "fake")
             // El socket se declara para que el arranque no dependa del entorno de
@@ -47,7 +61,7 @@ impl Proceso {
             .env("RUST_LOG", "off")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("el binario de podpot tiene que estar compilado");
 
@@ -142,6 +156,36 @@ fn el_proceso_arranca_atiende_la_salud_y_sale_limpio_con_sigterm() {
     assert!(
         TcpStream::connect_timeout(&direccion, Duration::from_millis(500)).is_err(),
         "el proceso terminó pero su puerto sigue atendiendo"
+    );
+}
+
+/// Escenario «Fuera de loopback sin OIDC»: el proceso no arranca, sale con
+/// fallo y el mensaje nombra la cerradura. En loopback sin OIDC sí arranca:
+/// es la prueba anterior.
+#[test]
+fn fuera_de_loopback_sin_oidc_el_proceso_no_arranca() {
+    let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
+    let direccion = SocketAddr::from(([0, 0, 0, 0], puerto_libre().port()));
+
+    let mut proceso = Proceso::arrancar(direccion, dir.path());
+
+    let salida = proceso
+        .esperar(PLAZO)
+        .expect("fuera de loopback sin OIDC el proceso tiene que salir, no escuchar");
+
+    assert!(
+        !salida.success(),
+        "fuera de loopback sin OIDC la salida tiene que ser de fallo: {salida:?}"
+    );
+
+    let mut error = String::new();
+    if let Some(mut stderr) = proceso.hijo.stderr.take() {
+        let _ = stderr.read_to_string(&mut error);
+    }
+
+    assert!(
+        error.contains("BIND_ADDRESS"),
+        "el mensaje tiene que nombrar la cerradura: {error}"
     );
 }
 

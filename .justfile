@@ -139,6 +139,11 @@ build:
     podman build --format docker -t localhost/podpot:dev .
 
 # Ejecuta la imagen en un contenedor de prueba, con los montajes del spike.
+# OJO, cerradura de exposición: dentro del contenedor se escucha en
+# 0.0.0.0:8080, así que sin OIDC completo, lista permitida, hosts, redirect
+# HTTPS y secretos por archivo el proceso no arranca, aunque el puerto se
+# publique solo en el loopback del anfitrión. La receta completa de
+# despliegue llega con el ejemplo Quadlet de la fase 0.
 #
 # `--userns=keep-id` es IMPRESCINDIBLE: sin él el bus de usuario montado existe
 # pero NO responde (`Did not receive a reply`). El proceso corre con el uid del
