@@ -223,22 +223,6 @@ pub enum QuadletError {
         causa: std::io::Error,
     },
 
-    /// La operación se completó, pero no se pudo registrar en la base de datos.
-    ///
-    /// Única variante para el fallo de persistencia: cubre tanto la **creación**
-    /// como la **edición** y el **borrado**. Es un fallo del propio podpot, no de
-    /// la petición: se traduce a un `500` genérico y el detalle se queda en el
-    /// registro. El hecho ocurrido —el fichero creado, reescrito o borrado—
-    /// **no** se deshace.
-    #[error("no se pudo registrar la operación sobre `{file_name}`: {causa}")]
-    Persistencia {
-        /// El nombre de fichero afectado.
-        file_name: String,
-        /// El motivo, tal y como lo informó SQLite.
-        #[source]
-        causa: Box<sqlx::Error>,
-    },
-
     /// El paso por systemd falló.
     ///
     /// Se reutiliza tal cual —`UnitRejected` y `Transport` incluidos— porque la

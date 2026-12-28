@@ -12,10 +12,12 @@
 
 use std::collections::HashMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use serde::Serialize;
 
+use crate::api::registrar_accion;
 use crate::api::response::ApiResponse;
+use crate::auth::middleware::SessionIdentity;
 use crate::error::AppError;
 use crate::quadlet::QuadletKind;
 use crate::quadlet::groups::load_groups_para;
@@ -146,6 +148,7 @@ impl From<UnitStatus> for UnitActionOutcome {
 /// son las que sí.
 pub async fn accionar(
     State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
     Path((nombre, accion)): Path<(String, String)>,
 ) -> Result<ApiResponse<UnitActionOutcome>, AppError> {
     let unidad = UnitName::parse(&nombre)?;
@@ -157,8 +160,16 @@ pub async fn accionar(
     })?;
 
     // La acción vuelve cuando el job de systemd ha terminado, así que el estado
-    // que se publica es el que quedó, no el que se pidió.
-    let estado = state.systemd.action(&unidad, accion).await?;
+    // que se publica es el que quedó, no el que se pidió. El registro va al
+    // journal con el actor de la sesión si la hay.
+    let resultado = state.systemd.action(&unidad, accion).await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        accion.as_str(),
+        unidad.as_str(),
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    let estado = resultado?;
 
     Ok(ApiResponse::new(UnitActionOutcome::from(estado)))
 }

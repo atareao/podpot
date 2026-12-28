@@ -1,7 +1,7 @@
 # quadlet-edition Specification
 
 ## Purpose
-La edición y el borrado de quadlets existentes desde podpot: identidad por nombre de fichero, reutilización del render tipado, validación y sanitización de valores, inmutabilidad del nombre, recarga de systemd por D-Bus, errores tipados con su mapeo HTTP y registro de cada operación.
+La edición y el borrado de quadlets existentes desde podpot: identidad por nombre de fichero, reutilización del render tipado, validación y sanitización de valores, inmutabilidad del nombre, recarga de systemd por D-Bus, errores tipados con su mapeo HTTP y registro de cada operación en el journal.
 
 ## Requirements
 
@@ -74,14 +74,14 @@ La edición y el borrado SHALL usar errores tipados y SHALL mapearlos a códigos
 
 ### Requirement: Registro de edición y borrado
 
-La aplicación SHALL registrar cada edición y cada borrado completados con éxito en la persistencia propia. Las operaciones fallidas NUNCA SHALL registrarse.
+La aplicación SHALL registrar cada edición y cada borrado como evento estructurado de tracing, que en despliegue Quadlet acaba en el journal de la unidad, con actor `sub` si hay sesión, nombre de fichero, acción y resultado. Nunca SHALL registrar contenido editado, secretos ni email o grupos completos.
 
 #### Scenario: Edición registrada
 
 - **WHEN** una edición termina con éxito
-- **THEN** SHALL escribirse un registro de operación de tipo edición para el nombre de fichero afectado
+- **THEN** SHALL emitirse un evento de registro con la acción de edición y el nombre de fichero afectado
 
-#### Scenario: Operación fallida no registrada
+#### Scenario: Operación fallida registrada como fallo
 
 - **WHEN** una edición o un borrado falla antes de completarse
-- **THEN** NO SHALL quedar registro de esa operación
+- **THEN** SHALL emitirse un evento con el resultado de fallo, sin fingir una operación que no ocurrió

@@ -1,7 +1,7 @@
 # quadlet-creation Specification
 
 ## Purpose
-La creación de quadlets nuevas desde podpot: validación de nombre y tipo, render de la definición desde una plantilla tipada, escritura en el directorio canónico, recarga de systemd, nombres de unidad generados, errores tipados con su mapeo HTTP y registro de cada creación.
+La creación de quadlets nuevas desde podpot: validación de nombre y tipo, render de la definición desde una plantilla tipada, escritura en el directorio canónico, recarga de systemd, nombres de unidad generados, errores tipados con su mapeo HTTP y registro de cada creación en el journal.
 
 ## Requirements
 
@@ -140,14 +140,14 @@ La creación SHALL usar errores tipados y SHALL mapearlos a códigos HTTP de for
 
 ### Requirement: Registro de la creación
 
-La aplicación SHALL registrar cada creación de quadlet en la persistencia propia.
+La aplicación SHALL registrar cada creación de quadlet como evento estructurado de tracing, que en despliegue Quadlet acaba en el journal de la unidad, con actor `sub` si hay sesión, nombre de fichero, acción y resultado. Nunca SHALL registrar contenido, secretos ni email o grupos completos.
 
 #### Scenario: Creación registrada
 
 - **WHEN** una quadlet se crea correctamente
-- **THEN** SHALL quedar registrada en la persistencia con, al menos, su nombre de unidad y de fichero y el momento de la creación
+- **THEN** SHALL emitirse un evento de registro con el nombre de fichero, la acción de creación y el resultado
 
-#### Scenario: Creación fallida no registrada
+#### Scenario: Creación fallida registrada como fallo
 
 - **WHEN** la creación falla antes de completarse
-- **THEN** NUNCA SHALL quedar un registro de una creación que no ocurrió
+- **THEN** SHALL emitirse un evento con el resultado de fallo, sin fingir una creación que no ocurrió

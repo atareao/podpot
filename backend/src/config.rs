@@ -1,7 +1,8 @@
 //! La configuración de podpot, leída del entorno.
 //!
-//! Tres variables sin prefijo —[`BIND_ADDRESS_VAR`], [`DATABASE_URL_VAR`] y
-//! [`RUST_LOG_VAR`]— y el resto con el prefijo [`ENV_PREFIX`]. La lectura entra
+//! Dos variables sin prefijo —[`BIND_ADDRESS_VAR`] y [`RUST_LOG_VAR`]— y el
+//! resto con el prefijo [`ENV_PREFIX`]. [`DATABASE_URL_VAR`] ya no es una
+//! variable de podpot: si sigue definida, el arranque falla nombrándola. La lectura entra
 //! por [`Config::from_source`], no por `std::env` directo, para que las pruebas
 //! fijen cada regla sin tocar el entorno del proceso.
 
@@ -17,7 +18,9 @@ use crate::secret::SecretString;
 /// La variable con la dirección de escucha.
 pub const BIND_ADDRESS_VAR: &str = "BIND_ADDRESS";
 
-/// La variable con el DSN de la base de datos. Es obligatoria.
+/// La variable de la base de datos retirada. Si sigue definida, no se arranca:
+/// ignorarla en silencio dejaría despliegues viejos creyendo que el volumen de
+/// estado sigue importando.
 pub const DATABASE_URL_VAR: &str = "DATABASE_URL";
 
 /// La variable con el filtro de registro.
@@ -25,8 +28,8 @@ pub const RUST_LOG_VAR: &str = "RUST_LOG";
 
 /// El prefijo de las variables propias de podpot.
 ///
-/// Lo de fuera de este prefijo son tres nombres convenidos con el ecosistema
-/// (`BIND_ADDRESS`, `DATABASE_URL`, `RUST_LOG`); todo lo demás que podpot invente
+/// Lo de fuera de este prefijo son dos nombres convenidos con el ecosistema
+/// (`BIND_ADDRESS`, `RUST_LOG`); todo lo demás que podpot invente
 /// va con el prefijo, para no chocar con lo que espere otro programa del mismo
 /// contenedor.
 pub const ENV_PREFIX: &str = "PODPOT_";
@@ -245,6 +248,21 @@ pub enum ConfigError {
         var: &'static str,
     },
 
+    /// La variable ya no existe en podpot y sigue definida en el despliegue.
+    ///
+    /// Es el caso de `DATABASE_URL` tras retirar SQLite: fallar nombrándola
+    /// obliga a retirarla —y el volumen de estado con ella— a conciencia, en
+    /// vez de ignorarla y fingir que la base sigue importando. El valor nunca
+    /// se publica: puede llevar credenciales de otro motor.
+    #[error(
+        "la variable de entorno `{var}` ya no se usa: retírala del despliegue \
+         (podpot ya no tiene base de datos)"
+    )]
+    Removed {
+        /// La variable retirada que sigue definida.
+        var: &'static str,
+    },
+
     /// La variable tiene un valor que no se puede leer.
     #[error("la variable de entorno `{var}` no tiene un valor válido: {causa}")]
     Invalid {
@@ -288,8 +306,6 @@ pub enum ConfigError {
 pub struct Config {
     /// La dirección en la que escuchar.
     pub bind_address: SocketAddr,
-    /// El DSN de la base de datos.
-    pub database_url: String,
     /// El filtro de registro.
     pub log_filter: String,
     /// De dónde se lee el estado de las unidades.
@@ -338,6 +354,15 @@ impl Config {
     /// —y en `edition = "2024"` ni siquiera es seguro llamarlo—, así que las
     /// variables entran por parámetro y el entorno del proceso no se toca.
     pub fn from_source(leer: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        // La variable retirada se caza antes que nada: un despliegue viejo que
+        // la conserve no arranca hasta retirarla, y el error la nombra sin
+        // publicar su valor.
+        if leer(DATABASE_URL_VAR).is_some() {
+            return Err(ConfigError::Removed {
+                var: DATABASE_URL_VAR,
+            });
+        }
+
         let auth = auth_mode(&leer)?;
         let secret = match &auth {
             AuthMode::Oidc(_) => Some(secreto_de_firma(&leer)?),
@@ -346,7 +371,6 @@ impl Config {
 
         Ok(Self {
             bind_address: bind_address(&leer)?,
-            database_url: obligatoria(&leer, DATABASE_URL_VAR)?,
             log_filter: opcional(&leer, RUST_LOG_VAR)
                 .unwrap_or_else(|| DEFAULT_LOG_FILTER.to_owned()),
             systemd_backend: backend(&leer)?,
@@ -385,10 +409,7 @@ impl Config {
 
     /// Un volcado de la configuración para el registro de arranque.
     ///
-    /// No lleva la `DATABASE_URL`: es lo único que puede parecerse a una
-    /// credencial en un DSN de otro motor, y el proceso tiene que poder publicar
-    /// su configuración efectiva sin depender de qué DSN le hayan puesto. Tampoco
-    /// lleva ningún secreto —ni `PODPOT_SECRET` ni el `client_secret` del
+    /// No lleva ningún secreto —ni `PODPOT_SECRET` ni el `client_secret` del
     /// proveedor—: los dos viven en un [`SecretString`], que los redacta, y aquí
     /// ni siquiera se nombran. Del proveedor se publica el modo, nunca las claves.
     pub fn describe(&self) -> String {
@@ -677,9 +698,9 @@ mod tests {
         }
     }
 
-    /// El caso mínimo que arranca: sin `BIND_ADDRESS` y con base de datos.
+    /// El caso mínimo que arranca: sin ninguna variable obligatoria.
     fn minimo() -> impl Fn(&str) -> Option<String> + use<> {
-        fuente(&[("DATABASE_URL", "sqlite:///tmp/podpot.db")])
+        fuente(&[])
     }
 
     /// Escenario «Valor por defecto del bind»: sin `BIND_ADDRESS`, se escucha en
@@ -701,7 +722,6 @@ mod tests {
     #[test]
     fn un_bind_vacio_no_cae_al_defecto() {
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("BIND_ADDRESS", ""),
         ]))
         .expect_err("un BIND_ADDRESS vacío no puede dar una configuración en pie");
@@ -730,7 +750,6 @@ mod tests {
             "127.0.0.1:no-es-un-puerto",
         ] {
             let error = Config::from_source(fuente(&[
-                ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
                 ("BIND_ADDRESS", malo),
             ]))
             .expect_err("un BIND_ADDRESS malformado no puede dar una configuración en pie");
@@ -748,22 +767,36 @@ mod tests {
         }
     }
 
-    /// Escenario «Falta la base de datos»: sin `DATABASE_URL` no hay arranque, y el
-    /// error nombra la variable.
+    /// Escenario «Arranque sin base de datos»: sin `DATABASE_URL` la
+    /// configuración es válida; ninguna base es requisito de arranque.
     #[test]
-    fn sin_database_url_falla_nombrando_la_variable() {
-        let error = Config::from_source(fuente(&[]))
-            .expect_err("sin DATABASE_URL no puede haber configuración");
+    fn sin_database_url_la_configuracion_es_valida() {
+        Config::from_source(fuente(&[])).expect("sin DATABASE_URL tiene que arrancar");
+    }
+
+    /// Escenario «Variable retirada presente»: con `DATABASE_URL` definida el
+    /// arranque falla nombrándola y pidiendo retirarla, sin publicar su valor.
+    #[test]
+    fn con_database_url_falla_nombrandola_sin_publicar_su_valor() {
+        let error = Config::from_source(fuente(&[(
+            "DATABASE_URL",
+            "postgres://usuario:secreto@host/base",
+        )]))
+        .expect_err("con DATABASE_URL no puede haber configuración");
 
         assert_eq!(
             error,
-            ConfigError::Missing {
+            ConfigError::Removed {
                 var: "DATABASE_URL"
             }
         );
         assert!(
             error.to_string().contains("DATABASE_URL"),
             "el mensaje tiene que nombrar la variable: {error}"
+        );
+        assert!(
+            !error.to_string().contains("secreto"),
+            "el mensaje no puede publicar el valor: {error}"
         );
     }
 
@@ -780,7 +813,6 @@ mod tests {
     #[test]
     fn rust_log_definida_se_respeta() {
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("RUST_LOG", "podpot=debug,tower_http=warn"),
         ]))
         .expect("RUST_LOG es un filtro válido");
@@ -796,14 +828,12 @@ mod tests {
         assert_eq!(config.systemd_backend, SystemdBackend::Dbus);
 
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_SYSTEMD", "fake"),
         ]))
         .expect("`fake` es un backend conocido");
         assert_eq!(config.systemd_backend, SystemdBackend::Fake);
 
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_SYSTEMD", "telepatia"),
         ]))
         .expect_err("un backend desconocido no puede arrancar");
@@ -835,7 +865,6 @@ mod tests {
         let ruta = dir.path().to_str().expect("la ruta de prueba es UTF-8");
 
         let mut config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_STATIC_DIR", ruta),
         ]))
         .expect("un directorio de panel existente es configuración válida");
@@ -850,7 +879,6 @@ mod tests {
     #[test]
     fn podpot_static_dir_se_lee_tal_y_como_llega() {
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_STATIC_DIR", "/no/existe/este/panel"),
         ]))
         .expect("un panel ausente no puede impedir el arranque");
@@ -867,7 +895,6 @@ mod tests {
     #[test]
     fn un_podpot_static_dir_inexistente_se_descarta_al_confirmar() {
         let mut config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_STATIC_DIR", "/no/existe/este/panel"),
         ]))
         .expect("un panel ausente no puede impedir el arranque");
@@ -882,7 +909,6 @@ mod tests {
     #[test]
     fn describe_cuenta_lo_que_puede_contar() {
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("BIND_ADDRESS", "127.0.0.1:9999"),
         ]))
         .expect("la configuración se lee");
@@ -921,7 +947,6 @@ mod tests {
     #[test]
     fn sin_home_no_hay_directorio_de_quadlets_por_defecto() {
         let error = Config::from_source(|clave| match clave {
-            "DATABASE_URL" => Some("sqlite:///tmp/podpot.db".to_owned()),
             _ => None,
         })
         .expect_err("sin HOME no se puede resolver el defecto");
@@ -943,7 +968,6 @@ mod tests {
         let ruta = fichero.to_str().expect("la ruta de prueba es UTF-8");
 
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_QUADLET_DIR", ruta),
         ]))
         .expect_err("un destino que no es un directorio no puede dar un arranque");
@@ -973,7 +997,6 @@ mod tests {
     #[test]
     fn un_podpot_quadlet_dir_ausente_no_arranca() {
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_QUADLET_DIR", "/no/existe/esta/carpeta"),
         ]))
         .expect_err("un destino que no existe no puede dar un arranque");
@@ -997,7 +1020,6 @@ mod tests {
         let ruta = dir.path().to_str().expect("la ruta de prueba es UTF-8");
 
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_QUADLET_DIR", ruta),
         ]))
         .expect("un directorio existente es configuración válida");
@@ -1029,7 +1051,6 @@ mod tests {
     #[test]
     fn un_podpot_podman_socket_definido_se_respeta() {
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_PODMAN_SOCKET", "/otro/sitio/podman.sock"),
         ]))
         .expect("un socket declarado es configuración válida");
@@ -1048,7 +1069,6 @@ mod tests {
         let home = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
 
         let config = Config::from_source(|clave| match clave {
-            "DATABASE_URL" => Some("sqlite:///tmp/podpot.db".to_owned()),
             "HOME" => Some(home.path().to_string_lossy().into_owned()),
             _ => None,
         })
@@ -1072,7 +1092,6 @@ mod tests {
     #[test]
     fn sin_xdg_runtime_dir_ni_home_no_hay_socket_por_defecto() {
         let error = Config::from_source(|clave| match clave {
-            "DATABASE_URL" => Some("sqlite:///tmp/podpot.db".to_owned()),
             // Un `HOME` declarado —si no, el directorio de quadlets fallaría
             // antes— pero que no existe: no hay dueño del que derivar el `uid`.
             "HOME" => Some("/no/existe/este/home".to_owned()),
@@ -1105,7 +1124,6 @@ mod tests {
     #[test]
     fn las_tres_variables_oidc_juntas_en_cienden_la_autenticacion() {
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
@@ -1153,7 +1171,6 @@ mod tests {
     fn una_configuracion_oidc_parcial_no_arranca_y_nombra_la_que_falta() {
         // Falta el emisor.
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", SECRETO),
@@ -1173,7 +1190,6 @@ mod tests {
 
         // Falta el identificador del cliente.
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", SECRETO),
@@ -1189,7 +1205,6 @@ mod tests {
 
         // Falta el secreto del cliente.
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_SECRET", SECRETO),
@@ -1209,7 +1224,6 @@ mod tests {
     #[test]
     fn sin_redirect_url_el_retorno_es_el_callback_local() {
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
@@ -1236,7 +1250,6 @@ mod tests {
     #[test]
     fn el_redirect_url_definido_se_respeta() {
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
@@ -1257,7 +1270,6 @@ mod tests {
     #[test]
     fn sin_podpot_secret_en_modo_oidc_no_arranca() {
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
@@ -1282,7 +1294,6 @@ mod tests {
     #[test]
     fn un_podpot_secret_vacio_en_modo_oidc_no_arranca() {
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
@@ -1306,7 +1317,6 @@ mod tests {
     fn un_podpot_secret_corto_en_modo_oidc_no_arranca() {
         let corto = "a".repeat(MIN_SECRET_LEN - 1);
         let error = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
@@ -1343,7 +1353,6 @@ mod tests {
     fn un_podpot_secret_justo_en_el_minimo_arranca() {
         let justo = "a".repeat(MIN_SECRET_LEN);
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
@@ -1362,7 +1371,6 @@ mod tests {
     #[test]
     fn el_volcado_de_arranque_no_publica_ningun_secreto() {
         let config = Config::from_source(fuente(&[
-            ("DATABASE_URL", "sqlite:///tmp/podpot.db"),
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),

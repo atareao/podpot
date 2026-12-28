@@ -16,7 +16,6 @@ use tokio::sync::{broadcast, watch};
 use tower::ServiceExt;
 
 use crate::config::Config;
-use crate::db;
 use crate::registros::fake::FakeRegistros;
 use crate::secret::SecretString;
 use crate::state::{AppState, CAPACIDAD_DE_EVENTOS};
@@ -55,17 +54,11 @@ pub struct Entorno {
     /// **mirar** si el proceso se está apagando: quien lo dispara es quien arranca
     /// el servidor, y en una prueba eso es la propia prueba.
     cierre: watch::Sender<bool>,
-    /// El directorio de la base temporal.
-    ///
-    /// Se guarda —y no se suelta al terminar de componer— porque el directorio se
-    /// borra cuando el valor se suelta: sin esta referencia, la base desaparecería
-    /// en mitad de la prueba.
-    _dir: tempfile::TempDir,
     /// El directorio de quadlets de la prueba.
     ///
     /// Es temporal y **propio de cada entorno**, para que una prueba no escriba
-    /// donde otra mira. Vive aquí por la misma razón que el de la base: soltarlo
-    /// lo borraría antes de que la prueba termine.
+    /// donde otra mira. Vive aquí porque soltarlo lo borraría antes de que la
+    /// prueba termine.
     _quadlets: tempfile::TempDir,
 }
 
@@ -199,7 +192,7 @@ pub async fn entorno_oidc_con_registros(registros: Arc<FakeRegistros>) -> Entorn
     .await
 }
 
-/// Compone el entorno: base temporal, configuración, canales y estado.
+/// Compone el entorno: configuración, canales y estado, sin base de datos.
 async fn montar(systemd: Arc<dyn SystemdClient>, panel: Option<&std::path::Path>) -> Entorno {
     montar_con_vars(systemd, panel, &[], Arc::new(FakeRegistros::new())).await
 }
@@ -211,17 +204,7 @@ async fn montar_con_vars(
     extra: &[(&str, &str)],
     registros: Arc<FakeRegistros>,
 ) -> Entorno {
-    let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-    let dsn = format!("sqlite://{}/podpot.db", dir.path().display());
-
-    // La base es un fichero y no `sqlite::memory:` a propósito: con el pool, cada
-    // conexión a una base en memoria es una base **distinta**, así que el esquema
-    // que migrara una conexión no lo verían las demás.
-    let pool = db::preparar(&dsn)
-        .await
-        .expect("la base temporal de la prueba tiene que abrirse y migrarse");
-
-    // El directorio de quadlets también es temporal: la creación **escribe** en
+    // El directorio de quadlets es temporal: la creación **escribe** en
     // él, así que no puede apuntar al del usuario que compila.
     let quadlets = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
 
@@ -237,8 +220,7 @@ async fn montar_con_vars(
 
     Entorno {
         state: AppState::new(
-            config_de_prueba_con_vars(&dsn, panel, quadlets.path(), extra),
-            pool,
+            config_de_prueba_con_vars(panel, quadlets.path(), extra),
             systemd,
             trabajos.clone(),
             registros.clone(),
@@ -247,7 +229,6 @@ async fn montar_con_vars(
         ),
         trabajos,
         cierre,
-        _dir: dir,
         _quadlets: quadlets,
     }
 }
@@ -255,7 +236,6 @@ async fn montar_con_vars(
 /// La configuración de prueba con variables extra, para los modos que necesitan
 /// alguna —el `oidc`, por ejemplo—.
 pub fn config_de_prueba_con_vars(
-    dsn: &str,
     panel: Option<&std::path::Path>,
     quadlets: &std::path::Path,
     extra: &[(&str, &str)],
@@ -272,7 +252,6 @@ pub fn config_de_prueba_con_vars(
 
     Config::from_source(|clave| match clave {
         "BIND_ADDRESS" => Some("127.0.0.1:8080".to_owned()),
-        "DATABASE_URL" => Some(dsn.to_owned()),
         "PODPOT_SYSTEMD" => Some("fake".to_owned()),
         "PODPOT_STATIC_DIR" => panel.clone(),
         "PODPOT_QUADLET_DIR" => Some(quadlets.clone()),

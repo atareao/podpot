@@ -46,11 +46,7 @@ RUN mkdir -p backend/src \
     && cargo build --release --locked --manifest-path backend/Cargo.toml \
     && rm -rf backend/src
 
-# `migrations/` es imprescindible: `sqlx::migrate!("./migrations")`
-# (backend/src/db.rs) lee el directorio en tiempo de compilación y lo incrusta
-# en el binario.
 COPY backend/src/ ./backend/src/
-COPY backend/migrations/ ./backend/migrations/
 # `touch` de TODO el árbol: los ficheros copiados heredan el mtime del host, que
 # puede ser anterior al artefacto del stub; sin refrescarlo, cargo daría la capa
 # de caché por buena y no recompilaría la librería de verdad.
@@ -78,10 +74,10 @@ COPY --from=rust-builder /app/backend/target/release/podpot /app/podpot
 ARG PODPOT_UID=1000
 ARG PODPOT_GID=1000
 
-# Usuario no-root y directorio de datos (SQLite) en su propiedad.
+# Usuario no-root. Sin base de datos ni directorio de datos: el estado sale de
+# archivos, systemd y Podman, y el registro va al journal.
 RUN groupadd --gid "${PODPOT_GID}" podpot \
     && useradd --uid "${PODPOT_UID}" --gid "${PODPOT_GID}" --no-create-home --home-dir /app podpot \
-    && mkdir -p /app/data \
     && chown -R "${PODPOT_UID}:${PODPOT_GID}" /app
 
 USER ${PODPOT_UID}:${PODPOT_GID}

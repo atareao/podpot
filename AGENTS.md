@@ -30,7 +30,7 @@ objetivo.
 | Logs | API de Podman | journald por unidad más salida de acciones | Fase 3 |
 | Acceso a systemd/Podman | D-Bus directo, sin invocar binarios | Híbrido: D-Bus, API de Podman y CLI canónica (generador `--dryrun`, `journalctl`) | Fases 2-3 |
 | Autenticación | OIDC genérico opcional, sin lista permitida | OIDC obligatorio fuera de loopback, lista permitida, sesión de 7 días, reautenticación delicada | Fase 0 PR 3-6 |
-| Persistencia | SQLite con `DATABASE_URL` obligatoria | Sin base de datos: ajustes en HOME, auditoría en journal | Fase 0 PR 2 |
+| Persistencia | Sin base de datos desde el PR 2: `DATABASE_URL` presente es error de arranque | Ajustes en HOME, auditoría en journal | Hecho en fase 0 PR 2; ajustes en fase 5 |
 | Despliegue | Sin vía soportada; compose retirado en fase 0 PR 1 | Contenedor con Quadlet propio, HOME completo y sockets, `keep-id` | Fase 0 PR 7 |
 | Frontend | React + TypeScript + Ant Design, solo español | Bilingüe español/inglés, compilado e incrustado | Fase 6 |
 | Publicación | MIT, versión alineada, imagen amd64 manual | Igual, con medición de ligereza publicada | Fase 0 PR 1 y 7 |
@@ -98,9 +98,9 @@ podman run --rm --userns=keep-id \
 - El descubrimiento actual **solo mira el primer nivel** de los directorios
   fuente. El objetivo es la raíz de `~/.config/containers/systemd`, sin
   recursión y sin drop-ins.
-- Mientras SQLite siga presente (hasta el PR 2 de la fase 0): migraciones con
-  prefijo numérico entero y `foreign_keys` en las opciones de conexión del
-  pool, nunca en un `PRAGMA` suelto.
+- Sin base de datos: no reintroduzcas SQLite ni otra persistencia sin
+  justificarla; el estado sale de archivos, systemd y Podman, y el registro
+  de acciones va al journal con actor `sub`, nunca con contenido ni secretos.
 
 ## Layout
 

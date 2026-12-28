@@ -6,23 +6,20 @@
 //! 1. **validar** el nombre y el tipo (sin tocar el disco),
 //! 2. comprobar la **unicidad** del nombre en el directorio,
 //! 3. **escribir** el fichero (sin pisar),
-//! 4. **recargar** systemd por D-Bus, que es lo que hace visible la quadlet,
-//! 5. **registrar** la creación en la persistencia.
+//! 4. **recargar** systemd por D-Bus, que es lo que hace visible la quadlet.
 //!
-//! El registro va **el último** a propósito: el requisito es que nunca quede
-//! registrada una creación que no ocurrió, así que sólo se escribe cuando el
-//! fichero está en disco y systemd lo ha recargado. Un fallo en cualquiera de los
-//! pasos anteriores deja la tabla como estaba.
+//! El éxito depende del fichero y de la recarga, no de una tabla: sin base de
+//! datos no hay registro posterior que pueda fallar después del hecho. El
+//! registro de la operación es un evento estructurado de tracing que emite la
+//! capa API, con el actor de la sesión si la hay.
 //!
 //! Si systemd contesta que no —o no contesta— después de que el fichero esté
-//! escrito, la creación se da por fallida y **no** se registra, pero el fichero
-//! se queda en disco: borrarlo sería deshacer una escritura que sí ocurrió, y un
-//! `daemon-reload` posterior lo haría visible igualmente. El fallo se registra en
-//! el log para que quede la traza de por qué hay un fichero sin apunte.
+//! escrito, la creación se da por fallida, pero el fichero se queda en disco:
+//! borrarlo sería deshacer una escritura que sí ocurrió, y un `daemon-reload`
+//! posterior lo haría visible igualmente. El fallo se registra en el log para
+//! que quede la traza.
 
 use std::path::Path;
-
-use sqlx::SqlitePool;
 
 use crate::systemd::SystemdClient;
 
@@ -37,7 +34,6 @@ use super::{Quadlet, QuadletDraft, QuadletError, store};
 pub async fn crear(
     dir: &Path,
     systemd: &dyn SystemdClient,
-    pool: &SqlitePool,
     draft: QuadletDraft,
 ) -> Result<Quadlet, QuadletError> {
     // 1. Validar sin tocar el disco: nombre, tipo y unidad que le toca.
@@ -53,23 +49,16 @@ pub async fn crear(
     // 4. Escribir sin pisar. La vuelta a comprobar la da `create_new`.
     store::escribir(dir, &quadlet.file_name, &contenido).await?;
     // 5. Hacerla visible: sin recarga, la unidad de esta quadlet no existe. Si la
-    //    recarga falla, el fichero se queda en disco: se deja la traza de qué
-    //    fichero quedó huérfano para que el operador sepa por qué hay una quadlet
-    //    sin apunte en el registro.
+    //    recarga falla, el fichero se queda en disco y se deja la traza.
     if let Err(causa) = systemd.reload().await {
         tracing::warn!(
             fichero = %quadlet.file_name,
             error = %causa,
-            "la quadlet quedó escrita pero systemd no recargó: hay un fichero sin registrar"
+            "la quadlet quedó escrita pero systemd no recargó"
         );
 
         return Err(QuadletError::Systemd(causa));
     }
-    // 6. Registrar. Si el fichero está en disco y systemd recargó, la creación
-    //    ocurrió; si el registro falla, la petición falla, pero el hecho ocurrido
-    //    no se deshace.
-    registrar(pool, &quadlet).await?;
-
     Ok(quadlet)
 }
 
@@ -98,7 +87,6 @@ pub async fn crear(
 pub async fn editar(
     dir: &Path,
     systemd: &dyn SystemdClient,
-    pool: &SqlitePool,
     recurso: &str,
     draft: QuadletDraft,
 ) -> Result<Quadlet, QuadletError> {
@@ -133,17 +121,13 @@ pub async fn editar(
 
         return Err(QuadletError::Systemd(causa));
     }
-    // 7. Registrar. Va el último: sólo se apunta una operación que llegó al final,
-    //    así que un fallo anterior deja la tabla como estaba.
-    registrar_operacion(pool, "edit", &objetivo.file_name).await?;
-
     Ok(objetivo)
 }
 
 /// Lee una quadlet existente: devuelve su tipo y sus campos.
 ///
-/// Es la operación más simple de las tres y la única que **no** toca systemd ni la
-/// persistencia: leer no cambia nada, así que no hay recarga ni registro. La
+/// Es la operación más simple de las tres y la única que **no** toca systemd:
+/// leer no cambia nada, así que no hay recarga. La
 /// identidad se resuelve como en la edición ([`Quadlet::from_file_name`]) —con su
 /// misma validación de nombre y tipo—, el fichero se lee del directorio canónico y
 /// el contenido se parsea de vuelta al struct tipado
@@ -169,7 +153,6 @@ pub async fn leer(dir: &Path, recurso: &str) -> Result<QuadletDraft, QuadletErro
 pub async fn borrar(
     dir: &Path,
     systemd: &dyn SystemdClient,
-    pool: &SqlitePool,
     recurso: &str,
 ) -> Result<Quadlet, QuadletError> {
     let objetivo = Quadlet::from_file_name(recurso)?;
@@ -186,74 +169,20 @@ pub async fn borrar(
         return Err(QuadletError::Systemd(causa));
     }
 
-    registrar_operacion(pool, "delete", &objetivo.file_name).await?;
-
     Ok(objetivo)
-}
-
-/// Anota una operación sobre una quadlet existente en la tabla de registro.
-///
-/// `operacion` es el texto del tipo (`edit` o `delete`) y lo fija quien llama: son
-/// dos constantes y no un valor que venga de fuera, así que la tabla nunca recibe
-/// una operación que no esté declarada en su `CHECK`.
-async fn registrar_operacion(
-    pool: &SqlitePool,
-    operacion: &str,
-    file_name: &str,
-) -> Result<(), QuadletError> {
-    sqlx::query("INSERT INTO quadlet_operations (operation, file_name) VALUES (?, ?)")
-        .bind(operacion)
-        .bind(file_name)
-        .execute(pool)
-        .await
-        .map_err(|causa| QuadletError::Persistencia {
-            file_name: file_name.to_owned(),
-            causa: Box::new(causa),
-        })?;
-
-    Ok(())
-}
-
-/// Anota la creación en la tabla de registro.
-async fn registrar(pool: &SqlitePool, quadlet: &Quadlet) -> Result<(), QuadletError> {
-    sqlx::query("INSERT INTO quadlet_creations (file_name, unit_name, kind) VALUES (?, ?, ?)")
-        .bind(&quadlet.file_name)
-        .bind(quadlet.unit_name.as_str())
-        .bind(quadlet.kind.extension())
-        .execute(pool)
-        .await
-        .map_err(|causa| QuadletError::Persistencia {
-            file_name: quadlet.file_name.clone(),
-            causa: Box::new(causa),
-        })?;
-
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use sqlx::SqlitePool;
-
-    use crate::db;
+        use crate::db;
     use crate::quadlet::{QuadletDraft, QuadletError};
     use crate::systemd::SystemdError;
     use crate::systemd::fake::FakeSystemd;
     use crate::test_support::DobleQueFalla;
 
     use super::{borrar, crear, editar, leer};
-
-    /// Una base temporal ya migrada.
-    async fn base() -> (tempfile::TempDir, SqlitePool) {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        let dsn = format!("sqlite://{}/podpot.db", dir.path().display());
-        let pool = db::preparar(&dsn)
-            .await
-            .expect("la base temporal tiene que abrirse y migrarse");
-
-        (dir, pool)
-    }
 
     /// Un contenedor con lo mínimo.
     fn contenedor(name: &str) -> QuadletDraft {
@@ -265,26 +194,14 @@ mod tests {
         }
     }
 
-    /// Cuántas creaciones hay registradas.
-    async fn registradas(pool: &SqlitePool) -> i64 {
-        let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM quadlet_creations")
-            .fetch_one(pool)
-            .await
-            .expect("la tabla de registro tiene que existir");
-
-        total
-    }
-
-    /// Escenario «Escritura correcta» + «Recarga tras crear» + «Creación
-    /// registrada»: el fichero queda escrito, systemd recarga y la creación
-    /// queda apuntada.
+    /// Escenario «Escritura correcta» + «Recarga tras crear»: el fichero queda
+    /// escrito y systemd recarga, sin base de datos de por medio.
     #[tokio::test]
-    async fn crea_el_fichero_recarga_systemd_y_registra() {
+    async fn crea_el_fichero_y_recarga_systemd() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        let (_base, pool) = base().await;
         let systemd = Arc::new(FakeSystemd::new());
 
-        let quadlet = crear(dir.path(), systemd.as_ref(), &pool, contenedor("web"))
+        let quadlet = crear(dir.path(), systemd.as_ref(), contenedor("web"))
             .await
             .expect("la creación tiene que salir bien");
 
@@ -299,21 +216,19 @@ mod tests {
         );
 
         assert_eq!(systemd.recargas(), 1, "systemd tiene que recargar una vez");
-        assert_eq!(registradas(&pool).await, 1, "la creación se registra");
     }
 
     /// Escenario «Nombre ya en uso»: la validación de unicidad va **antes** de
-    /// escribir, así que el destino queda intacto, no se recarga y no se registra.
+    /// escribir, así que el destino queda intacto y no se recarga.
     #[tokio::test]
-    async fn un_nombre_que_ya_esta_no_escribe_ni_recarga_ni_registra() {
+    async fn un_nombre_que_ya_esta_no_escribe_ni_recarga() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         let destino = dir.path().join("web.container");
         std::fs::write(&destino, "lo de antes").expect("el fichero previo se escribe");
 
-        let (_base, pool) = base().await;
         let systemd = Arc::new(FakeSystemd::new());
 
-        let error = crear(dir.path(), systemd.as_ref(), &pool, contenedor("web"))
+        let error = crear(dir.path(), systemd.as_ref(), contenedor("web"))
             .await
             .expect_err("un nombre ya en uso no puede crear nada");
 
@@ -331,21 +246,15 @@ mod tests {
             0,
             "no se recarga si no se escribió nada"
         );
-        assert_eq!(
-            registradas(&pool).await,
-            0,
-            "no se registra lo que no ocurrió"
-        );
     }
 
     /// Un nombre inválido se rechaza antes de tocar el disco.
     #[tokio::test]
     async fn un_nombre_invalido_no_escribe_nada() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        let (_base, pool) = base().await;
         let systemd = Arc::new(FakeSystemd::new());
 
-        let error = crear(dir.path(), systemd.as_ref(), &pool, contenedor("web malo"))
+        let error = crear(dir.path(), systemd.as_ref(), contenedor("web malo"))
             .await
             .expect_err("un nombre inválido no puede crear nada");
 
@@ -360,20 +269,17 @@ mod tests {
             0,
             "el directorio tiene que quedar vacío"
         );
-        assert_eq!(registradas(&pool).await, 0);
     }
 
-    /// Escenario «Creación fallida no registrada»: una recarga que falla deja la
-    /// creación incompleta, así que no se apunta.
+    /// Una recarga que falla deja la creación incompleta y se da por fallida.
     #[tokio::test]
-    async fn una_recarga_que_falla_no_registra_la_creacion() {
+    async fn una_recarga_que_falla_da_la_creacion_por_fallida() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        let (_base, pool) = base().await;
         let systemd = DobleQueFalla::con(|| SystemdError::ReloadFailed {
             causa: Box::new(std::io::Error::other("el gestor dijo que no")),
         });
 
-        let error = crear(dir.path(), &systemd, &pool, contenedor("web"))
+        let error = crear(dir.path(), &systemd, contenedor("web"))
             .await
             .expect_err("una recarga fallida no puede dar la creación por buena");
 
@@ -383,11 +289,6 @@ mod tests {
                 QuadletError::Systemd(SystemdError::ReloadFailed { .. })
             ),
             "se esperaba un fallo de recarga: {error}"
-        );
-        assert_eq!(
-            registradas(&pool).await,
-            0,
-            "no puede quedar registrada una creación que no se completó"
         );
     }
 
@@ -402,13 +303,11 @@ mod tests {
     async fn edita_el_fichero_y_recarga_systemd() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         fichero(dir.path(), "web.container", "[Container]\nImage=vieja\n");
-        let (_base, pool) = base().await;
         let systemd = Arc::new(FakeSystemd::new());
 
         let quadlet = editar(
             dir.path(),
             systemd.as_ref(),
-            &pool,
             "web.container",
             contenedor("web"),
         )
@@ -432,13 +331,11 @@ mod tests {
     #[tokio::test]
     async fn editar_algo_que_no_existe_es_not_found_y_no_recarga() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        let (_base, pool) = base().await;
         let systemd = Arc::new(FakeSystemd::new());
 
         let error = editar(
             dir.path(),
             systemd.as_ref(),
-            &pool,
             "web.container",
             contenedor("web"),
         )
@@ -469,14 +366,12 @@ mod tests {
     async fn editar_con_otro_nombre_es_invalid_name_y_no_toca_nada() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         fichero(dir.path(), "web.container", "lo de antes");
-        let (_base, pool) = base().await;
         let systemd = Arc::new(FakeSystemd::new());
 
         // El recurso es `web.container`, pero el borrador pretente otro stem.
         let error = editar(
             dir.path(),
             systemd.as_ref(),
-            &pool,
             "web.container",
             contenedor("otro"),
         )
@@ -502,7 +397,6 @@ mod tests {
     async fn editar_con_un_valor_invalido_es_invalid_value_y_no_toca_el_fichero() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         fichero(dir.path(), "web.container", "lo de antes");
-        let (_base, pool) = base().await;
         let systemd = Arc::new(FakeSystemd::new());
 
         let inyectado = QuadletDraft {
@@ -513,7 +407,6 @@ mod tests {
         let error = editar(
             dir.path(),
             systemd.as_ref(),
-            &pool,
             "web.container",
             inyectado,
         )
@@ -534,13 +427,12 @@ mod tests {
     }
 
     /// Escenario «Error de recarga»: la edición completa pero `daemon-reload`
-    /// falla, así que la operación se da por fallida —con el fichero ya
-    /// reescrito— y no se registra.
+    /// falla, así que la operación se da por fallida, con el fichero ya
+    /// reescrito.
     #[tokio::test]
     async fn una_recarga_que_falla_da_la_edicion_por_fallida() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         fichero(dir.path(), "web.container", "lo de antes");
-        let (_base, pool) = base().await;
         let systemd = DobleQueFalla::con(|| SystemdError::ReloadFailed {
             causa: Box::new(std::io::Error::other("el gestor dijo que no")),
         });
@@ -548,7 +440,6 @@ mod tests {
         let error = editar(
             dir.path(),
             &systemd,
-            &pool,
             "web.container",
             contenedor("web"),
         )
@@ -569,10 +460,9 @@ mod tests {
     async fn borra_el_fichero_y_recarga_systemd() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         fichero(dir.path(), "web.container", "[Container]\nImage=nginx\n");
-        let (_base, pool) = base().await;
         let systemd = Arc::new(FakeSystemd::new());
 
-        let quadlet = borrar(dir.path(), systemd.as_ref(), &pool, "web.container")
+        let quadlet = borrar(dir.path(), systemd.as_ref(), "web.container")
             .await
             .expect("el borrado tiene que salir bien");
 
@@ -590,10 +480,9 @@ mod tests {
     #[tokio::test]
     async fn borrar_algo_que_no_existe_es_not_found_y_no_recarga() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        let (_base, pool) = base().await;
         let systemd = Arc::new(FakeSystemd::new());
 
-        let error = borrar(dir.path(), systemd.as_ref(), &pool, "web.container")
+        let error = borrar(dir.path(), systemd.as_ref(), "web.container")
             .await
             .expect_err("no se puede borrar lo que no existe");
 
@@ -604,18 +493,16 @@ mod tests {
         assert_eq!(systemd.recargas(), 0, "no se recarga si no se borró nada");
     }
 
-    /// Un fallo de transporte durante la recarga tras borrar se propaga tipado y
-    /// sin registrar nada.
+    /// Un fallo de transporte durante la recarga tras borrar se propaga tipado.
     #[tokio::test]
     async fn un_fallo_de_transporte_al_borrar_se_propaga() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
         fichero(dir.path(), "web.container", "[Container]\nImage=nginx\n");
-        let (_base, pool) = base().await;
         let systemd = DobleQueFalla::con(|| SystemdError::Transport {
             causa: Box::new(std::io::Error::other("no hay bus")),
         });
 
-        let error = borrar(dir.path(), &systemd, &pool, "web.container")
+        let error = borrar(dir.path(), &systemd, "web.container")
             .await
             .expect_err("un bus que no contesta no puede dar el borrado por bueno");
 
@@ -625,145 +512,9 @@ mod tests {
         );
     }
 
-    /// Cuántas operaciones (edición o borrado) hay registradas.
-    async fn operaciones_registradas(pool: &SqlitePool) -> i64 {
-        let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM quadlet_operations")
-            .fetch_one(pool)
-            .await
-            .expect("la tabla de operaciones tiene que existir");
-
-        total
-    }
-
-    /// El tipo y el fichero del único registro de operación que haya.
-    async fn ultima_operacion(pool: &SqlitePool) -> (String, String) {
-        sqlx::query_as("SELECT operation, file_name FROM quadlet_operations")
-            .fetch_one(pool)
-            .await
-            .expect("tiene que haber un registro de operación")
-    }
-
-    /// Escenario «Edición registrada»: una edición con éxito queda apuntada con su
-    /// tipo y su nombre de fichero.
-    #[tokio::test]
-    async fn una_edicion_con_exito_se_registra() {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        fichero(dir.path(), "web.container", "lo de antes");
-        let (_base, pool) = base().await;
-        let systemd = Arc::new(FakeSystemd::new());
-
-        editar(
-            dir.path(),
-            systemd.as_ref(),
-            &pool,
-            "web.container",
-            contenedor("web"),
-        )
-        .await
-        .expect("la edición tiene que salir bien");
-
-        assert_eq!(
-            operaciones_registradas(&pool).await,
-            1,
-            "la edición tiene que quedar registrada"
-        );
-        assert_eq!(
-            ultima_operacion(&pool).await,
-            ("edit".to_owned(), "web.container".to_owned())
-        );
-    }
-
-    /// Escenario «Operación registrada tras un borrado»: un borrado con éxito
-    /// queda apuntado como borrado.
-    #[tokio::test]
-    async fn un_borrado_con_exito_se_registra() {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        fichero(dir.path(), "web.container", "[Container]\nImage=nginx\n");
-        let (_base, pool) = base().await;
-        let systemd = Arc::new(FakeSystemd::new());
-
-        borrar(dir.path(), systemd.as_ref(), &pool, "web.container")
-            .await
-            .expect("el borrado tiene que salir bien");
-
-        assert_eq!(
-            operaciones_registradas(&pool).await,
-            1,
-            "el borrado tiene que quedar registrado"
-        );
-        assert_eq!(
-            ultima_operacion(&pool).await,
-            ("delete".to_owned(), "web.container".to_owned())
-        );
-    }
-
-    /// Escenario «Operación fallida no registrada»: una edición cuya recarga falla
-    /// no deja apunte aunque el fichero se haya reescrito.
-    #[tokio::test]
-    async fn una_operacion_fallida_no_se_registra() {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        fichero(dir.path(), "web.container", "lo de antes");
-        let (_base, pool) = base().await;
-        let systemd = DobleQueFalla::con(|| SystemdError::ReloadFailed {
-            causa: Box::new(std::io::Error::other("el gestor dijo que no")),
-        });
-
-        editar(
-            dir.path(),
-            &systemd,
-            &pool,
-            "web.container",
-            contenedor("web"),
-        )
-        .await
-        .expect_err("una recarga fallida no puede dar la edición por buena");
-
-        assert_eq!(
-            operaciones_registradas(&pool).await,
-            0,
-            "no puede quedar registrada una operación que no se completó"
-        );
-    }
-
-    /// Escenario «El pool conserva WAL y foreign_keys»: registrar una operación a
-    /// través del pool no relaja las dos garantías que fija el arranque.
-    #[tokio::test]
-    async fn el_pool_conserva_wal_y_claves_foraneas_al_registrar() {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        fichero(dir.path(), "web.container", "lo de antes");
-        let (_base, pool) = base().await;
-        let systemd = Arc::new(FakeSystemd::new());
-
-        editar(
-            dir.path(),
-            systemd.as_ref(),
-            &pool,
-            "web.container",
-            contenedor("web"),
-        )
-        .await
-        .expect("la edición tiene que salir bien");
-
-        let (foraneas,): (i64,) = sqlx::query_as("PRAGMA foreign_keys")
-            .fetch_one(&pool)
-            .await
-            .expect("el PRAGMA tiene que responder");
-        let (modo,): (String,) = sqlx::query_as("PRAGMA journal_mode")
-            .fetch_one(&pool)
-            .await
-            .expect("el PRAGMA tiene que responder");
-
-        assert_eq!(foraneas, 1, "las claves foráneas tienen que seguir activas");
-        assert_eq!(
-            modo.to_lowercase(),
-            "wal",
-            "el modo WAL tiene que seguir en pie: {modo}"
-        );
-    }
-
     /// Escenario «Lectura correcta»: una quadlet existente devuelve su tipo y sus
-    /// campos, sin tocar el fichero ni registrar nada. La lectura no necesita ni
-    /// systemd ni el pool: por eso no los recibe.
+    /// campos, sin tocar el fichero. La lectura no necesita systemd: por eso no
+    /// lo recibe.
     #[tokio::test]
     async fn leer_una_quadlet_devuelve_sus_campos() {
         let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");

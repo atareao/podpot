@@ -5,9 +5,10 @@
 //! composición, pero que el **proceso** atienda `SIGTERM`, termine con el código
 //! de éxito y no se lleve nada por delante sólo se ve arrancando el binario.
 //!
-//! Se arranca con el doble de systemd y una base temporal —no hay bus de usuario
-//! en todas las máquinas que compilan— y con `RUST_LOG=off`, para que lo que el
-//! proceso escriba no se confunda con lo que escribe la prueba.
+//! Se arranca con el doble de systemd —no hay bus de usuario en todas las
+//! máquinas que compilan—, sin `DATABASE_URL` ni base de datos, y con
+//! `RUST_LOG=off`, para que lo que el proceso escriba no se confunda con lo que
+//! escribe la prueba.
 
 #![cfg(unix)]
 
@@ -29,11 +30,13 @@ struct Proceso {
 }
 
 impl Proceso {
-    /// Lanza el binario con el entorno que se le dé.
-    fn arrancar(direccion: SocketAddr, dsn: &str) -> Self {
+    /// Lanza el binario sin base de datos, en el directorio que se le dé.
+    fn arrancar(direccion: SocketAddr, dir: &std::path::Path) -> Self {
         let hijo = Command::new(BINARIO)
+            .current_dir(dir)
             .env("BIND_ADDRESS", direccion.to_string())
-            .env("DATABASE_URL", dsn)
+            .env_remove("DATABASE_URL")
+            .env("PODPOT_QUADLET_DIR", dir)
             .env("PODPOT_SYSTEMD", "fake")
             // El socket se declara para que el arranque no dependa del entorno de
             // quien compila: nada se conecta a él —el proceso sólo escucha y se
@@ -91,15 +94,15 @@ impl Drop for Proceso {
     }
 }
 
-/// Escenario «Terminación limpia»: el proceso arranca, atiende la salud y sale
-/// con éxito cuando llega `SIGTERM`.
+/// Escenario «Terminación limpia» y «Arranque sin base de datos»: el proceso
+/// arranca sin `DATABASE_URL`, atiende la salud, no crea ningún archivo de base
+/// y sale con éxito cuando llega `SIGTERM`.
 #[test]
 fn el_proceso_arranca_atiende_la_salud_y_sale_limpio_con_sigterm() {
     let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-    let dsn = format!("sqlite://{}/podpot.db", dir.path().display());
     let direccion = puerto_libre();
 
-    let mut proceso = Proceso::arrancar(direccion, &dsn);
+    let mut proceso = Proceso::arrancar(direccion, dir.path());
 
     let respuesta = esperar_salud(direccion);
 
@@ -112,10 +115,13 @@ fn el_proceso_arranca_atiende_la_salud_y_sale_limpio_con_sigterm() {
         "la salud no traía el estado del proceso: {respuesta}"
     );
 
-    // La base la abrió el proceso donde se le dijo, no en el directorio de trabajo.
-    assert!(
-        dir.path().join("podpot.db").exists(),
-        "el proceso no creó la base del DSN que se le dio"
+    // Sin base de datos no se crea ningún archivo de estado en el directorio.
+    assert_eq!(
+        std::fs::read_dir(dir.path())
+            .expect("el directorio se puede leer")
+            .count(),
+        0,
+        "el proceso creó archivos de estado sin que nadie se lo pidiera"
     );
 
     proceso

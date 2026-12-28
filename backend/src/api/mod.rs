@@ -23,9 +23,31 @@ use axum::Router;
 use axum::routing::{get, post};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::auth::middleware;
+use crate::auth::middleware::{self, SessionIdentity};
 use crate::error::AppError;
 use crate::state::AppState;
+
+/// Registra una acción de negocio como evento estructurado de tracing.
+///
+/// Sin base de datos, el journal de la unidad es el registro: evento, actor
+/// `sub` si hay sesión, objetivo —fichero o unidad—, acción y resultado.
+/// Nunca contenido editado, secretos, credenciales ni email o grupos
+/// completos: el `sub` basta para saber quién, y lo demás no se apunta.
+pub(crate) fn registrar_accion(
+    identidad: Option<&SessionIdentity>,
+    accion: &str,
+    objetivo: &str,
+    resultado: &str,
+) {
+    tracing::info!(
+        evento = "accion",
+        actor = identidad.map(|i| i.sub.as_str()).unwrap_or("sin-sesion"),
+        accion,
+        objetivo,
+        resultado,
+        "acción registrada"
+    );
+}
 
 /// El prefijo bajo el que vive toda la API.
 ///

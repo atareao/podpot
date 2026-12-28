@@ -1,5 +1,11 @@
 # Unificar el error de persistencia
 
+> **Documento histórico.** SQLite se retiró entera en el PR 2 de la fase 0
+> (change OpenSpec `remove-sqlite`): ya no hay variante `Persistencia` ni
+> registro en base; crear, editar y borrar dependen del fichero y de la
+> recarga, y el registro de la operación va al journal. Lo de abajo describe
+> el estado anterior y se conserva como historia.
+
 ## Qué es
 
 Colapsa las dos variantes casi idénticas con las que `QuadletError` representaba el mismo desenlace —un fallo al escribir en SQLite— en **una sola**: `QuadletError::Persistencia`. Antes convivían `Persistencia` (creación) y `Registro` (edición/borrado) y ambas traducían al mismo código HTTP `internal` (`500`); la segunda era superficie duplicada sin valor de contrato, porque la causa real ya viaja en el campo `causa` y no se publica.
