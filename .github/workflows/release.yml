@@ -53,6 +53,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      # Guarda previa: licencia y versiones coherentes antes de bumpear.
+      # Si el escaparate está roto, no se etiqueta ni se publica nada.
+      - name: Check publication baseline
+        run: scripts/check-publication.sh
+
       # Bump según los conventional commits desde el último tag:
       #   * `BREAKING CHANGE` o `!:`  → major
       #   * `feat(...)`/`feat:`        → minor
@@ -75,7 +80,14 @@ jobs:
 
           if printf '%s\n' "${bodies}" | grep -qE 'BREAKING[ -]CHANGE' \
              || printf '%s\n' "${subjects}" | grep -qE '!:'; then
-            bump="major"
+            # Mientras la mayor sea 0, un rompiente sube minor: la 1.0 no se
+            # decide por la puerta de atrás en una release automática.
+            current="$(grep -m1 '^version' backend/Cargo.toml | sed -E 's/.*"([0-9]+)\..*/\1/')"
+            if [ "${current}" = "0" ]; then
+              bump="minor"
+            else
+              bump="major"
+            fi
           elif printf '%s\n' "${subjects}" | grep -qE 'feat(\([^)]*\))?!?:'; then
             bump="minor"
           else
@@ -85,8 +97,10 @@ jobs:
           echo "Bump decidido: ${bump}"
           echo "bump=${bump}" >> "$GITHUB_OUTPUT"
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust toolchain 1.97
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.97"
 
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
@@ -116,6 +130,22 @@ jobs:
           echo "Nueva versión: ${version}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+
+      # Guarda: el tag destino no puede existir ya, ni en local ni en el
+      # remoto. Si existe, se falla antes de etiquetar o publicar.
+      - name: Ensure target tag does not exist
+        run: |
+          set -euo pipefail
+          tag="${{ steps.version.outputs.tag }}"
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "::error::El tag ${tag} ya existe en local."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
+            echo "::error::El tag ${tag} ya existe en el remoto."
+            exit 1
+          fi
+          echo "Tag destino libre: ${tag}"
 
       - name: Install git-cliff
         uses: taiki-e/install-action@v2
