@@ -934,8 +934,12 @@ describe('acciones masivas por stack', () => {
 
     montar()
 
-    const imagen = await screen.findByLabelText('Imagen')
-    await waitFor(() => expect(imagen).toHaveValue('nginx:borrador'))
+    // Se espera al formulario de edición —su botón es Guardar—, no a la
+    // etiqueta Imagen: la del formulario de creación ya está en pantalla al
+    // montar, y capturar ese nodo dejaría la aserción mirando un campo
+    // desmontado en cuanto la vuelta abre la edición.
+    expect(await screen.findByRole('button', { name: 'Guardar' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Imagen')).toHaveValue('nginx:borrador')
     expect(
       await screen.findByText(/revisa el borrador y guarda de nuevo/i),
     ).toBeInTheDocument()
