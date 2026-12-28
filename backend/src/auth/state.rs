@@ -385,6 +385,9 @@ mod tests {
                 client_id: "podpot-panel".to_owned(),
                 client_secret: SecretString::new("secreto-de-cliente-distinguible".to_owned()),
                 redirect_url: "http://127.0.0.1:8080/api/v1/auth/callback".to_owned(),
+                allowed_users: vec!["usuario-distinguible-1".to_owned()],
+                allowed_groups: Vec::new(),
+                allowed_hosts: Vec::new(),
             },
             SecretString::new("secreto-de-firma-distinguible-000000000000000000".to_owned()),
         )

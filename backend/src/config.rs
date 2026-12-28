@@ -5,15 +5,21 @@
 //! variable de podpot: si sigue definida, el arranque falla nombrándola. La lectura entra
 //! por [`Config::from_source`], no por `std::env` directo, para que las pruebas
 //! fijen cada regla sin tocar el entorno del proceso.
+//!
+//! Aquí vive la **cerradura de exposición**: sin OIDC solo se arranca en
+//! loopback, con OIDC se exige lista permitida también en loopback, y fuera
+//! de loopback hacen falta además hosts permitidos, redirect HTTPS y los
+//! secretos montados como archivos. Si la configuración no es segura no hay
+//! [`Config`], y sin `Config` no se abre ningún listener.
 
 use std::fmt;
-use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use thiserror::Error;
 
-use crate::secret::SecretString;
+use crate::secret::{SecretString, leer_de_archivo};
 
 /// La variable con la dirección de escucha.
 pub const BIND_ADDRESS_VAR: &str = "BIND_ADDRESS";
@@ -91,18 +97,47 @@ pub const OIDC_ISSUER_URL_VAR: &str = "PODPOT_OIDC_ISSUER_URL";
 pub const OIDC_CLIENT_ID_VAR: &str = "PODPOT_OIDC_CLIENT_ID";
 
 /// La variable con el secreto del cliente OIDC. Nunca se publica: entra envuelta
-/// en un [`SecretString`].
+/// en un [`SecretString`]. Solo vale en loopback; fuera de loopback el secreto
+/// viaja montado como archivo en [`OIDC_CLIENT_SECRET_FILE_VAR`].
 pub const OIDC_CLIENT_SECRET_VAR: &str = "PODPOT_OIDC_CLIENT_SECRET";
 
+/// La variable con la ruta del secreto del cliente OIDC montado como archivo,
+/// por ejemplo desde un secreto de Podman. Es la única vía fuera de loopback.
+pub const OIDC_CLIENT_SECRET_FILE_VAR: &str = "PODPOT_OIDC_CLIENT_SECRET_FILE";
+
 /// La variable con la URL a la que el proveedor devuelve al usuario. Tiene un
-/// valor por defecto coherente con el bind local.
+/// valor por defecto coherente con el bind local; fuera de loopback es
+/// obligatoria y tiene que ser HTTPS con host permitido.
 pub const OIDC_REDIRECT_URL_VAR: &str = "PODPOT_OIDC_REDIRECT_URL";
 
 /// La variable con el secreto de firma de la sesión (`HS256`).
 ///
-/// Sólo se exige en modo `Oidc`: sin autenticación no hay sesión que firmar y una
-/// variable que no se usa no puede impedir el arranque.
+/// Sólo se exige en modo `Oidc` y solo vale en loopback; fuera de loopback el
+/// secreto viaja montado como archivo en [`SECRET_FILE_VAR`]. Definida sin
+/// OIDC completo es una cerradura a medias y no arranca.
 pub const SECRET_VAR: &str = "PODPOT_SECRET";
+
+/// La variable con la ruta del secreto de firma montado como archivo. Es la
+/// única vía fuera de loopback.
+pub const SECRET_FILE_VAR: &str = "PODPOT_SECRET_FILE";
+
+/// La variable con los usuarios permitidos, separados por comas.
+///
+/// Un usuario coincide por `sub` exacto o por email verificado; la aplicación
+/// a identidades llega con la lista permitida del flujo OIDC. Aquí la lista
+/// se exige no vacía —o esta o [`ALLOWED_GROUPS_VAR`]— y se parsea sin
+/// comodines ni entradas vacías.
+pub const ALLOWED_USERS_VAR: &str = "PODPOT_ALLOWED_USERS";
+
+/// La variable con los grupos permitidos, separados por comas.
+pub const ALLOWED_GROUPS_VAR: &str = "PODPOT_ALLOWED_GROUPS";
+
+/// La variable con los hosts públicos permitidos, separados por comas.
+///
+/// Cada entrada es `host` o `host:puerto`, sin esquema, ruta, credenciales ni
+/// comodines. Obligatoria fuera de loopback: el host del redirect tiene que
+/// estar en ella.
+pub const ALLOWED_HOSTS_VAR: &str = "PODPOT_ALLOWED_HOSTS";
 
 /// Longitud mínima, en bytes, del secreto de firma de la sesión.
 ///
@@ -178,12 +213,13 @@ impl fmt::Display for SystemdBackend {
     }
 }
 
-/// Configuración del proveedor OIDC.
+/// Configuración del proveedor OIDC, ya validada por la cerradura.
 ///
 /// Existe sólo cuando el modo es [`AuthMode::Oidc`]: es lo que el flujo de
 /// entrada necesita para descubrir el proveedor, redirigir al usuario, canjear
-/// el código y verificar el ID token.
-#[derive(Debug, Clone)]
+/// el código y verificar el ID token, más la lista permitida y los hosts que
+/// la cerradura exigió al arrancar.
+#[derive(Clone)]
 pub struct OidcSettings {
     /// Emisor (`issuer`) del proveedor: la base del descubrimiento y el `iss`
     /// que tiene que declarar el ID token.
@@ -196,14 +232,42 @@ pub struct OidcSettings {
     pub client_secret: SecretString,
     /// URL a la que el proveedor devuelve al usuario autenticado.
     pub redirect_url: String,
+    /// Usuarios permitidos, ya parseados y deduplicados.
+    ///
+    /// Nunca se publican enteros: el volcado de arranque y el `Debug` solo
+    /// cuentan cuántos hay.
+    pub allowed_users: Vec<String>,
+    /// Grupos permitidos, ya parseados y deduplicados.
+    pub allowed_groups: Vec<String>,
+    /// Hosts públicos permitidos, normalizados en minúsculas.
+    ///
+    /// Vacío solo en loopback, donde la variable es opcional; fuera de
+    /// loopback la cerradura exige al menos uno y el redirect casa con él.
+    pub allowed_hosts: Vec<String>,
+}
+
+impl fmt::Debug for OidcSettings {
+    /// Ni el secreto ni la lista permitida salen por `Debug`: conteos y hosts.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OidcSettings")
+            .field("issuer", &self.issuer)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &self.client_secret)
+            .field("redirect_url", &self.redirect_url)
+            .field("allowed_users", &self.allowed_users.len())
+            .field("allowed_groups", &self.allowed_groups.len())
+            .field("allowed_hosts", &self.allowed_hosts)
+            .finish()
+    }
 }
 
 /// Modo de autenticación efectivo.
 ///
-/// Son exactamente dos, y el defecto es [`AuthMode::Disabled`]: sin las tres
-/// variables del proveedor la aplicación arranca **como antes** —sin *gate*, con
-/// la superficie abierta—, que es el modo de desarrollo en loopback. Una
-/// definición parcial no cae aquí: es un error de arranque.
+/// Son exactamente dos. [`AuthMode::Disabled`] —sin *gate*, superficie
+/// abierta— solo existe en loopback y sin ninguna variable de autenticación:
+/// es el modo de desarrollo local. Fuera de loopback el único modo que
+/// arranca es [`AuthMode::Oidc`] con la cerradura completa, y una definición
+/// parcial o incoherente es un error de arranque.
 #[derive(Debug, Clone)]
 pub enum AuthMode {
     /// Autenticación OIDC encendida: la superficie de negocio va tras el *gate*.
@@ -284,6 +348,20 @@ pub enum ConfigError {
         var: &'static str,
     },
 
+    /// La configuración expondría el panel sin la cerradura completa.
+    ///
+    /// Es el fallo de la cerradura de exposición: bind fuera de loopback sin
+    /// OIDC, OIDC sin lista permitida, secreto por entorno fuera de loopback,
+    /// redirect inseguro o una cerradura a medias. Nombra la variable que hay
+    /// que tocar y la acción correctiva; nunca valores ni la lista permitida.
+    #[error("configuración insegura en `{var}`: {causa}")]
+    Insegura {
+        /// La variable que hay que corregir.
+        var: &'static str,
+        /// Qué falta o qué sobra, sin publicar valores.
+        causa: String,
+    },
+
     /// El secreto de firma está definido pero es más corto de lo que aguanta la
     /// firma de la sesión.
     ///
@@ -333,12 +411,11 @@ pub struct Config {
     /// Es `Disabled` salvo que estén las tres variables del proveedor: es lo que
     /// hace que la entrega sea retrocompatible y que el modo se lea en el tipo.
     pub auth: AuthMode,
-    /// El secreto de firma de la sesión (`PODPOT_SECRET`).
+    /// El secreto de firma de la sesión, ya resuelto de entorno o de archivo.
     ///
-    /// Es `Some` **sólo** en modo `Oidc`, donde es obligatorio; en `Disabled` no
-    /// hay sesión que firmar y una variable que no se usa no puede impedir el
-    /// arranque. Va envuelto en un [`SecretString`] para que no pueda salir por
-    /// `Debug` ni por el volcado de arranque.
+    /// Es `Some` **sólo** en modo `Oidc`, donde es obligatorio. Va envuelto en
+    /// un [`SecretString`] para que no pueda salir por `Debug` ni por el
+    /// volcado de arranque.
     pub secret: Option<SecretString>,
 }
 
@@ -363,14 +440,14 @@ impl Config {
             });
         }
 
-        let auth = auth_mode(&leer)?;
-        let secret = match &auth {
-            AuthMode::Oidc(_) => Some(secreto_de_firma(&leer)?),
-            AuthMode::Disabled => None,
-        };
+        // El bind se lee antes que la autenticación porque la cerradura se
+        // juzga contra él: lo que en loopback es desarrollo, fuera es
+        // exposición.
+        let bind_address = bind_address(&leer)?;
+        let (auth, secret) = autenticacion(&leer, bind_address.ip().is_loopback())?;
 
         Ok(Self {
-            bind_address: bind_address(&leer)?,
+            bind_address,
             log_filter: opcional(&leer, RUST_LOG_VAR)
                 .unwrap_or_else(|| DEFAULT_LOG_FILTER.to_owned()),
             systemd_backend: backend(&leer)?,
@@ -409,13 +486,28 @@ impl Config {
 
     /// Un volcado de la configuración para el registro de arranque.
     ///
-    /// No lleva ningún secreto —ni `PODPOT_SECRET` ni el `client_secret` del
-    /// proveedor—: los dos viven en un [`SecretString`], que los redacta, y aquí
-    /// ni siquiera se nombran. Del proveedor se publica el modo, nunca las claves.
+    /// No lleva ningún secreto —ni el de firma ni el `client_secret` del
+    /// proveedor— ni la lista permitida: de la cerradura se publican el modo,
+    /// los hosts y los conteos de usuarios y grupos, que es lo que el operador
+    /// necesita para ver que la configuración efectiva es la que escribió.
     pub fn describe(&self) -> String {
+        let cerradura = match &self.auth {
+            AuthMode::Oidc(settings) => format!(
+                " usuarios_permitidos={} grupos_permitidos={} hosts_permitidos={}",
+                settings.allowed_users.len(),
+                settings.allowed_groups.len(),
+                if settings.allowed_hosts.is_empty() {
+                    "ninguno".to_owned()
+                } else {
+                    settings.allowed_hosts.join(",")
+                }
+            ),
+            AuthMode::Disabled => String::new(),
+        };
+
         format!(
             "bind_address={} systemd={} log_filter={} panel={} quadlets={} podman_socket={} \
-             auth_mode={}",
+             auth_mode={}{cerradura}",
             self.bind_address,
             self.systemd_backend,
             self.log_filter,
@@ -466,63 +558,555 @@ fn opcional(leer: &impl Fn(&str) -> Option<String>, var: &'static str) -> Option
     }
 }
 
-/// El secreto de firma de la sesión: obligatorio y de longitud suficiente.
+/// La cerradura de exposición: modo de autenticación y secreto de firma,
+/// juzgados contra el bind.
 ///
-/// Son dos comprobaciones y no una porque son dos fallos distintos y con arreglos
-/// distintos: que falte la variable, y que lo que hay no aguante la firma. La
-/// longitud se cuenta sobre el valor **ya recortado** —el que
-/// [`presencia`] devuelve, que es el que acaba siendo la clave—, así que un
-/// secreto de espacios alrededor no se cuenta de más.
-fn secreto_de_firma(leer: &impl Fn(&str) -> Option<String>) -> Result<SecretString, ConfigError> {
-    let valor = obligatoria(leer, SECRET_VAR)?;
+/// Los desenlaces son exactamente dos modos y un error. Sin ninguna variable
+/// de autenticación y con bind loopback, [`AuthMode::Disabled`]: desarrollo
+/// local. Con el proveedor completo, lista permitida no vacía y —fuera de
+/// loopback— hosts, redirect HTTPS y secretos por archivo,
+/// [`AuthMode::Oidc`]. Todo lo demás no arranca: bind fuera de loopback sin
+/// OIDC, OIDC parcial o sin lista, secreto por entorno fuera de loopback, o
+/// una cerradura a medias —lista, hosts, redirect o secreto de sesión sin
+/// OIDC completo— que daría falsa sensación de protección si se ignorara.
+fn autenticacion(
+    leer: &impl Fn(&str) -> Option<String>,
+    loopback: bool,
+) -> Result<(AuthMode, Option<SecretString>), ConfigError> {
+    let issuer = opcional(leer, OIDC_ISSUER_URL_VAR);
+    let client_id = opcional(leer, OIDC_CLIENT_ID_VAR);
+    let secreto_cliente_entorno = presencia(leer, OIDC_CLIENT_SECRET_VAR);
+    let secreto_cliente_archivo = presencia(leer, OIDC_CLIENT_SECRET_FILE_VAR);
 
-    if valor.len() < MIN_SECRET_LEN {
+    let proveedor_definido = issuer.is_some()
+        || client_id.is_some()
+        || matches!(secreto_cliente_entorno, Presencia::Valor(_))
+        || matches!(secreto_cliente_archivo, Presencia::Valor(_));
+
+    if !proveedor_definido {
+        // Definida pero vacía tampoco se ignora: es un error de quien
+        // despliega, como el bind vacío.
+        for var in [
+            OIDC_ISSUER_URL_VAR,
+            OIDC_CLIENT_ID_VAR,
+            OIDC_CLIENT_SECRET_VAR,
+            OIDC_CLIENT_SECRET_FILE_VAR,
+            OIDC_REDIRECT_URL_VAR,
+            ALLOWED_USERS_VAR,
+            ALLOWED_GROUPS_VAR,
+            ALLOWED_HOSTS_VAR,
+            SECRET_VAR,
+            SECRET_FILE_VAR,
+        ] {
+            if matches!(presencia(leer, var), Presencia::Vacia) {
+                return Err(ConfigError::Empty { var });
+            }
+        }
+
+        // Una cerradura a medias no se ignora: quien escribió una lista, unos
+        // hosts o un secreto creía estar protegido.
+        for var in [
+            OIDC_REDIRECT_URL_VAR,
+            ALLOWED_USERS_VAR,
+            ALLOWED_GROUPS_VAR,
+            ALLOWED_HOSTS_VAR,
+            SECRET_VAR,
+            SECRET_FILE_VAR,
+        ] {
+            if !matches!(presencia(leer, var), Presencia::Ausente) {
+                return Err(ConfigError::Insegura {
+                    var,
+                    causa: "está definida sin OIDC completo: completa el proveedor o retira \
+                            la variable"
+                        .to_owned(),
+                });
+            }
+        }
+
+        if !loopback {
+            return Err(ConfigError::Insegura {
+                var: BIND_ADDRESS_VAR,
+                causa: format!(
+                    "escucha fuera de loopback sin autenticación: define {OIDC_ISSUER_URL_VAR}, \
+                     {OIDC_CLIENT_ID_VAR}, {OIDC_CLIENT_SECRET_FILE_VAR}, una lista permitida \
+                     ({ALLOWED_USERS_VAR} o {ALLOWED_GROUPS_VAR}), {ALLOWED_HOSTS_VAR}, \
+                     {OIDC_REDIRECT_URL_VAR} HTTPS y {SECRET_FILE_VAR}, o escucha solo en \
+                     loopback"
+                ),
+            });
+        }
+
+        return Ok((AuthMode::Disabled, None));
+    }
+
+    // Proveedor a medias: el mensaje nombra la variable que falta, nunca su
+    // valor. El secreto ausente nombra la variante que vale en este bind.
+    let Some(issuer) = issuer else {
+        return Err(ConfigError::IncompleteOidc {
+            var: OIDC_ISSUER_URL_VAR,
+        });
+    };
+    let Some(client_id) = client_id else {
+        return Err(ConfigError::IncompleteOidc {
+            var: OIDC_CLIENT_ID_VAR,
+        });
+    };
+
+    let client_secret = secreto(
+        secreto_cliente_entorno,
+        secreto_cliente_archivo,
+        OIDC_CLIENT_SECRET_VAR,
+        OIDC_CLIENT_SECRET_FILE_VAR,
+        loopback,
+    )?
+    .ok_or(ConfigError::IncompleteOidc {
+        var: if loopback {
+            OIDC_CLIENT_SECRET_VAR
+        } else {
+            OIDC_CLIENT_SECRET_FILE_VAR
+        },
+    })?;
+
+    let secret = secreto(
+        presencia(leer, SECRET_VAR),
+        presencia(leer, SECRET_FILE_VAR),
+        SECRET_VAR,
+        SECRET_FILE_VAR,
+        loopback,
+    )?
+    .ok_or(ConfigError::Missing {
+        var: if loopback {
+            SECRET_VAR
+        } else {
+            SECRET_FILE_VAR
+        },
+    })?;
+
+    // La longitud se cuenta sobre el valor ya resuelto —recortado por
+    // `presencia` o por la lectura del archivo—, que es el que acaba siendo
+    // la clave.
+    if secret.expose().len() < MIN_SECRET_LEN {
         return Err(ConfigError::ShortSecret {
-            var: SECRET_VAR,
+            var: if matches!(presencia(leer, SECRET_FILE_VAR), Presencia::Valor(_)) {
+                SECRET_FILE_VAR
+            } else {
+                SECRET_VAR
+            },
             minimo: MIN_SECRET_LEN,
         });
     }
 
-    Ok(SecretString::new(valor))
-}
+    let allowed_users = lista_permitida(leer, ALLOWED_USERS_VAR)?;
+    let allowed_groups = lista_permitida(leer, ALLOWED_GROUPS_VAR)?;
 
-/// Deduce el modo de autenticación de la presencia de las variables del proveedor.
-///
-/// Los desenlaces son exactamente tres: las **tres** variables del proveedor
-/// presentes dan [`AuthMode::Oidc`] —y `PODPOT_OIDC_REDIRECT_URL` es opcional,
-/// con defecto—; ninguna da [`AuthMode::Disabled`]; y una configuración a medias
-/// es un error que nombra la variable que falta. No hay un cuarto desenlace
-/// —degradar a `Disabled`—: dejaría el panel abierto sin que nadie se entere, que
-/// es justo lo que la autenticación existe para evitar.
-fn auth_mode(leer: &impl Fn(&str) -> Option<String>) -> Result<AuthMode, ConfigError> {
-    let issuer = opcional(leer, OIDC_ISSUER_URL_VAR);
-    let client_id = opcional(leer, OIDC_CLIENT_ID_VAR);
-    let client_secret = opcional(leer, OIDC_CLIENT_SECRET_VAR);
+    if allowed_users.is_empty() && allowed_groups.is_empty() {
+        return Err(ConfigError::Insegura {
+            var: ALLOWED_USERS_VAR,
+            causa: format!(
+                "OIDC exige una lista permitida no vacía: define {ALLOWED_USERS_VAR} o \
+                 {ALLOWED_GROUPS_VAR} con los usuarios o grupos que pueden entrar"
+            ),
+        });
+    }
 
-    match (issuer, client_id, client_secret) {
-        (Some(issuer), Some(client_id), Some(client_secret)) => Ok(AuthMode::Oidc(OidcSettings {
+    let allowed_hosts = hosts_permitidos(leer)?;
+
+    if !loopback && allowed_hosts.is_empty() {
+        return Err(ConfigError::Insegura {
+            var: ALLOWED_HOSTS_VAR,
+            causa: "es obligatoria fuera de loopback: declara los hosts públicos del panel"
+                .to_owned(),
+        });
+    }
+
+    validar_issuer(&issuer)?;
+
+    let redirect_url = match presencia(leer, OIDC_REDIRECT_URL_VAR) {
+        Presencia::Valor(valor) => valor,
+        Presencia::Vacia => {
+            return Err(ConfigError::Empty {
+                var: OIDC_REDIRECT_URL_VAR,
+            });
+        }
+        Presencia::Ausente if loopback => DEFAULT_OIDC_REDIRECT_URL.to_owned(),
+        Presencia::Ausente => {
+            return Err(ConfigError::Missing {
+                var: OIDC_REDIRECT_URL_VAR,
+            });
+        }
+    };
+    validar_redirect(&redirect_url, loopback, &allowed_hosts)?;
+
+    Ok((
+        AuthMode::Oidc(OidcSettings {
             issuer,
             client_id,
-            client_secret: SecretString::new(client_secret),
-            redirect_url: opcional(leer, OIDC_REDIRECT_URL_VAR)
-                .unwrap_or_else(|| DEFAULT_OIDC_REDIRECT_URL.to_owned()),
-        })),
-        (None, None, None) => Ok(AuthMode::Disabled),
-        (issuer, client_id, _) => {
-            // El mensaje nombra la variable que falta, nunca su valor: quien
-            // arranca el proceso tiene que poder ir a arreglar el entorno sin que
-            // el registro publique lo que llevaba dentro.
-            let var = if issuer.is_none() {
-                OIDC_ISSUER_URL_VAR
-            } else if client_id.is_none() {
-                OIDC_CLIENT_ID_VAR
-            } else {
-                OIDC_CLIENT_SECRET_VAR
-            };
+            client_secret,
+            redirect_url,
+            allowed_users,
+            allowed_groups,
+            allowed_hosts,
+        }),
+        Some(secret),
+    ))
+}
 
-            Err(ConfigError::IncompleteOidc { var })
+/// Resuelve un secreto de su variable de entorno o de su archivo.
+///
+/// `None` solo si ninguna de las dos está definida: quien llama decide qué
+/// variable nombrar como ausente. Definidas a la vez —aunque una
+/// esté vacía— es conflicto, y por entorno fuera de loopback es exposición:
+/// el entorno de un contenedor se lee en `podman inspect`, el archivo montado
+/// no.
+fn secreto(
+    entorno: Presencia,
+    archivo: Presencia,
+    var_entorno: &'static str,
+    var_archivo: &'static str,
+    loopback: bool,
+) -> Result<Option<SecretString>, ConfigError> {
+    match (entorno, archivo) {
+        (Presencia::Ausente, Presencia::Ausente) => Ok(None),
+        (Presencia::Ausente, Presencia::Vacia) => Err(ConfigError::Empty { var: var_archivo }),
+        (Presencia::Vacia, Presencia::Ausente) => Err(ConfigError::Empty { var: var_entorno }),
+        (Presencia::Valor(_), Presencia::Valor(_))
+        | (Presencia::Valor(_), Presencia::Vacia)
+        | (Presencia::Vacia, Presencia::Valor(_))
+        | (Presencia::Vacia, Presencia::Vacia) => Err(ConfigError::Insegura {
+            var: var_archivo,
+            causa: format!("está definida a la vez que {var_entorno}: deja solo una de las dos"),
+        }),
+        (Presencia::Valor(valor), Presencia::Ausente) => {
+            if loopback {
+                Ok(Some(SecretString::new(valor)))
+            } else {
+                Err(ConfigError::Insegura {
+                    var: var_entorno,
+                    causa: format!(
+                        "un secreto por entorno no vale fuera de loopback: móntalo como \
+                         archivo y declara {var_archivo}"
+                    ),
+                })
+            }
+        }
+        (Presencia::Ausente, Presencia::Valor(ruta)) => leer_de_archivo(Path::new(&ruta))
+            .map(Some)
+            .map_err(|error| ConfigError::Invalid {
+                var: var_archivo,
+                causa: error.to_string(),
+            }),
+    }
+}
+
+/// Una lista permitida: separada por comas, sin vacíos ni comodín, deduplicada.
+///
+/// El error nombra la variable y nunca el contenido: la lista dice quién
+/// puede entrar, y eso no va al registro.
+fn lista_permitida(
+    leer: &impl Fn(&str) -> Option<String>,
+    var: &'static str,
+) -> Result<Vec<String>, ConfigError> {
+    let valor = match presencia(leer, var) {
+        Presencia::Ausente => return Ok(Vec::new()),
+        Presencia::Vacia => return Err(ConfigError::Empty { var }),
+        Presencia::Valor(valor) => valor,
+    };
+
+    let mut lista: Vec<String> = Vec::new();
+
+    for entrada in valor.split(',') {
+        let entrada = entrada.trim();
+
+        if entrada.is_empty() {
+            return Err(ConfigError::Invalid {
+                var,
+                causa: "contiene una entrada vacía".to_owned(),
+            });
+        }
+
+        if entrada == "*" {
+            return Err(ConfigError::Invalid {
+                var,
+                causa: "el comodín `*` permitiría entrar a todo el mundo".to_owned(),
+            });
+        }
+
+        if !lista.iter().any(|previa| previa == entrada) {
+            lista.push(entrada.to_owned());
         }
     }
+
+    Ok(lista)
+}
+
+/// Los hosts permitidos: `host` o `host:puerto`, normalizados y deduplicados.
+fn hosts_permitidos(leer: &impl Fn(&str) -> Option<String>) -> Result<Vec<String>, ConfigError> {
+    let valor = match presencia(leer, ALLOWED_HOSTS_VAR) {
+        Presencia::Ausente => return Ok(Vec::new()),
+        Presencia::Vacia => {
+            return Err(ConfigError::Empty {
+                var: ALLOWED_HOSTS_VAR,
+            });
+        }
+        Presencia::Valor(valor) => valor,
+    };
+
+    let mut hosts: Vec<String> = Vec::new();
+
+    for entrada in valor.split(',') {
+        let entrada = entrada.trim();
+
+        if entrada.is_empty() {
+            return Err(ConfigError::Invalid {
+                var: ALLOWED_HOSTS_VAR,
+                causa: "contiene una entrada vacía".to_owned(),
+            });
+        }
+
+        let Some(normalizado) = normalizar_host(entrada) else {
+            return Err(ConfigError::Invalid {
+                var: ALLOWED_HOSTS_VAR,
+                causa: "cada entrada tiene que ser `host` o `host:puerto`, sin esquema, \
+                        ruta, credenciales ni comodines"
+                    .to_owned(),
+            });
+        };
+
+        if !hosts.contains(&normalizado) {
+            hosts.push(normalizado);
+        }
+    }
+
+    Ok(hosts)
+}
+
+/// Normaliza un `host` o `host:puerto` a minúsculas, o `None` si no lo es.
+///
+/// IPv6 va entre corchetes —`[::1]`, `[::1]:8080`— y se canoniza; un nombre
+/// con punto final se queda sin él. El puerto, si viene, es 1–65535.
+fn normalizar_host(entrada: &str) -> Option<String> {
+    let (host, puerto) = partir_host_puerto(entrada)?;
+    let puerto = match puerto {
+        Some(puerto) => format!(":{puerto}"),
+        None => String::new(),
+    };
+
+    Some(format!("{host}{puerto}"))
+}
+
+/// Parte un `host` o `host:puerto` ya validado en host normalizado y puerto.
+///
+/// El host IPv6 vuelve entre corchetes, como se escribe en una URL y en una
+/// cabecera `Host`; el nombre vuelve en minúsculas y sin punto final.
+fn partir_host_puerto(entrada: &str) -> Option<(String, Option<u16>)> {
+    if entrada.is_empty()
+        || entrada.contains(['/', '@', '*', '%', ' ', '\t'])
+        || entrada.contains("://")
+    {
+        return None;
+    }
+
+    if let Some(resto) = entrada.strip_prefix('[') {
+        let (ip, resto) = resto.split_once(']')?;
+        let ip: std::net::Ipv6Addr = ip.parse().ok()?;
+        let puerto = match resto {
+            "" => None,
+            _ => Some(puerto_valido(resto.strip_prefix(':')?)?),
+        };
+
+        return Some((format!("[{ip}]"), puerto));
+    }
+
+    let (host, puerto) = match entrada.rsplit_once(':') {
+        Some((host, puerto)) if !host.contains(':') => (host, Some(puerto_valido(puerto)?)),
+        Some(_) => return None,
+        None => (entrada, None),
+    };
+
+    let host = host.strip_suffix('.').unwrap_or(host).to_lowercase();
+
+    if host.is_empty()
+        || host.starts_with(['.', '-'])
+        || host.ends_with(['.', '-'])
+        || host.contains("..")
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+    {
+        return None;
+    }
+
+    // Lo que parece una IPv4 tiene que serlo: `999.1.1.1` no es un nombre.
+    if host.chars().all(|c| c.is_ascii_digit() || c == '.')
+        && host.parse::<std::net::Ipv4Addr>().is_err()
+    {
+        return None;
+    }
+
+    Some((host, puerto))
+}
+
+/// Un puerto escrito a mano: dígitos y dentro de 1–65535.
+fn puerto_valido(texto: &str) -> Option<u16> {
+    if texto.is_empty() || !texto.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+
+    texto.parse::<u16>().ok().filter(|puerto| *puerto != 0)
+}
+
+/// Las partes de una URL que la cerradura juzga.
+struct UrlValidada {
+    /// `http` o `https`, en minúsculas.
+    esquema: String,
+    /// Host normalizado como en [`partir_host_puerto`]: IPv6 entre corchetes.
+    host: String,
+    /// Puerto explícito, si la URL lo trae.
+    puerto: Option<u16>,
+    /// Si la URL lleva query (`?`): el issuer no puede, el redirect sí.
+    con_query: bool,
+}
+
+impl UrlValidada {
+    /// El puerto efectivo: el explícito o el por defecto del esquema.
+    fn puerto_efectivo(&self) -> u16 {
+        self.puerto
+            .unwrap_or(if self.esquema == "https" { 443 } else { 80 })
+    }
+
+    /// Si el host es loopback: IP loopback o `localhost`.
+    ///
+    /// `localhost` solo cuenta aquí, para las excepciones HTTP de desarrollo
+    /// de issuer y redirect; el bind sigue exigiendo IP loopback.
+    fn host_es_loopback(&self) -> bool {
+        let sin_corchetes = self
+            .host
+            .strip_prefix('[')
+            .and_then(|resto| resto.strip_suffix(']'))
+            .unwrap_or(&self.host);
+
+        sin_corchetes == "localhost"
+            || sin_corchetes
+                .parse::<IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    }
+}
+
+/// Parsea una URL absoluta sin credenciales ni fragmento, a mano.
+///
+/// Sin dependencia nueva: la cerradura solo necesita esquema, host y puerto,
+/// y todo lo demás —ruta, query— se deja pasar tal cual al flujo OIDC.
+fn parsear_url(valor: &str, var: &'static str) -> Result<UrlValidada, ConfigError> {
+    let invalida = |causa: &str| ConfigError::Invalid {
+        var,
+        causa: causa.to_owned(),
+    };
+
+    if valor.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(invalida("no es una URL válida"));
+    }
+
+    if valor.contains('#') {
+        return Err(invalida(
+            "una URL de autenticación no puede llevar fragmento",
+        ));
+    }
+
+    let Some((esquema, resto)) = valor.split_once("://") else {
+        return Err(invalida("tiene que ser una URL absoluta con esquema"));
+    };
+    let esquema = esquema.to_lowercase();
+
+    if esquema != "http" && esquema != "https" {
+        return Err(invalida("el esquema tiene que ser `http` o `https`"));
+    }
+
+    let (autoridad, camino) = match resto.find(['/', '?']) {
+        Some(corte) => resto.split_at(corte),
+        None => (resto, ""),
+    };
+
+    if autoridad.contains('@') {
+        return Err(invalida(
+            "una URL de autenticación no puede llevar credenciales",
+        ));
+    }
+
+    let Some((host, puerto)) = partir_host_puerto(autoridad) else {
+        return Err(invalida("el host de la URL no es válido"));
+    };
+
+    Ok(UrlValidada {
+        esquema,
+        host,
+        puerto,
+        con_query: camino.contains('?'),
+    })
+}
+
+/// El issuer: HTTPS, salvo host loopback de prueba.
+fn validar_issuer(issuer: &str) -> Result<(), ConfigError> {
+    let url = parsear_url(issuer, OIDC_ISSUER_URL_VAR)?;
+
+    if url.con_query {
+        return Err(ConfigError::Invalid {
+            var: OIDC_ISSUER_URL_VAR,
+            causa: "el issuer no puede llevar query".to_owned(),
+        });
+    }
+
+    if url.esquema != "https" && !url.host_es_loopback() {
+        return Err(ConfigError::Insegura {
+            var: OIDC_ISSUER_URL_VAR,
+            causa: "el issuer tiene que ser HTTPS, salvo un host loopback de prueba".to_owned(),
+        });
+    }
+
+    Ok(())
+}
+
+/// El redirect: HTTPS con host permitido, salvo HTTP loopback en desarrollo.
+fn validar_redirect(
+    redirect: &str,
+    loopback: bool,
+    allowed_hosts: &[String],
+) -> Result<(), ConfigError> {
+    let url = parsear_url(redirect, OIDC_REDIRECT_URL_VAR)?;
+
+    if url.esquema != "https" && !(loopback && url.host_es_loopback()) {
+        return Err(ConfigError::Insegura {
+            var: OIDC_REDIRECT_URL_VAR,
+            causa: "el redirect tiene que ser HTTPS, salvo HTTP con host loopback y bind \
+                    loopback"
+                .to_owned(),
+        });
+    }
+
+    // Un redirect loopback no necesita estar en la lista: es el retorno de
+    // desarrollo. Cualquier otro host sí, cuando hay lista que contrastar
+    // —fuera de loopback siempre la hay—.
+    if !url.host_es_loopback()
+        && !allowed_hosts.is_empty()
+        && !allowed_hosts.iter().any(|permitido| {
+            partir_host_puerto(permitido).is_some_and(|(host, puerto)| {
+                host == url.host
+                    && puerto.map_or(
+                        url.puerto_efectivo() == if url.esquema == "https" { 443 } else { 80 },
+                        |puerto| puerto == url.puerto_efectivo(),
+                    )
+            })
+        })
+    {
+        return Err(ConfigError::Insegura {
+            var: OIDC_REDIRECT_URL_VAR,
+            causa: format!(
+                "el host del redirect no está en {ALLOWED_HOSTS_VAR}: declara el host \
+                 público del panel"
+            ),
+        });
+    }
+
+    Ok(())
 }
 
 /// La dirección de escucha: el defecto, o la que pida la variable.
@@ -1105,6 +1689,7 @@ mod tests {
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
         ]))
         .expect("las tres variables del proveedor más el secreto son configuración válida");
 
@@ -1151,6 +1736,7 @@ mod tests {
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
         ]))
         .expect_err("una configuración OIDC a medias no puede arrancar");
 
@@ -1170,6 +1756,7 @@ mod tests {
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
         ]))
         .expect_err("una configuración OIDC a medias no puede arrancar");
 
@@ -1185,6 +1772,7 @@ mod tests {
             ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
         ]))
         .expect_err("una configuración OIDC a medias no puede arrancar");
 
@@ -1205,6 +1793,7 @@ mod tests {
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
         ]))
         .expect("la configuración OIDC sin redirect es válida");
 
@@ -1232,6 +1821,7 @@ mod tests {
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_OIDC_REDIRECT_URL", OIDC_REDIRECT_HTTPS),
             ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
         ]))
         .expect("la configuración OIDC con redirect es válida");
 
@@ -1334,6 +1924,7 @@ mod tests {
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", &justo),
+            ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
         ]))
         .expect("un secreto justo en el mínimo tiene que arrancar");
 
@@ -1352,6 +1943,7 @@ mod tests {
             ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
             ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
             ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
         ]))
         .expect("la configuración OIDC es válida");
 
@@ -1367,5 +1959,478 @@ mod tests {
                 "el volcado no puede publicar ningún secreto: {volcado}"
             );
         }
+        assert!(
+            volcado.contains("usuarios_permitidos=1"),
+            "el volcado tiene que contar la lista permitida: {volcado}"
+        );
+        assert!(
+            !volcado.contains("operador-distinguible@example.test"),
+            "el volcado no puede publicar la lista permitida: {volcado}"
+        );
+    }
+    /// Pares de un OIDC completo en loopback, con `extra` mandando: la fuente
+    /// se queda con la primera coincidencia, así que `extra` pisa la base.
+    fn oidc_completo<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+        extra
+            .iter()
+            .copied()
+            .chain([
+                ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
+                ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+                ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+                ("PODPOT_SECRET", SECRETO),
+                ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
+            ])
+            .collect()
+    }
+
+    /// Archivos de secreto de prueba: cliente y firma, con salto final.
+    fn archivos_de_secreto() -> (tempfile::TempDir, String, String) {
+        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
+        let cliente = dir.path().join("client-secret");
+        let firma = dir.path().join("secret");
+        std::fs::write(&cliente, format!("{OIDC_CLIENT_SECRET}\n"))
+            .expect("el secreto del cliente se escribe");
+        std::fs::write(&firma, format!("{SECRETO}\n")).expect("el secreto de firma se escribe");
+
+        (
+            dir,
+            cliente.to_string_lossy().into_owned(),
+            firma.to_string_lossy().into_owned(),
+        )
+    }
+
+    /// Escenario «Fuera de loopback sin OIDC»: `0.0.0.0`, `::`, LAN y VPN no
+    /// arrancan sin autenticación; `127.0.0.2` y `::1` sí, en `disabled`.
+    #[test]
+    fn fuera_de_loopback_sin_oidc_no_arranca() {
+        for bind in [
+            "0.0.0.0:8080",
+            "[::]:8080",
+            "192.168.1.10:8080",
+            "100.64.0.1:8080",
+        ] {
+            let error = Config::from_source(fuente(&[("BIND_ADDRESS", bind)]))
+                .expect_err("fuera de loopback sin OIDC no puede arrancar");
+
+            assert!(
+                matches!(
+                    error,
+                    ConfigError::Insegura {
+                        var: "BIND_ADDRESS",
+                        ..
+                    }
+                ),
+                "se esperaba la cerradura nombrando BIND_ADDRESS para {bind}: {error}"
+            );
+        }
+
+        for bind in ["127.0.0.2:8080", "[::1]:8080"] {
+            let config = Config::from_source(fuente(&[("BIND_ADDRESS", bind)]))
+                .expect("loopback sin OIDC es desarrollo local");
+
+            assert!(
+                matches!(config.auth, AuthMode::Disabled),
+                "en loopback sin OIDC el modo tiene que ser disabled"
+            );
+        }
+    }
+
+    /// Escenario «OIDC sin lista permitida»: también en loopback, encender
+    /// OIDC sin lista no significa que entre cualquiera. Con grupos, con
+    /// ambas y con duplicados deduplicados sí arranca.
+    #[test]
+    fn oidc_sin_lista_permitida_no_arranca_ni_en_loopback() {
+        let sin_lista: Vec<(&str, &str)> = oidc_completo(&[])
+            .into_iter()
+            .filter(|(clave, _)| *clave != "PODPOT_ALLOWED_USERS")
+            .collect();
+        let error = Config::from_source(fuente(&sin_lista))
+            .expect_err("OIDC sin lista permitida no puede arrancar");
+
+        assert!(
+            matches!(
+                error,
+                ConfigError::Insegura {
+                    var: "PODPOT_ALLOWED_USERS",
+                    ..
+                }
+            ),
+            "se esperaba la cerradura nombrando la lista: {error}"
+        );
+
+        let error = Config::from_source(fuente(&oidc_completo(&[("PODPOT_ALLOWED_USERS", "")])))
+            .expect_err("una lista vacía definida es error, no ausencia");
+        assert!(matches!(
+            error,
+            ConfigError::Empty {
+                var: "PODPOT_ALLOWED_USERS"
+            }
+        ));
+
+        let solo_grupos: Vec<(&str, &str)> =
+            oidc_completo(&[("PODPOT_ALLOWED_GROUPS", "operadores")])
+                .into_iter()
+                .filter(|(clave, _)| *clave != "PODPOT_ALLOWED_USERS")
+                .collect();
+        Config::from_source(fuente(&solo_grupos))
+            .expect("con solo grupos la lista permitida está completa");
+
+        let config = Config::from_source(fuente(&oidc_completo(&[(
+            "PODPOT_ALLOWED_GROUPS",
+            "operadores, operadores ,lectores",
+        )])))
+        .expect("con usuarios y grupos la configuración es válida");
+
+        let AuthMode::Oidc(settings) = &config.auth else {
+            panic!("OIDC completo tiene que encender la autenticación");
+        };
+        assert_eq!(
+            settings.allowed_groups,
+            vec!["operadores".to_owned(), "lectores".to_owned()],
+            "los duplicados se deduplican y los espacios se recortan"
+        );
+    }
+
+    /// Escenario «Lista con comodín o entrada vacía»: error que nombra la
+    /// variable sin publicar la lista.
+    #[test]
+    fn una_lista_permitida_con_comodin_o_vacios_no_arranca() {
+        for lista in ["*", "operador-distinguible@example.test,,otro", ","] {
+            let error =
+                Config::from_source(fuente(&oidc_completo(&[("PODPOT_ALLOWED_USERS", lista)])))
+                    .expect_err("una lista con comodín o vacíos no puede arrancar");
+
+            assert!(
+                matches!(
+                    error,
+                    ConfigError::Invalid {
+                        var: "PODPOT_ALLOWED_USERS",
+                        ..
+                    }
+                ),
+                "se esperaba un error nombrando la lista: {error}"
+            );
+            assert!(
+                !error.to_string().contains("operador-distinguible"),
+                "el error no puede publicar la lista: {error}"
+            );
+        }
+    }
+
+    /// Escenario «Cerradura a medias sin OIDC»: lista, hosts, redirect o
+    /// secreto sin proveedor no se ignoran en silencio.
+    #[test]
+    fn una_cerradura_a_medias_sin_oidc_no_arranca() {
+        for (var, valor) in [
+            ("PODPOT_ALLOWED_USERS", "operador@example.test"),
+            ("PODPOT_ALLOWED_GROUPS", "operadores"),
+            ("PODPOT_ALLOWED_HOSTS", "podpot.example.test"),
+            ("PODPOT_OIDC_REDIRECT_URL", OIDC_REDIRECT_HTTPS),
+            ("PODPOT_SECRET", SECRETO),
+            ("PODPOT_SECRET_FILE", "/run/secrets/podpot"),
+        ] {
+            let error = Config::from_source(fuente(&[(var, valor)]))
+                .expect_err("una cerradura a medias no puede arrancar");
+
+            assert!(
+                error.to_string().contains(var),
+                "el error tiene que nombrar {var}: {error}"
+            );
+            assert!(
+                !error.to_string().contains(SECRETO),
+                "el error no puede publicar el secreto: {error}"
+            );
+        }
+    }
+
+    /// Escenario «Fuera de loopback con la cerradura completa»: bind abierto,
+    /// OIDC con lista, hosts, redirect HTTPS permitido y secretos por
+    /// archivo arranca en modo `oidc`.
+    #[test]
+    fn fuera_de_loopback_con_la_cerradura_completa_arranca() {
+        let (_dir, cliente, firma) = archivos_de_secreto();
+        let config = Config::from_source(fuente(&[
+            ("BIND_ADDRESS", "0.0.0.0:8080"),
+            ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
+            ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+            ("PODPOT_OIDC_CLIENT_SECRET_FILE", &cliente),
+            ("PODPOT_OIDC_REDIRECT_URL", OIDC_REDIRECT_HTTPS),
+            ("PODPOT_SECRET_FILE", &firma),
+            ("PODPOT_ALLOWED_USERS", "operador-distinguible@example.test"),
+            ("PODPOT_ALLOWED_HOSTS", "Podpot.Example.Test"),
+        ]))
+        .expect("la cerradura completa fuera de loopback tiene que arrancar");
+
+        let AuthMode::Oidc(settings) = &config.auth else {
+            panic!("OIDC completo tiene que encender la autenticación");
+        };
+        assert_eq!(settings.client_secret.expose(), OIDC_CLIENT_SECRET);
+        assert_eq!(
+            settings.allowed_hosts,
+            vec!["podpot.example.test".to_owned()],
+            "los hosts se normalizan en minúsculas"
+        );
+        assert_eq!(
+            config.secret.as_ref().map(|secreto| secreto.expose()),
+            Some(SECRETO)
+        );
+        assert!(
+            config
+                .describe()
+                .contains("hosts_permitidos=podpot.example.test"),
+            "el volcado tiene que publicar los hosts: {}",
+            config.describe()
+        );
+    }
+
+    /// Escenario «Secreto por entorno fuera de loopback»: ni el del cliente
+    /// ni el de firma valen por entorno; y entorno más archivo es conflicto.
+    #[test]
+    fn un_secreto_por_entorno_fuera_de_loopback_no_arranca() {
+        let (_dir, cliente, firma) = archivos_de_secreto();
+        let base: Vec<(&str, &str)> = vec![
+            ("BIND_ADDRESS", "0.0.0.0:8080"),
+            ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
+            ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+            ("PODPOT_OIDC_REDIRECT_URL", OIDC_REDIRECT_HTTPS),
+            ("PODPOT_ALLOWED_USERS", "operador@example.test"),
+            ("PODPOT_ALLOWED_HOSTS", "podpot.example.test"),
+        ];
+
+        let mut pares = base.clone();
+        pares.extend([
+            ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+            ("PODPOT_SECRET_FILE", firma.as_str()),
+        ]);
+        let error = Config::from_source(fuente(&pares))
+            .expect_err("el secreto del cliente por entorno no vale fuera de loopback");
+        assert!(
+            matches!(
+                error,
+                ConfigError::Insegura {
+                    var: "PODPOT_OIDC_CLIENT_SECRET",
+                    ..
+                }
+            ),
+            "se esperaba la cerradura nombrando el secreto del cliente: {error}"
+        );
+        assert!(
+            !error.to_string().contains(OIDC_CLIENT_SECRET),
+            "el error no puede publicar el secreto: {error}"
+        );
+
+        let mut pares = base.clone();
+        pares.extend([
+            ("PODPOT_OIDC_CLIENT_SECRET_FILE", cliente.as_str()),
+            ("PODPOT_SECRET", SECRETO),
+        ]);
+        let error = Config::from_source(fuente(&pares))
+            .expect_err("el secreto de firma por entorno no vale fuera de loopback");
+        assert!(
+            matches!(
+                error,
+                ConfigError::Insegura {
+                    var: "PODPOT_SECRET",
+                    ..
+                }
+            ),
+            "se esperaba la cerradura nombrando el secreto de firma: {error}"
+        );
+
+        let mut pares = base;
+        pares.extend([
+            ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+            ("PODPOT_OIDC_CLIENT_SECRET_FILE", cliente.as_str()),
+            ("PODPOT_SECRET_FILE", firma.as_str()),
+        ]);
+        let error = Config::from_source(fuente(&pares))
+            .expect_err("entorno y archivo a la vez es conflicto");
+        assert!(
+            error.to_string().contains("PODPOT_OIDC_CLIENT_SECRET_FILE"),
+            "el error tiene que nombrar el conflicto: {error}"
+        );
+    }
+
+    /// Escenario «Archivo de secreto inválido»: ausente o vacío nombra la
+    /// variable `_FILE` sin publicar la ruta; firma corta por archivo nombra
+    /// `PODPOT_SECRET_FILE`.
+    #[test]
+    fn un_archivo_de_secreto_invalido_no_arranca() {
+        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
+        let vacio = dir.path().join("vacio");
+        std::fs::write(&vacio, "\n").expect("el archivo vacío se escribe");
+        let vacio = vacio.to_string_lossy().into_owned();
+        let ausente = dir.path().join("no-existe").to_string_lossy().into_owned();
+
+        for ruta in [&ausente, &vacio] {
+            let pares: Vec<(&str, &str)> =
+                oidc_completo(&[("PODPOT_OIDC_CLIENT_SECRET_FILE", ruta)])
+                    .into_iter()
+                    .filter(|(clave, _)| *clave != "PODPOT_OIDC_CLIENT_SECRET")
+                    .collect();
+            let error = Config::from_source(fuente(&pares))
+                .expect_err("un archivo de secreto inválido no puede arrancar");
+
+            assert!(
+                error.to_string().contains("PODPOT_OIDC_CLIENT_SECRET_FILE"),
+                "el error tiene que nombrar la variable _FILE: {error}"
+            );
+            assert!(
+                !error.to_string().contains(ruta.as_str()),
+                "el error no puede publicar la ruta: {error}"
+            );
+        }
+
+        let corto = dir.path().join("corto");
+        std::fs::write(&corto, "corto\n").expect("el archivo corto se escribe");
+        let corto = corto.to_string_lossy().into_owned();
+        let pares: Vec<(&str, &str)> = oidc_completo(&[("PODPOT_SECRET_FILE", &corto)])
+            .into_iter()
+            .filter(|(clave, _)| *clave != "PODPOT_SECRET")
+            .collect();
+        let error = Config::from_source(fuente(&pares))
+            .expect_err("una firma corta por archivo no puede arrancar");
+
+        assert_eq!(
+            error,
+            ConfigError::ShortSecret {
+                var: "PODPOT_SECRET_FILE",
+                minimo: MIN_SECRET_LEN
+            }
+        );
+    }
+
+    /// Escenarios de hosts y redirect fuera de loopback: sin hosts, host
+    /// malformado, redirect ausente, HTTP o con host no permitido no
+    /// arrancan; con puerto explícito permitido sí.
+    #[test]
+    fn fuera_de_loopback_hosts_y_redirect_se_exigen() {
+        let (_dir, cliente, firma) = archivos_de_secreto();
+        let base: Vec<(&str, &str)> = vec![
+            ("BIND_ADDRESS", "0.0.0.0:8080"),
+            ("PODPOT_OIDC_ISSUER_URL", OIDC_ISSUER),
+            ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+            ("PODPOT_OIDC_CLIENT_SECRET_FILE", cliente.as_str()),
+            ("PODPOT_SECRET_FILE", firma.as_str()),
+            ("PODPOT_ALLOWED_USERS", "operador@example.test"),
+        ];
+        let con = |extra: &[(&str, &str)]| {
+            let mut pares: Vec<(&str, &str)> = extra.to_vec();
+            pares.extend(base.iter().copied());
+            Config::from_source(fuente(&pares))
+        };
+
+        let error = con(&[("PODPOT_OIDC_REDIRECT_URL", OIDC_REDIRECT_HTTPS)])
+            .expect_err("sin hosts permitidos no arranca fuera de loopback");
+        assert!(
+            error.to_string().contains("PODPOT_ALLOWED_HOSTS"),
+            "el error tiene que nombrar los hosts: {error}"
+        );
+
+        for host in [
+            "https://podpot.example.test",
+            "podpot.example.test/ruta",
+            "*.example.test",
+            "podpot.example.test:0",
+            "podpot.example.test:no-es-puerto",
+            "usuario@podpot.example.test",
+        ] {
+            let error = con(&[
+                ("PODPOT_OIDC_REDIRECT_URL", OIDC_REDIRECT_HTTPS),
+                ("PODPOT_ALLOWED_HOSTS", host),
+            ])
+            .expect_err("un host permitido malformado no puede arrancar");
+
+            assert!(
+                matches!(
+                    error,
+                    ConfigError::Invalid {
+                        var: "PODPOT_ALLOWED_HOSTS",
+                        ..
+                    }
+                ),
+                "se esperaba un error nombrando los hosts para {host}: {error}"
+            );
+        }
+
+        let error = con(&[("PODPOT_ALLOWED_HOSTS", "podpot.example.test")])
+            .expect_err("sin redirect no arranca fuera de loopback");
+        assert_eq!(
+            error,
+            ConfigError::Missing {
+                var: "PODPOT_OIDC_REDIRECT_URL"
+            }
+        );
+
+        for redirect in [
+            "http://podpot.example.test/api/v1/auth/callback",
+            "https://otro.example.test/api/v1/auth/callback",
+            "https://podpot.example.test:8443/api/v1/auth/callback",
+        ] {
+            let error = con(&[
+                ("PODPOT_OIDC_REDIRECT_URL", redirect),
+                ("PODPOT_ALLOWED_HOSTS", "podpot.example.test"),
+            ])
+            .expect_err("un redirect inseguro o no permitido no puede arrancar");
+
+            assert!(
+                error.to_string().contains("PODPOT_OIDC_REDIRECT_URL"),
+                "el error tiene que nombrar el redirect para {redirect}: {error}"
+            );
+        }
+
+        con(&[
+            (
+                "PODPOT_OIDC_REDIRECT_URL",
+                "https://podpot.example.test:8443/api/v1/auth/callback",
+            ),
+            ("PODPOT_ALLOWED_HOSTS", "podpot.example.test:8443"),
+        ])
+        .expect("redirect con puerto explícito permitido tiene que arrancar");
+    }
+
+    /// Escenarios de URL: issuer HTTP no loopback, con credenciales o con
+    /// fragmento no arranca; issuer HTTP loopback y redirect HTTP loopback
+    /// en bind loopback son el desarrollo local.
+    #[test]
+    fn issuer_y_redirect_se_validan_como_url() {
+        for issuer in [
+            "http://idp.example.test/realms/podpot",
+            "https://usuario:clave@idp.example.test/realms/podpot",
+            "https://idp.example.test/realms/podpot#fragmento",
+            "idp.example.test/realms/podpot",
+        ] {
+            let error = Config::from_source(fuente(&oidc_completo(&[(
+                "PODPOT_OIDC_ISSUER_URL",
+                issuer,
+            )])))
+            .expect_err("un issuer inseguro o malformado no puede arrancar");
+
+            assert!(
+                error.to_string().contains("PODPOT_OIDC_ISSUER_URL"),
+                "el error tiene que nombrar el issuer para {issuer}: {error}"
+            );
+            assert!(
+                !error.to_string().contains("clave"),
+                "el error no puede publicar credenciales: {error}"
+            );
+        }
+
+        Config::from_source(fuente(&oidc_completo(&[(
+            "PODPOT_OIDC_ISSUER_URL",
+            "http://127.0.0.1:1",
+        )])))
+        .expect("un issuer HTTP loopback es el proveedor de prueba");
+
+        let error = Config::from_source(fuente(&oidc_completo(&[(
+            "PODPOT_OIDC_REDIRECT_URL",
+            "http://podpot.example.test/api/v1/auth/callback",
+        )])))
+        .expect_err("un redirect HTTP no loopback no puede arrancar ni en loopback");
+        assert!(
+            error.to_string().contains("PODPOT_OIDC_REDIRECT_URL"),
+            "el error tiene que nombrar el redirect: {error}"
+        );
     }
 }
