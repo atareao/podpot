@@ -5,8 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { modeloDesdeUnidades, unidad } from '../../tests/fixtures'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { ErrorDeApi } from '../api/envelope'
-import { accionDeUnidad } from '../api/units'
-import { obtenerModelo } from '../api/modelo'
+import { accionDeEntidad, accionDeTarjeta, obtenerModelo } from '../api/modelo'
 import { borrarQuadlet, crearQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
 import { irAReautenticar } from '../api/sesion'
 import { guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
@@ -21,6 +20,8 @@ vi.mock('../api/units', () => ({
 
 vi.mock('../api/modelo', () => ({
   obtenerModelo: vi.fn(),
+  accionDeTarjeta: vi.fn(),
+  accionDeEntidad: vi.fn(),
 }))
 
 vi.mock('../api/quadlets', () => ({
@@ -143,7 +144,13 @@ describe('pantalla de quadlets', () => {
       .mockResolvedValueOnce([
         unidad({ name: 'web.service', active_state: 'active', sub_state: 'running' }),
       ])
-    vi.mocked(accionDeUnidad).mockResolvedValue({ name: 'web.service', active_state: 'active' })
+    vi.mocked(accionDeEntidad).mockResolvedValue({
+      action: 'start',
+      target_type: 'entity',
+      target_id: 'web.container',
+      outcome: 'ok',
+      results: [{ id: 'web.container', unit: 'web.service', status: 'ok', active_state: 'active' }],
+    })
 
     montar()
 
@@ -151,8 +158,8 @@ describe('pantalla de quadlets', () => {
 
     await usuario.click(screen.getByRole('button', { name: 'Arrancar web.container' }))
 
-    expect(await screen.findByText(/Quadlet «web.container» arrancada/i)).toBeInTheDocument()
-    expect(vi.mocked(accionDeUnidad)).toHaveBeenCalledWith('web.service', 'start')
+    expect(await screen.findByText(/«web.container» arrancada/i)).toBeInTheDocument()
+    expect(vi.mocked(accionDeEntidad)).toHaveBeenCalledWith('web.container', 'start')
     // El refresco vuelve a pedir la lista y termina mostrando el estado nuevo
     // en la tarjeta (el resumen de métricas repite la misma etiqueta).
     await waitFor(() =>
@@ -170,7 +177,7 @@ describe('pantalla de quadlets', () => {
     listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', active_state: 'inactive', sub_state: 'dead' }),
     ])
-    vi.mocked(accionDeUnidad).mockRejectedValue(
+    vi.mocked(accionDeEntidad).mockRejectedValue(
       new ErrorDeApi(409, 'unit_conflict', 'la unidad está en transición'),
     )
 
@@ -785,33 +792,55 @@ describe('acciones de tarjeta en lote desactivadas hasta el PR 4', () => {
     ]
   }
 
-  it('el lote está desactivado con el motivo visible y no acciona nada', async () => {
+  it('la tarjeta se acciona en lote solo sobre sus servicios', async () => {
+    const usuario = userEvent.setup()
     listarUnidades.mockResolvedValue(tarjetaMixta())
+    vi.mocked(accionDeTarjeta).mockResolvedValue({
+      action: 'start',
+      target_type: 'card',
+      target_id: 'label:db',
+      outcome: 'partial',
+      results: [
+        { id: 'db-0.container', unit: 'db-0.service', status: 'ok', active_state: 'active' },
+        {
+          id: 'db-3.container',
+          unit: 'db-3.service',
+          status: 'error',
+          code: 'systemd_operation_failed',
+          message: 'no se pudo completar la operación',
+        },
+      ],
+    })
 
     montar()
 
-    expect(
+    await usuario.click(
       await screen.findByRole('button', { name: 'Arrancar todo en la tarjeta db' }),
-    ).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Parar todo en la tarjeta db' })).toBeDisabled()
-    expect(
-      screen.getByRole('button', { name: 'Reiniciar todo en la tarjeta db' }),
-    ).toBeDisabled()
-    expect(screen.getByText(/en lote desactivadas hasta el PR 4/i)).toBeInTheDocument()
-    expect(vi.mocked(accionDeUnidad)).not.toHaveBeenCalled()
+    )
+
+    expect(vi.mocked(accionDeTarjeta)).toHaveBeenCalledWith('label:db', 'start')
+    // El parcial se dice parcial, por servicio, sin resumir éxito.
+    expect(await screen.findByText(/quedó a medias/i)).toBeInTheDocument()
+    expect(screen.getByText(/db-3\.container: no se pudo completar/)).toBeInTheDocument()
   })
 
   it('la acción individual sigue disponible dentro de la tarjeta', async () => {
     const usuario = userEvent.setup()
     listarUnidades.mockResolvedValue(tarjetaMixta())
-    vi.mocked(accionDeUnidad).mockResolvedValue({ name: 'db-0.service', active_state: 'active' })
+    vi.mocked(accionDeEntidad).mockResolvedValue({
+      action: 'start',
+      target_type: 'entity',
+      target_id: 'db-0.container',
+      outcome: 'ok',
+      results: [{ id: 'db-0.container', unit: 'db-0.service', status: 'ok', active_state: 'active' }],
+    })
 
     montar()
 
     await usuario.click(await screen.findByRole('button', { name: 'Arrancar db-0.container' }))
 
     await waitFor(() =>
-      expect(vi.mocked(accionDeUnidad)).toHaveBeenCalledWith('db-0.service', 'start'),
+      expect(vi.mocked(accionDeEntidad)).toHaveBeenCalledWith('db-0.container', 'start'),
     )
   })
 

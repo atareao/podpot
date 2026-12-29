@@ -1,10 +1,14 @@
 import { useEffect } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RUTA_BASE } from '../api/client'
 import { desenvolver } from '../api/envelope'
-import { obtenerModelo } from '../api/modelo'
+import { accionDeEntidad, accionDeTarjeta, obtenerModelo } from '../api/modelo'
 import { claves } from './claves'
-import type { InstantaneaDelModelo } from '../types/modelo'
+import type { AccionDeUnidad } from '../types/api'
+import type {
+  InstantaneaDelModelo,
+  ResultadoDeAccionDelModelo,
+} from '../types/modelo'
 
 /** Canal SSE del modelo, en el mismo origen que el resto de la API. */
 export const RUTA_DEL_CANAL_DEL_MODELO = `${RUTA_BASE}/model/stream`
@@ -56,5 +60,30 @@ export function useModelo() {
   return useQuery({
     queryKey: claves.modelo,
     queryFn: ({ signal }) => obtenerModelo(signal),
+  })
+}
+
+/**
+ * Acción sobre el modelo: tarjeta o entidad, con resultado por
+ * elemento. Al terminar se invalida la instantánea: el estado lo
+ * manda systemd, no la respuesta.
+ */
+export function useAccionDelModelo() {
+  const cliente = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      tipo,
+      id,
+      accion,
+    }: {
+      tipo: 'tarjeta' | 'entidad'
+      id: string
+      accion: AccionDeUnidad
+    }): Promise<ResultadoDeAccionDelModelo> =>
+      tipo === 'tarjeta' ? accionDeTarjeta(id, accion) : accionDeEntidad(id, accion),
+    onSuccess: () => {
+      void cliente.invalidateQueries({ queryKey: claves.units })
+      return cliente.invalidateQueries({ queryKey: claves.modelo })
+    },
   })
 }

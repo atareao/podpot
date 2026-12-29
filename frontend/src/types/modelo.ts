@@ -165,3 +165,24 @@ export interface InstantaneaDelModelo {
   unsupported_files: NoGobernadoDelModelo[]
   discrepancies: Discrepancia[]
 }
+
+/** Resultado de accionar un elemento: servicio o recurso. */
+export interface ResultadoDeElemento {
+  id: string
+  unit: string
+  /** `ok`, `error`, `blocked` o `skipped`. */
+  status: string
+  active_state?: string
+  code?: string
+  message?: string
+}
+
+/** Resultado de una acción de tarjeta o de entidad, por elemento. */
+export interface ResultadoDeAccionDelModelo {
+  action: string
+  target_type: string
+  target_id: string
+  /** `ok`, `partial`, `failed` o `blocked`: nunca resume de más. */
+  outcome: string
+  results: ResultadoDeElemento[]
+}

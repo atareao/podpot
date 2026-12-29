@@ -17,7 +17,7 @@ Lorenzo, línea base de ligereza medida y aprobación expresa).
 | 1 | Descubrimiento y parseo en solo lectura | `feature/discovery-and-parsing` | hecho en este PR: raíz escaneada, cinco tipos, inválidos visibles, sin tocar API ni panel |
 | 2 | Tres verdades: systemd, Podman, referencias y discrepancias | `feature/three-truths-model` | hecho en este PR: modelo completo en backend con `/api/v1/model` y su SSE conviviendo con la API vieja, capas degradables y sin tocar el panel |
 | 3 | Panel de tarjetas, recursos y externos | `feature/cards-panel` | hecho en este PR: panel sobre `/api/v1/model` con tarjetas por etiqueta y propia, recursos con ficha y compartido, externos sin acciones, discrepancias y capas degradadas visibles, filtros en una línea y lote de tarjeta desactivado con motivo hasta el PR 4 |
-| 4 | Acciones adaptadas al modelo | `feature/model-actions` | pendiente |
+| 4 | Acciones adaptadas al modelo | `feature/model-actions` | hecho en este PR: tarjeta solo sobre `.container` con resultado por servicio y parcial dicho parcial, entidad desde su ficha con confirmación de compartido, bloqueos con motivo sin ejecutar, guarda de raíz en acciones y logs, registro por elemento |
 | 5 | Página de creación con tres caminos (issue #74) | `feature/creation-page` | pendiente |
 | 6 | Retirada del modelo anterior y cierre | `chore/phase1-closeout` | pendiente |
 

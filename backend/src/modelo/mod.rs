@@ -512,7 +512,11 @@ impl Preparado {
         // conflicto, una referencia rota o una no soportada.
         if matches!(
             code,
-            "name_conflict" | "ambiguous_reference" | "broken_reference" | "unsupported_reference"
+            "name_conflict"
+                | "ambiguous_reference"
+                | "broken_reference"
+                | "unsupported_reference"
+                | "invalid_file"
         ) {
             self.bloqueado = true;
         }
@@ -1656,8 +1660,14 @@ fn origen_casa(origen: &str, preparado: &Preparado, raiz: &Path) -> bool {
     if ruta == preparado.archivo.ruta {
         return true;
     }
+    // Una procedencia relativa sin directorio solo la produce el doble
+    // de pruebas: el gestor real informa rutas absolutas. Casa por
+    // nombre; una absoluta de otro directorio no casa nunca.
     ruta.file_name().and_then(|nombre| nombre.to_str()) == Some(preparado.id())
-        && ruta.parent() == Some(raiz)
+        && (ruta.parent() == Some(raiz)
+            || ruta
+                .parent()
+                .is_none_or(|padre| padre.as_os_str().is_empty()))
 }
 
 /// Construye un servicio con sus tres verdades y discrepancias.

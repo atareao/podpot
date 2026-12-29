@@ -16,7 +16,7 @@
 //! cuenta qué es una quadlet: si el doble contestara otra cosa que el cliente, las
 //! pruebas estarían midiendo el doble y no la aplicación.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
@@ -64,6 +64,11 @@ pub struct FakeSystemd {
     /// —unidad no Quadlet, unidad propia protegida, sin reautenticar— no
     /// llegó a ejecutarse.
     acciones: AtomicU32,
+    /// Las acciones ejecutadas, por unidad y en orden: es lo que
+    /// permite medir que una tarjeta no tocó ningún recurso.
+    ejecutadas: Mutex<Vec<(String, UnitAction)>>,
+    /// Unidades cuya acción debe fallar, para medir parciales.
+    fallos: Mutex<BTreeSet<String>>,
     /// El canal de avisos de cambio ([`UnitWatcher`]).
     ///
     /// El doble no mira systemd, así que no hay ninguna señal que reenviar: los
@@ -94,6 +99,8 @@ impl FakeSystemd {
             unidades: Mutex::new(BTreeMap::new()),
             recargas: AtomicU32::new(0),
             acciones: AtomicU32::new(0),
+            ejecutadas: Mutex::new(Vec::new()),
+            fallos: Mutex::new(BTreeSet::new()),
             avisos,
             trabajos,
         }
@@ -125,18 +132,14 @@ impl FakeSystemd {
                 active_state: ActiveState::Active,
                 sub_state: "running".to_owned(),
                 unit_file_state: UnitFileState::Generated,
-                origin: UnitOrigin::desde(
-                    "/home/lorenzo/.config/containers/systemd/podpot-demo-db.container",
-                ),
+                origin: UnitOrigin::desde("podpot-demo-db.container"),
             },
             UnitStatus {
                 name: UnitName::sin_validar("podpot-demo-web.service"),
                 active_state: ActiveState::Inactive,
                 sub_state: "dead".to_owned(),
                 unit_file_state: UnitFileState::Generated,
-                origin: UnitOrigin::desde(
-                    "/home/lorenzo/.config/containers/systemd/podpot-demo-web.container",
-                ),
+                origin: UnitOrigin::desde("podpot-demo-web.container"),
             },
         ])
     }
@@ -149,6 +152,22 @@ impl FakeSystemd {
     /// Cuántas acciones se han ejecutado de verdad.
     pub fn acciones(&self) -> u32 {
         self.acciones.load(Ordering::SeqCst)
+    }
+
+    /// Las acciones ejecutadas de verdad, por unidad y en orden.
+    pub fn acciones_ejecutadas(&self) -> Vec<(String, UnitAction)> {
+        self.ejecutadas
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
+    }
+
+    /// Hace que accionar esta unidad falle como un job que no llega.
+    pub fn fallar_al_accionar(&self, unidad: &str) {
+        self.fallos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .insert(unidad.to_owned());
     }
 
     /// Emite un aviso de cambio, como si systemd hubiera señalado algo.
@@ -253,7 +272,23 @@ impl SystemdClient for FakeSystemd {
         // Una unidad conocida pero ajena se contesta como no encontrada y
         // no se muta ni se cuenta como ejecutada.
         exigir_quadlet(estado)?;
+        if self
+            .fallos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .contains(unit.as_str())
+        {
+            return Err(SystemdError::OperationFailed {
+                unit: unit.as_str().to_owned(),
+                action: action.as_str(),
+                result: "failed".to_owned(),
+            });
+        }
         self.acciones.fetch_add(1, Ordering::SeqCst);
+        self.ejecutadas
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .push((unit.as_str().to_owned(), action));
 
         // Los dos desenlaces que importan: parar deja la unidad parada y las
         // otras dos la dejan en marcha. Arrancar lo que ya está en marcha no es
