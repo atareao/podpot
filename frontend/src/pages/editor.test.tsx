@@ -157,8 +157,18 @@ describe('editor de texto', () => {
     await usuario.click(screen.getByRole('button', { name: 'Cancelar' }))
 
     const dialogo = await screen.findByRole('dialog')
-    expect(within(dialogo).getByText('Descartar los cambios sin guardar')).toBeInTheDocument()
-    expect(within(dialogo).getByText('El archivo en disco no se ha tocado.')).toBeInTheDocument()
+    // Título y cuerpo se buscan por su hueco en el diálogo: por texto a
+    // secas el título casa con más de un elemento dentro del diálogo.
+    expect(
+      within(dialogo).getByText('Descartar los cambios sin guardar', {
+        selector: '.ant-modal-confirm-title',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByText('El archivo en disco no se ha tocado.', {
+        selector: '.ant-modal-confirm-content',
+      }),
+    ).toBeInTheDocument()
     // Todavía en el editor: salir exige confirmar en el diálogo.
     expect(screen.getByLabelText('Contenido de web.container')).toHaveValue(
       '[Container]\nImage=otra\n',
