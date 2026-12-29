@@ -147,6 +147,28 @@ describe('editor de texto', () => {
     expect(screen.getByText(/nada se ha reiniciado/i)).toBeInTheDocument()
   })
 
+  it('cancelar con cambios confirma el descarte antes de salir', async () => {
+    const usuario = userEvent.setup()
+    montarEditar()
+
+    const area = await screen.findByLabelText('Contenido de web.container')
+    await usuario.clear(area)
+    await teclear(usuario, area, '[Container]\nImage=otra\n')
+    await usuario.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+    const dialogo = await screen.findByRole('dialog')
+    expect(within(dialogo).getByText('Descartar los cambios sin guardar')).toBeInTheDocument()
+    expect(within(dialogo).getByText('El archivo en disco no se ha tocado.')).toBeInTheDocument()
+    // Todavía en el editor: salir exige confirmar en el diálogo.
+    expect(screen.getByLabelText('Contenido de web.container')).toHaveValue(
+      '[Container]\nImage=otra\n',
+    )
+
+    await usuario.click(within(dialogo).getByRole('button', { name: 'Descartar' }))
+    expect(await screen.findByText('Panel /')).toBeInTheDocument()
+    expect(vi.mocked(guardarContenido)).not.toHaveBeenCalled()
+  })
+
   it('si no valida enseña la salida del generador y conserva el texto', async () => {
     const usuario = userEvent.setup()
     vi.mocked(guardarContenido).mockRejectedValue(

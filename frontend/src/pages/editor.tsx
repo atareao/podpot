@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Alert, Button, Card, Modal, Space, Spin, Typography } from 'antd'
+import { Alert, App, Button, Card, Space, Spin, Typography } from 'antd'
 import { useQueryClient } from '@tanstack/react-query'
 
 import {
@@ -67,6 +67,10 @@ function tamanoLegible(bytes: number): string {
  * se reinicia al guardar: queda pendiente de aplicar.
  */
 export default function Editor({ modo }: Props) {
+  // Confirmaciones por la instancia de `App`: el método estático de
+  // `Modal` crea su raíz con la API antigua de ReactDOM, retirada en
+  // React 19, y el diálogo no llega a pintarse.
+  const { modal } = App.useApp()
   const { archivo: archivoDeRuta } = useParams()
   const [parametros] = useSearchParams()
   const navegar = useNavigate()
@@ -231,7 +235,7 @@ export default function Editor({ modo }: Props) {
       navegar(modo === 'crear' ? '/crear' : '/')
       return
     }
-    Modal.confirm({
+    modal.confirm({
       title: 'Descartar los cambios sin guardar',
       content:
         modo === 'crear'
@@ -254,7 +258,7 @@ export default function Editor({ modo }: Props) {
   }
 
   function seguirSobreHuellaNueva(detalle: DetalleConflicto) {
-    Modal.confirm({
+    modal.confirm({
       title: 'Seguir editando sobre la versión de disco',
       content:
         'Tu texto se conserva y la huella base pasa a ser la de disco: el siguiente guardado pisará el cambio que hay ahora en el archivo. La versión pisada quedará en copias previas.',

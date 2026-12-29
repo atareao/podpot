@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Modal, Space, Typography } from 'antd'
+import { Alert, App, Button, Space, Typography } from 'antd'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { abrirContenido, restaurarCopia } from '../../api/editor'
@@ -32,8 +32,14 @@ function fecha(epochSegundos: number): string {
  * Un conflicto o una reautenticación se dicen sin fingir éxito; tras
  * reautenticar no se restaura solo, se confirma otra vez. El error de
  * restaurar vive aparte del de listar: recargar la lista no lo borra.
+ *
+ * La confirmación sale de la instancia de `App`, no del método
+ * estático de `Modal`: el estático crea su propia raíz con la API
+ * antigua de ReactDOM, que React 19 retiró, y el diálogo no llega
+ * a pintarse ni en el panel ni en las pruebas.
  */
 export function CopiasPrevias({ archivo, alRestaurar }: Props) {
+  const { modal } = App.useApp()
   const cliente = useQueryClient()
   const consulta = useCopiasPrevias(archivo)
   const copias = consulta.data
@@ -51,7 +57,7 @@ export function CopiasPrevias({ archivo, alRestaurar }: Props) {
   const mensajeDeError = error ?? errorDeLista
 
   function confirmarRestaurar(copia: CopiaPrevia) {
-    Modal.confirm({
+    modal.confirm({
       title: `Restaurar la copia del ${fecha(copia.created_at)}`,
       content: `Se sustituirá el contenido actual de ${archivo} por el de esa copia. Lo sustituido también se copiará antes, así que se podrá volver. Nada se reinicia: quedará pendiente de aplicar.`,
       okText: 'Restaurar',
