@@ -25,7 +25,7 @@ export default function App() {
   const capas = capasDeTema(tema)
   const variablesDeFondo = {
     '--podpot-fondo-pagina': capas.pagina,
-    '--podpot-fondo-stack': capas.stack,
+    '--podpot-fondo-tarjeta': capas.tarjeta,
     '--podpot-fondo-elemento': capas.elemento,
   } as CSSProperties
 

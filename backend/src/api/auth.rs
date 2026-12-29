@@ -883,7 +883,7 @@ mod tests {
 
         // Paso 2: verificar que la ruta protegida responde 200 con la cookie.
         let (status, _) =
-            peticion_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &token_sesion).await;
+            peticion_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &token_sesion).await;
         assert_eq!(status, StatusCode::OK, "una sesión válida accede a /units");
 
         // Paso 3: cerrar la sesión (logout).
@@ -899,7 +899,7 @@ mod tests {
         // Paso 4: reutilizar la misma cookie de sesión (sin renovar) —debe fallar.
         // Esto reproduce una petición ya en vuelo cuando el logout acabó de responder.
         let (status_revocada, cuerpo_revocada) =
-            peticion_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &token_sesion).await;
+            peticion_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &token_sesion).await;
 
         assert_eq!(
             status_revocada,
@@ -1115,7 +1115,7 @@ mod tests {
         let respuesta = peticion_con_cookie_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units",
+            "/api/v1/model",
             &cookie_de_sesion(),
         )
         .await;
@@ -1153,7 +1153,7 @@ mod tests {
         let (status, _) = peticion_con_cookie(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units",
+            "/api/v1/model",
             &cookie_de_sesion_con_identidad(identidad.clone()),
         )
         .await;
@@ -1163,7 +1163,7 @@ mod tests {
         let (status, cuerpo) = peticion_con_cookie(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units",
+            "/api/v1/model",
             &cookie_de_sesion_con_identidad(identidad),
         )
         .await;

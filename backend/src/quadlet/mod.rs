@@ -17,10 +17,8 @@
 //! [`QuadletKind::from_extension`], que es la única puerta a un [`QuadletKind`].
 
 pub mod discovery;
-pub mod groups;
 pub mod parse;
 pub mod service;
-pub mod stack;
 pub mod store;
 
 use std::fmt;

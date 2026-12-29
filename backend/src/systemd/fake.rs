@@ -208,16 +208,6 @@ impl FakeSystemd {
 
 #[async_trait]
 impl SystemdClient for FakeSystemd {
-    async fn quadlets(&self) -> Result<Vec<UnitStatus>, SystemdError> {
-        let conocidas = self.bloquear();
-
-        Ok(conocidas
-            .values()
-            .filter(|unidad| unidad.is_quadlet())
-            .cloned()
-            .collect())
-    }
-
     async fn unidades_para_modelo(
         &self,
         esperadas: &[UnitName],

@@ -68,7 +68,7 @@ body {
 
 .podpot-grupo {
   border-radius: 12px;
-  background: var(--podpot-fondo-stack, transparent);
+  background: var(--podpot-fondo-tarjeta, transparent);
 }
 
 .podpot-grupo__barra {

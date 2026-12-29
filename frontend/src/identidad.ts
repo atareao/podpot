@@ -1,12 +1,10 @@
 import type { QuadletUnit } from './types/api'
 
 /**
- * Identidad con la que se muestra y se nombra una quadlet: su `file_name`
- * publicado por la API (la clave real de `PATCH`/`DELETE`), no el nombre de
- * unidad systemd. El contrato de `file_name` es `string` no nulo; si llega
- * vacío, cae al nombre de unidad para no dejar la fila sin identificar ni los
- * botones sin nombre accesible.
+ * Identidad con la que se muestra y se nombra una quadlet: su nombre
+ * de archivo, que el modelo siempre publica. Sin *fallback* al nombre
+ * de unidad: la identidad vacía era un resto de la API vieja.
  */
 export function identidadDe(unidad: QuadletUnit): string {
-  return unidad.file_name || unidad.name
+  return unidad.file_name
 }

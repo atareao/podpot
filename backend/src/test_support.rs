@@ -350,10 +350,9 @@ async fn montar_con_todo(
     // él, así que no puede apuntar al del usuario que compila.
     let quadlets = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
 
-    // Los dos canales del canal en vivo. El extremo «de escritura» de cada uno se
-    // queda aquí: el de los eventos no hace falta —el fan-out publica con el que
+    // Los canales del canal en vivo. El extremo «de escritura» de cada uno se
+    // queda aquí: el de avisos no hace falta —el fan-out publica con el que
     // guarda el estado—, pero el del cierre sí, y es lo que `cerrar()` dispara.
-    let (eventos, _) = broadcast::channel(CAPACIDAD_DE_EVENTOS);
     let (avisos_modelo, _) = broadcast::channel(CAPACIDAD_DE_EVENTOS);
     let (cierre, apagado) = watch::channel(false);
 
@@ -369,7 +368,6 @@ async fn montar_con_todo(
             registros.clone(),
             inventario,
             avisos_modelo,
-            eventos,
             apagado,
         ),
         trabajos,
@@ -447,7 +445,10 @@ impl std::fmt::Debug for DobleQueFalla {
 
 #[async_trait]
 impl SystemdClient for DobleQueFalla {
-    async fn quadlets(&self) -> Result<Vec<crate::systemd::UnitStatus>, SystemdError> {
+    async fn unidades_para_modelo(
+        &self,
+        _esperadas: &[crate::systemd::UnitName],
+    ) -> Result<Vec<crate::systemd::UnidadCargada>, SystemdError> {
         Err(self.error())
     }
 
@@ -468,94 +469,6 @@ impl SystemdClient for DobleQueFalla {
 
     async fn reload(&self) -> Result<(), SystemdError> {
         Err(self.error())
-    }
-}
-
-/// Un doble que se queda **dentro** del listado hasta que la prueba lo deja seguir.
-///
-/// Es la puerta de las pruebas de orden: con el listado retenido, la prueba sabe
-/// cuándo el manejador está dentro de él —y, por tanto, cuándo ya pasó por todo lo
-/// que va antes— y puede publicar un cambio justo en ese hueco. Sin poder retener
-/// el listado, la carrera entre suscribirse y listar no se puede medir: sólo se
-/// podría mirar el resultado, que es idéntico pase lo que pase.
-pub struct DobleRetenido {
-    /// Lo que devuelve el listado cuando se le deja seguir.
-    unidades: Vec<crate::systemd::UnitStatus>,
-    /// Se completa al entrar en `quadlets()`.
-    dentro: Arc<tokio::sync::Notify>,
-    /// Se espera, ya dentro, para dejar terminar el listado.
-    seguir: Arc<tokio::sync::Notify>,
-}
-
-impl DobleRetenido {
-    /// Un doble que devuelve `unidades` en cuanto se le deja seguir.
-    pub fn con(unidades: Vec<crate::systemd::UnitStatus>) -> Self {
-        Self {
-            unidades,
-            dentro: Arc::new(tokio::sync::Notify::new()),
-            seguir: Arc::new(tokio::sync::Notify::new()),
-        }
-    }
-
-    /// Se completa cuando el doble entra en el listado.
-    pub fn dentro(&self) -> Arc<tokio::sync::Notify> {
-        self.dentro.clone()
-    }
-
-    /// Deja que el listado termine.
-    pub fn seguir(&self) -> Arc<tokio::sync::Notify> {
-        self.seguir.clone()
-    }
-}
-
-impl std::fmt::Debug for DobleRetenido {
-    /// El trait exige `Debug`; se nombra el doble y no se publica el listado
-    /// retenido, que no aporta nada al diagnóstico.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("DobleRetenido")
-    }
-}
-
-#[async_trait]
-impl SystemdClient for DobleRetenido {
-    /// El listado retenido: avisa de que está dentro y espera a que la prueba lo
-    /// deje seguir.
-    async fn quadlets(&self) -> Result<Vec<crate::systemd::UnitStatus>, SystemdError> {
-        self.dentro.notify_one();
-        self.seguir.notified().await;
-
-        Ok(self.unidades.clone())
-    }
-
-    async fn status(
-        &self,
-        _unit: &crate::systemd::UnitName,
-    ) -> Result<crate::systemd::UnitStatus, SystemdError> {
-        Err(no_se_usa())
-    }
-
-    async fn action(
-        &self,
-        _unit: &crate::systemd::UnitName,
-        _action: crate::systemd::UnitAction,
-    ) -> Result<crate::systemd::UnitStatus, SystemdError> {
-        Err(no_se_usa())
-    }
-
-    async fn reload(&self) -> Result<(), SystemdError> {
-        Err(no_se_usa())
-    }
-}
-
-/// El error de las llamadas que un doble de prueba no ejerce.
-///
-/// No es una ausencia fingida: si alguna prueba llegara aquí por error, lo que
-/// quiere saber es que llamó donde no debía, y eso lo dice el texto.
-fn no_se_usa() -> SystemdError {
-    SystemdError::Transport {
-        causa: Box::new(std::io::Error::other(
-            "el doble retenido sólo ejerce el listado",
-        )),
     }
 }
 

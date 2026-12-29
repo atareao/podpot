@@ -29,14 +29,14 @@ describe('capasDeTema', () => {
     const tokens = theme.getDesignToken({ algorithm: theme.darkAlgorithm })
     const capas = capasDeTema('dark')
 
-    expect(Object.keys(capas).sort()).toEqual(['elemento', 'pagina', 'stack'])
-    expect([capas.pagina, capas.stack, capas.elemento]).toEqual([
+    expect(Object.keys(capas).sort()).toEqual(['elemento', 'pagina', 'tarjeta'])
+    expect([capas.pagina, capas.tarjeta, capas.elemento]).toEqual([
       tokens.colorBgLayout,
       tokens.colorBgContainer,
       tokens.colorBgElevated,
     ])
 
-    const valores = [capas.pagina, capas.stack, capas.elemento].map(luminancia)
+    const valores = [capas.pagina, capas.tarjeta, capas.elemento].map(luminancia)
     expect(valores[0]).toBeLessThan(valores[1]!)
     expect(valores[1]).toBeLessThan(valores[2]!)
   })
@@ -46,18 +46,18 @@ describe('capasDeTema', () => {
     const capas = capasDeTema('light')
 
     expect(capas.pagina).toBe(tokens.colorBgLayout)
-    expect(capas.stack).toBeDefined()
+    expect(capas.tarjeta).toBeDefined()
     expect(capas.elemento).toBeDefined()
-    expect(luminancia(capas.stack)).toBeGreaterThanOrEqual(luminancia(capas.pagina))
-    expect(luminancia(capas.elemento)).toBeGreaterThanOrEqual(luminancia(capas.stack))
+    expect(luminancia(capas.tarjeta)).toBeGreaterThanOrEqual(luminancia(capas.pagina))
+    expect(luminancia(capas.elemento)).toBeGreaterThanOrEqual(luminancia(capas.tarjeta))
   })
 
-  it('el texto del indicador conserva contraste AA sobre el fondo del stack', () => {
+  it('el texto del indicador conserva contraste AA sobre el fondo de la tarjeta', () => {
     for (const modo of ['light', 'dark'] as const) {
       const tokens = theme.getDesignToken({
         algorithm: modo === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm,
       })
-      expect(contraste(tokens.colorTextBase, capasDeTema(modo).stack)).toBeGreaterThanOrEqual(4.5)
+      expect(contraste(tokens.colorTextBase, capasDeTema(modo).tarjeta)).toBeGreaterThanOrEqual(4.5)
     }
   })
 })

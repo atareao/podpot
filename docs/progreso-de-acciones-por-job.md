@@ -1,5 +1,9 @@
 # progreso-de-acciones-por-job — progreso del job en el panel (SSE)
 
+
+> **Documento histórico.** El canal de trabajos sigue vigente; el stream de unidades que menciona como aditivo se retiró al cerrar la fase 1 y lo sustituye el canal del modelo. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Un canal **SSE** (`text/event-stream`) que empuja al panel el **ciclo de vida de los jobs** de systemd (`new` al crearse, `done` al terminar con su resultado), alimentado por las señales `JobNew`/`JobRemoved` del manager D-Bus. El panel muestra por unidad un indicador **«en curso»** con el tipo de acción. Es **aditivo**: no cambia la acción HTTP (sigue síncrona) ni el stream de unidades.

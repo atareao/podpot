@@ -10,8 +10,8 @@
  *
  * Son los valores del enum de systemd: `active`, `reloading`, `inactive`,
  * `failed`, `activating`, `deactivating` y `maintenance`. El panel los trata de
- * forma tolerante: un valor desconocido no rompe la vista (ver
- * `components/TablaDeUnidades`), así que ampliar esta unión es barato.
+ * forma tolerante: un valor desconocido no rompe la vista, así que
+ * ampliar esta unión es barato.
  */
 export type ActiveState =
   | 'active'
@@ -22,13 +22,18 @@ export type ActiveState =
   | 'deactivating'
   | 'maintenance'
 
-/** Una quadlet descubierta, con el estado que reporta `systemd --user`. */
+/**
+ * Una entidad del modelo en la forma que los manejadores del panel
+ * operan: identidad por nombre de archivo y unidad esperada. No es un
+ * contrato de la API —la API publica la instantánea del modelo—; lo
+ * construye `lib/unidadDelModelo` desde servicio o recurso.
+ */
 export interface QuadletUnit {
   name: string
   /**
-   * Nombre de fichero real de la quadlet (`web.container`): su **identidad**,
-   * la clave de `PATCH`/`DELETE`. Lo publica la API (basename de la
-   * procedencia que informa systemd), así que el panel **no** lo deduce del
+   * Nombre de fichero real de la quadlet (`web.container`): su
+   * **identidad**, la clave de `PATCH`/`DELETE` y de las acciones del
+   * modelo. Lo publica el modelo; el panel **no** lo deduce del
    * nombre de unidad —esa regla inversa no es inyectiva—.
    */
   file_name: string
@@ -41,12 +46,6 @@ export interface QuadletUnit {
   active_state: ActiveState
   sub_state: string
   unit_file_state: string
-  /**
-   * Stack al que pertenece la unidad, calculado por el backend. El panel solo
-   * lo usa para agrupar: no reconstruye esta relación desde el nombre de la
-   * unidad ni desde el `file_name`.
-   */
-  stack: string
   /**
    * Si es la unidad propia declarada de podpot: el panel la marca
    * protegida y deshabilita parar, editar y borrar. La guarda de verdad
@@ -156,7 +155,7 @@ export type OrigenDeRegistro = 'stdout' | 'stderr'
  * Una línea de registro del contenedor de una quadlet.
  *
  * Es el `data` del evento `log` del canal
- * `GET /api/v1/units/{name}/logs/stream`: cada evento llega envuelto como
+ * `GET /api/v1/model/entities/{file}/logs/stream`: cada evento llega envuelto como
  * `{data: {line, stream}}`, así que esto es lo que devuelve `desenvolver`.
  */
 export interface LineaDeRegistro {
@@ -164,12 +163,6 @@ export interface LineaDeRegistro {
   line: string
   /** De qué salida procede. */
   stream: OrigenDeRegistro
-}
-
-/** Resultado de una acción de control. */
-export interface ResultadoDeAccion {
-  name: string
-  active_state: ActiveState
 }
 
 // ─── Progreso de trabajos (jobs) ─────────────────────────────────────────────

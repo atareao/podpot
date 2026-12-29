@@ -1,5 +1,9 @@
 # ux-alloy-dashboard — UX de alloy en el panel de unidades
 
+
+> **Documento histórico.** Describe el panel de unidades anterior a la fase 1, con agrupación por stack y componentes ya retirados; el panel vigente es el de tarjetas del modelo. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Rediseño del panel de unidades para acercar la experiencia de `/data/rust/alloy` a podpot: cabecera con marca y usuario, métricas del panel, búsqueda, tarjetas agrupadas por stack, modales de detalle y registros, notificaciones, tema claro/oscuro y diseño adaptable a móvil. Se inspira en la UX de alloy (`DashboardPage.tsx`, `ContainerTable.tsx`, `ContainerRow.tsx`, `ContainerActions.tsx`, `LogsModal.tsx`, `InspectModal.tsx`, `useRealtime.ts`, `useMediaQuery.ts`), pero podpot sigue usando **Ant Design 5**: no se ha migrado a Antd 6 ni se han añadido dependencias.

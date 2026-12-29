@@ -1,5 +1,9 @@
 # Agrupación por prefijo y override con `groups.toml`
 
+
+> **Documento histórico.** Describe la agrupación por prefijo y el override `groups.toml`, retirados al cerrar la fase 1: la agrupación vigente es solo `Label=podpot.stack` y la guía de migración es `docs/migracion-fase-1.md`. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Evolución de la agrupación por stack introducida en `docs/agrupacion-por-stack.md`. Donde antes el stack era el nombre base completo del fichero (o el de la unidad), ahora se deriva del **prefijo antes del primer `-`**, y ese valor puede sobrescribirse de forma explícita mediante un fichero `groups.toml`.

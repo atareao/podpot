@@ -252,7 +252,7 @@ fn clasificar(
 
     if tipo.is_none() && !excluido {
         // Archivo ajeno —`groups.toml`, notas, lo que sea—: se ignora.
-        // En este PR `groups.toml` todavía manda para el panel viejo;
+        // Un `groups.toml` presente no gobierna nada ni se borra;
         // su retirada es el PR 6 de la fase.
         return;
     }

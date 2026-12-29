@@ -4,7 +4,7 @@ export type ModoDeTema = 'light' | 'dark'
 
 export interface CapasDeTema {
   pagina: string
-  stack: string
+  tarjeta: string
   elemento: string
 }
 
@@ -14,7 +14,7 @@ export interface CapasDeTema {
  * En oscuro se sigue el orden `colorBgLayout < colorBgContainer <
  * colorBgElevated`, de modo que la jerarquía se vea sin depender de colores
  * escritos a mano. En claro se conserva el aspecto anterior: la página y el
- * contenedor del stack comparten el fondo de layout y la tarjeta usa el de
+ * contenedor de la tarjeta comparten el fondo de layout y la tarjeta usa el de
  * container, que es lo que ya se veía antes de publicar las variables.
  */
 export function capasDeTema(modo: ModoDeTema): CapasDeTema {
@@ -25,12 +25,12 @@ export function capasDeTema(modo: ModoDeTema): CapasDeTema {
   return modo === 'dark'
     ? {
         pagina: tokens.colorBgLayout,
-        stack: tokens.colorBgContainer,
+        tarjeta: tokens.colorBgContainer,
         elemento: tokens.colorBgElevated,
       }
     : {
         pagina: tokens.colorBgLayout,
-        stack: tokens.colorBgLayout,
+        tarjeta: tokens.colorBgLayout,
         elemento: tokens.colorBgContainer,
       }
 }

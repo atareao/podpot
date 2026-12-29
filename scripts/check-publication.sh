@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Comprobación de la línea base de publicación (fase 0).
+# Comprobación de la línea base de publicación (fases 0 y 1).
 #
 # Falla si el escaparate público vuelve a ser falso o inseguro: licencia
 # ausente o sin titular, manifiestos sin MIT, versiones desalineadas, ejemplo
-# compose inseguro, directorio literal $HOME, README sin enlazar o ejemplo
+# compose inseguro, directorio literal $HOME, README sin enlazar, ejemplo
 # Quadlet degradado (sin OIDC, lista, hosts, secretos por archivo, keep-id o
-# identidad propia, o con un secreto en claro).
+# identidad propia, o con un secreto en claro), o modelo anterior de vuelta
+# como vigente (agrupación por prefijo prometida, guía de migración a
+# etiquetas ausente o sin enlazar, módulos retirados reaparecidos).
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -102,8 +104,39 @@ else
     fi
 fi
 
+# Fase 1: el modelo nuevo es el estado y el anterior no vuelve como vigente.
+# Se guardan frases concretas de estado, no la palabra suelta: la migración
+# y la historia pueden nombrar el prefijo y groups.toml sin prometerlos.
+if grep -qiE 'grouped by[[:space:]]*$' README.md && grep -q 'name prefix' README.md; then
+    fail "README.md promete agrupación por prefijo como vigente"
+fi
+if grep -q 'agrupadas' README.es.md && grep -q 'por prefijo de nombre' README.es.md; then
+    fail "README.es.md promete agrupación por prefijo como vigente"
+fi
+if [ ! -f docs/migracion-fase-1.md ]; then
+    fail "falta la guía de migración de la fase 1"
+else
+    grep -q 'docs/migracion-fase-1\.md' README.md \
+        || fail "README.md no enlaza la guía de migración de la fase 1"
+    grep -q 'docs/migracion-fase-1\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía de migración de la fase 1"
+    grep -q 'Label=podpot\.stack=' docs/migracion-fase-1.md \
+        || fail "la guía de migración no enseña el etiquetado manual"
+fi
+for retirado in \
+    backend/src/api/units.rs \
+    backend/src/api/stream.rs \
+    backend/src/quadlet/groups.rs \
+    backend/src/quadlet/stack.rs \
+    frontend/src/lib/groupByStack.ts \
+    frontend/src/lib/estadoDelStack.ts \
+    frontend/src/api/units.ts \
+    frontend/src/hooks/useUnidadesEnVivo.ts; do
+    [ ! -e "${retirado}" ] || fail "ha reaparecido un módulo retirado en la fase 1: ${retirado}"
+done
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa y modelo de la fase 1 como estado."

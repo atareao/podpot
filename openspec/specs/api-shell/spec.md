@@ -7,7 +7,7 @@ El servidor HTTP de podpot: arranque, envoltura JSON única de las respuestas, r
 
 ### Requirement: Envoltura JSON única
 
-Todas las rutas de negocio bajo `/api/v1/` SHALL responder con una envoltura JSON uniforme (un campo con los datos y, cuando proceda, un campo de error), también en los errores. Las **únicas excepciones** SHALL ser los flujos SSE (`GET /api/v1/units/stream` y `GET /api/v1/jobs/stream`), que son respuestas continuas y no documentos únicos; aun así, el **contenido** de cada evento SHALL reutilizar la envoltura `{data}`.
+Todas las rutas de negocio bajo `/api/v1/` SHALL responder con una envoltura JSON uniforme (un campo con los datos y, cuando proceda, un campo de error), también en los errores. Las **únicas excepciones** SHALL ser los flujos SSE (`GET /api/v1/model/stream`, `GET /api/v1/model/entities/{file}/logs/stream` y `GET /api/v1/jobs/stream`), que son respuestas continuas y no documentos únicos; aun así, el **contenido** de cada evento SHALL reutilizar la envoltura `{data}`.
 
 #### Scenario: Respuesta de negocio correcta
 
@@ -34,9 +34,9 @@ Todas las rutas de negocio bajo `/api/v1/` SHALL responder con una envoltura JSO
 - **WHEN** se usa un método distinto de `GET`/`PATCH`/`DELETE` sobre `/api/v1/quadlets/{name}`
 - **THEN** la respuesta SHALL ser `405` con la misma envoltura
 
-#### Scenario: El stream no usa la envoltura de documento único
+#### Scenario: El stream del modelo no usa la envoltura de documento único
 
-- **WHEN** se pide `GET /api/v1/units/stream`
+- **WHEN** se pide `GET /api/v1/model/stream`
 - **THEN** la respuesta SHALL ser un flujo `text/event-stream` (no un documento JSON único), y el contenido de cada evento SHALL usar la envoltura `{data}`
 
 #### Scenario: El stream de trabajos no usa la envoltura de documento único
@@ -63,7 +63,6 @@ El servidor SHALL exponer `GET /api/v1/health` sin autenticación, con solo el e
 - **WHEN** en modo `oidc` se pide `GET /api/v1/health` sin sesión
 - **THEN** SHALL responder con normalidad, sin exigir sesión
 
-
 ### Requirement: Apagado ordenado
 
 El servidor SHALL dejar de aceptar conexiones nuevas y cerrar los recursos ante una señal de terminación, incluidos los flujos SSE abiertos.
@@ -75,7 +74,7 @@ El servidor SHALL dejar de aceptar conexiones nuevas y cerrar los recursos ante 
 
 #### Scenario: Terminación con un stream abierto
 
-- **WHEN** el proceso recibe `SIGTERM` con un cliente suscrito a un flujo SSE (`GET /api/v1/units/stream` o `GET /api/v1/jobs/stream`)
+- **WHEN** el proceso recibe `SIGTERM` con un cliente suscrito a un flujo SSE (`GET /api/v1/model/stream`, el de logs o `GET /api/v1/jobs/stream`)
 - **THEN** SHALL cerrar el flujo SSE y completar el apagado sin bloquearse esperando a esa conexión
 
 ### Requirement: Ruta de creación de quadlets
@@ -134,39 +133,6 @@ El servidor SHALL exponer `DELETE /api/v1/quadlets/{name}` para borrar una quadl
 - **WHEN** el borrado falla con un error tipado
 - **THEN** la respuesta SHALL usar `{error:{code,message}}` con el estado HTTP correspondiente al tipo de error
 
-### Requirement: Ruta de listado de unidades
-
-El servidor SHALL exponer `GET /api/v1/units` devolviendo las quadlets del usuario con su estado. La respuesta SHALL usar la envoltura existente `{data}`/`{error}`. Por cada quadlet SHALL publicar, además de su nombre de unidad y sus estados, su **nombre de fichero** (`file_name`), que es la identidad con la que operan `PATCH`/`DELETE /api/v1/quadlets/{name}`. NUNCA SHALL publicar la ruta del sistema de ficheros de la que procede la unidad.
-
-#### Scenario: Listado con la identidad real de cada quadlet
-
-- **WHEN** se llama a `GET /api/v1/units` y hay quadlets instaladas
-- **THEN** SHALL responder `200` con `{data}` conteniendo, por cada quadlet, al menos su `name`, `active_state`, `sub_state`, `unit_file_state` y su `file_name` (el basename del fichero de la quadlet, p. ej. `web.container`)
-
-#### Scenario: La ruta no se publica
-
-- **WHEN** se inspecciona cualquier unidad del listado
-- **THEN** SHALL contener el nombre de fichero pero NO la ruta del sistema de ficheros de la que systemd la generó
-
-#### Scenario: Sin quadlets
-
-- **WHEN** el usuario no tiene quadlets instaladas
-- **THEN** SHALL responder `200` con `{data}` como array vacío
-
-### Requirement: Ruta de stream de unidades
-
-El servidor SHALL exponer `GET /api/v1/units/stream` como ruta de negocio bajo `/api/v1/`, devolviendo un flujo `text/event-stream` con la instantánea de las quadlets (ver la capability `unidades-en-vivo`). El método `GET` SHALL ser el único admitido.
-
-#### Scenario: Stream disponible
-
-- **WHEN** se pide `GET /api/v1/units/stream`
-- **THEN** SHALL responder `200` con `Content-Type: text/event-stream`
-
-#### Scenario: Método no permitido en el stream
-
-- **WHEN** se usa un método distinto de `GET` sobre `/api/v1/units/stream`
-- **THEN** la respuesta SHALL ser `405` con la envoltura `{error}` habitual
-
 ### Requirement: Partición público/negocio
 
 En modo `oidc`, el servidor SHALL servir la superficie de negocio tras un gate que exige sesión válida y permitida, y SHALL mantener públicas únicamente la salud y las rutas de login, callback y logout. Sin sesión SHALL responder `401`; con sesión de una identidad fuera de la lista permitida SHALL responder `403` con código `forbidden` y cookie borrada. Un método no permitido sobre una ruta de negocio SHALL seguir respondiendo `405` con la envoltura, con independencia de la sesión.
@@ -188,11 +154,11 @@ En modo `oidc`, el servidor SHALL servir la superficie de negocio tras un gate q
 
 ### Requirement: Ruta de stream de logs
 
-El servidor SHALL exponer `GET /api/v1/units/{name}/logs/stream` como ruta de negocio bajo `/api/v1/`, devolviendo un flujo `text/event-stream` con los logs del contenedor de la unidad (ver la capability `registros`). SHALL admitirse únicamente `GET`, y la ruta SHALL quedar bajo la protección del gate como el resto de la superficie de negocio. Si la unidad no tiene contenedor, SHALL responder un error explícito con la envoltura `{error}` en lugar de abrir el flujo.
+El servidor SHALL exponer `GET /api/v1/model/entities/{file}/logs/stream` como ruta de negocio bajo `/api/v1/`, devolviendo un flujo `text/event-stream` con los logs del contenedor del servicio cuyo nombre de archivo es `{file}` (ver la capability `registros`). SHALL admitirse únicamente `GET`, y la ruta SHALL quedar bajo la protección del gate como el resto de la superficie de negocio. Un archivo que no sea un servicio descubierto en la raíz —recurso, no soportado o fuera de la raíz— SHALL responder `404` con código `unit_not_found` sin abrir el flujo. Si el servicio no tiene contenedor, SHALL responder un error explícito con la envoltura `{error}` en lugar de abrir el flujo.
 
 #### Scenario: Stream de logs disponible
 
-- **WHEN** se pide `GET /api/v1/units/{name}/logs/stream` con una unidad que tiene contenedor
+- **WHEN** se pide `GET /api/v1/model/entities/{file}/logs/stream` con un servicio descubierto que tiene contenedor
 - **THEN** SHALL responder `200` con `Content-Type: text/event-stream`
 
 #### Scenario: Método no permitido
@@ -205,9 +171,14 @@ El servidor SHALL exponer `GET /api/v1/units/{name}/logs/stream` como ruta de ne
 - **WHEN** en modo `oidc` se pide la ruta de logs sin sesión válida
 - **THEN** SHALL responder `401` con la envoltura `{error}` y NO SHALL abrir el flujo
 
-#### Scenario: Unidad sin contenedor
+#### Scenario: Archivo que no es un servicio descubierto
 
-- **WHEN** se piden los logs de una unidad sin contenedor
+- **WHEN** se piden los logs de un recurso, de un archivo no soportado o de uno fuera de la raíz
+- **THEN** SHALL responder `404` con código `unit_not_found` sin abrir el flujo
+
+#### Scenario: Servicio sin contenedor
+
+- **WHEN** se piden los logs de un servicio sin contenedor
 - **THEN** SHALL responder un error explícito con la envoltura `{error}` (no un flujo vacío)
 
 ### Requirement: Ruta de stream de trabajos
@@ -255,7 +226,7 @@ El servidor SHALL exponer `GET /api/v1/auth/login`, `GET /api/v1/auth/callback` 
 
 ### Requirement: Seguridad HTTP
 
-Toda petición SHALL traer un `Host` permitido: uno de `PODPOT_ALLOWED_HOSTS` o un host loopback (`127.0.0.1`, `localhost`, `[::1]`) con el puerto de escucha o sin puerto. Un `Host` ausente, malformado o ajeno SHALL responder `403` con código `host_not_allowed` y la envoltura, en la API, en el panel y en la salud, sin tocar negocio. Toda mutación de la API —acciones de unidad, creación, edición, borrado y logout— SHALL exigir la cabecera `x-podpot-request: 1`; sin ella SHALL responder `403` con código `csrf_rejected` sin ejecutar nada, y el logout sin cabecera NO SHALL borrar la sesión. Si una mutación o un flujo SSE trae `Origin`, su host SHALL estar permitido y su esquema SHALL ser HTTP o HTTPS; en caso contrario SHALL responder `403` con código `origin_not_allowed`. Si `Sec-Fetch-Site` viene en una mutación y no es `same-origin` ni `none`, SHALL rechazarse como CSRF. El cuerpo de petición de la API SHALL limitarse a 1 MiB; por encima SHALL responder `413` con la envoltura. Toda respuesta —API, error, panel y SSE— SHALL llevar CSP restrictiva sin script inline ni eval, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` mínima y protección de framing con `frame-ancestors`; HSTS SHALL enviarse solo cuando el redirect OIDC configurado sea HTTPS. La capa NO SHALL romper la partición público/negocio ni el `404`/`405` con envoltura, y NO SHALL añadirse CORS.
+Toda petición SHALL traer un `Host` permitido: uno de `PODPOT_ALLOWED_HOSTS` o un host loopback (`127.0.0.1`, `localhost`, `[::1]`) con el puerto de escucha o sin puerto. Un `Host` ausente, malformado o ajeno SHALL responder `403` con código `host_not_allowed` y la envoltura, en la API, en el panel y en la salud, sin tocar negocio. Toda mutación de la API —acciones del modelo, creación, edición, borrado y logout— SHALL exigir la cabecera `x-podpot-request: 1`; sin ella SHALL responder `403` con código `csrf_rejected` sin ejecutar nada, y el logout sin cabecera NO SHALL borrar la sesión. Si una mutación o un flujo SSE trae `Origin`, su host SHALL estar permitido y su esquema SHALL ser HTTP o HTTPS; en caso contrario SHALL responder `403` con código `origin_not_allowed`. Si `Sec-Fetch-Site` viene en una mutación y no es `same-origin` ni `none`, SHALL rechazarse como CSRF. El cuerpo de petición de la API SHALL limitarse a 1 MiB; por encima SHALL responder `413` con la envoltura. Toda respuesta —API, error, panel y SSE— SHALL llevar CSP restrictiva sin script inline ni eval, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy` mínima y protección de framing con `frame-ancestors`; HSTS SHALL enviarse solo cuando el redirect OIDC configurado sea HTTPS. La capa NO SHALL romper la partición público/negocio ni el `404`/`405` con envoltura, y NO SHALL añadirse CORS.
 
 #### Scenario: Mutación sin cabecera CSRF
 
@@ -294,14 +265,13 @@ Toda petición SHALL traer un `Host` permitido: uno de `PODPOT_ALLOWED_HOSTS` o 
 
 ### Requirement: Guardas de acciones delicadas y unidad propia
 
+La API SHALL proteger la unidad propia declarada con `PODPOT_SELF_UNIT` y `PODPOT_SELF_QUADLET`: si se declara una de las dos variables SHALL declararse también la otra, y ambas SHALL validarse al arrancar. Parar la unidad propia SHALL responder `403` con código `protected_unit`; borrar o editar su Quadlet SHALL responder también `403` con código `protected_unit`; reiniciarla SHALL exigir autenticación reciente como acción delicada. Sin declaración, podpot NO SHALL adivinar la unidad propia por nombre. La instantánea del modelo SHALL marcar `protected: true` en la tarjeta y el servicio propios declarados, para que el panel avise sin reconstruir la identidad.
 
-La API SHALL proteger la unidad propia declarada con `PODPOT_SELF_UNIT` y `PODPOT_SELF_QUADLET`: si se declara una de las dos variables SHALL declararse también la otra, y ambas SHALL validarse al arrancar. Parar la unidad propia SHALL responder `403` con código `protected_unit`; borrar o editar su Quadlet SHALL responder también `403` con código `protected_unit`; reiniciarla SHALL exigir autenticación reciente como acción delicada. Sin declaración, podpot NO SHALL adivinar la unidad propia por nombre. El listado de unidades y su stream SHALL publicar `protected: true` en la unidad propia declarada, para que el panel avise sin reconstruir la identidad.
-
-Accionar una unidad que no sea lo descubierto en la raíz —no
-esperada por ningún archivo descubierto o con procedencia de otra
-ruta— SHALL responder `404` con código `unit_not_found` aunque
-systemd la conozca, sin llamar a `StartUnit`, `StopUnit` ni
-`RestartUnit`. Pedir los logs de una unidad así SHALL responder
+Accionar lo que no sea lo descubierto en la raíz —un archivo que
+el modelo no conoce o una unidad con procedencia de otra ruta—
+SHALL responder `404` con código `unit_not_found` aunque systemd
+la conozca, sin llamar a `StartUnit`, `StopUnit` ni
+`RestartUnit`. Pedir los logs de un archivo así SHALL responder
 también `404` con código `unit_not_found` sin abrir el flujo. En
 binario de release, `PODPOT_SYSTEMD=fake` SHALL ser un error de
 configuración y el proceso NO SHALL arrancar; el fake SHALL seguir
@@ -322,14 +292,14 @@ disponible en tests y desarrollo debug.
 - **WHEN** se declara solo una de `PODPOT_SELF_UNIT` y `PODPOT_SELF_QUADLET`
 - **THEN** el arranque SHALL fallar nombrando la variable que falta
 
-#### Scenario: Accionar una unidad fuera de la raíz
+#### Scenario: Accionar fuera de la raíz
 
-- **WHEN** se acciona una unidad generada desde otra ruta
+- **WHEN** se acciona una entidad que el modelo no descubre en la raíz
 - **THEN** SHALL responder `404` con código `unit_not_found` sin llamar a `StartUnit`, `StopUnit` ni `RestartUnit`
 
-#### Scenario: Logs de una unidad fuera de la raíz
+#### Scenario: Logs fuera de la raíz
 
-- **WHEN** se piden los logs de una unidad generada desde otra ruta
+- **WHEN** se piden los logs de un archivo que no es un servicio descubierto en la raíz
 - **THEN** SHALL responder `404` con código `unit_not_found` sin abrir el flujo
 
 #### Scenario: Fake en release
@@ -339,14 +309,14 @@ disponible en tests y desarrollo debug.
 
 ### Requirement: Rutas del modelo
 
-
 El servidor SHALL exponer `GET /api/v1/model` con la instantánea
 completa del modelo —capas, tarjetas, servicios, recursos, externos,
 no gobernados y discrepancias— dentro de la envoltura `{data}`, tras
 el mismo gate de sesión que el resto de la superficie de negocio. Una
 capa caída NO SHALL convertir la respuesta en un 500: la instantánea
-la declara degradada. La API vieja de unidades SHALL seguir viva
-mientras el panel actual la use.
+la declara degradada. La API vieja de unidades —listado, stream y
+acción por nombre de unidad, con su campo `stack`— NO SHALL existir:
+el modelo es la única vía de lectura y acción sobre la casa.
 
 Las acciones del modelo SHALL exponerse como `POST
 /api/v1/model/cards/{id}/{action}` y `POST
@@ -379,3 +349,10 @@ diciendo cuáles valen.
 - **WHEN** un servicio de la tarjeta está bloqueado
 - **THEN** el desenlace SHALL ser `blocked`, ningún servicio SHALL
   accionarse y cada resultado SHALL decir su motivo
+
+#### Scenario: La API vieja ya no existe
+
+- **WHEN** se pide `GET /api/v1/units` o `GET /api/v1/units/stream`
+- **THEN** SHALL responder `404` con la envoltura de error, sin
+  listado ni campo `stack`
+

@@ -12,19 +12,49 @@ Backend en **Rust + Axum** (`backend/`), frontend en **React + Ant Design**
 
 Lo que podpot es hoy:
 
-- Un panel rootless para unidades Quadlet ya generadas por systemd, agrupadas
-  por prefijo de nombre y `groups.toml`.
-- Creación, edición y borrado tipados de Quadlets, acciones de arranque,
-  parada y reinicio, y estado en vivo por SSE.
-- Registros desde la API de Podman e inicio de sesión OIDC genérico.
+- Un panel rootless que descubre los archivos Quadlet en la raíz de
+  `~/.config/containers/systemd` —sin recursión ni drop-ins— y enseña
+  la casa como tres verdades —archivo, systemd y Podman— con las
+  discrepancias explicadas en vez de escondidas. Una capa que no
+  contesta se declara degradada; los estados no se inventan.
+- Tarjetas agrupadas solo por la etiqueta fija
+  `Label=podpot.stack=<nombre>` en los `.container`; un contenedor sin
+  etiqueta tiene tarjeta propia. Los recursos —`.volume`, `.network`,
+  `.image`, `.build`— no tienen dueña: cada uno existe una vez con su
+  ficha, se referencia desde las tarjetas que lo usan y se marca
+  compartido, con quién, cuando lo usan varias. Los objetos de Podman
+  sin archivo Quadlet se ven en una zona de externos en solo lectura, y
+  los archivos no soportados —`.pod`, `.kube`, `.artifact`— con su
+  motivo y sin acciones.
+- Arrancar, parar y reiniciar una tarjeta actúa solo sobre sus
+  contenedores, con resultado por servicio; un parcial nunca se resume
+  como éxito, y lo bloqueado dice por qué y no ejecuta. Los recursos
+  compartidos se respetan y se gestionan desde su ficha.
+- Página de creación con tres caminos —tarjeta nueva, servicio en una
+  tarjeta existente y recurso— con la etiqueta ya puesta cuando toca y
+  nada arrancado al crear. Búsqueda, tipo y estado comparten una línea
+  de filtros.
+- Edición y borrado tipados con la cerradura de la fase 0 intacta:
+  lista permitida, sesión de 7 días, cabecera CSRF, hosts permitidos y
+  reautenticación delicada. Los logs vienen de la API de Podman, por
+  nombre de archivo, y el estado en vivo por SSE.
 
-Lo que podpot **todavía no es**: tarjetas agrupadas por la etiqueta
-`podpot.stack`, recursos compartidos sin dueña, zona de externos, editor
-seguro, Down, Build, Update, auto-update nativo gobernado, gráficas de
-consumo, terminal ni limpieza protegida por referencias. Ese modelo está
-especificado y se construye por fases; la fase 0 (seguridad y publicación)
-está cerrada y el modelo nuevo viene después. Ver
-`plans/PLAN-032-ARCHIVED.md`.
+Lo que podpot **todavía no es**: editor seguro —crear y editar usa el
+formulario tipado provisional, y un archivo que difiere del render
+canónico se bloquea intacto con `409 unmodelled_content`—, Down, Build
+ni Update de tarjeta, logs de journald, gráficas de consumo, terminal,
+limpieza protegida por referencias —los externos no tienen salida hasta
+entonces— ni auto-update nativo gobernado: `AutoUpdate=` se enseña, no
+se gobierna. La fase 0 (seguridad y publicación) y la fase 1 (el modelo
+nuevo) están cerradas en `development`; ver
+`plans/PLAN-033-ARCHIVED.md`. Cerrar la fase 1 no autoriza release: el
+ejemplo Quadlet aún tiene que probarse en una máquina real, la ligereza
+medirse allí y la release aprobarse expresamente.
+
+¿Vienes de la agrupación por prefijo o de `groups.toml`? La guía de
+migración es [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md):
+etiqueta cada `.container` a mano, espera tarjetas propias hasta
+hacerlo y ten en cuenta que la API vieja de unidades ya no existe.
 
 ## Avisos antes de ejecutarlo
 
@@ -70,7 +100,8 @@ está cerrada y el modelo nuevo viene después. Ver
   Su unidad no se puede parar y su Quadlet no se edita ni se borra desde
   el panel (`403 protected_unit`); reiniciarla pide reautenticación. Sin
   declaración, podpot no adivina por nombre.
-- Acciones y logs solo sobre Quadlets reconocidas: lo demás es
+- Acciones y logs solo sobre lo descubierto en la raíz: un archivo que
+  el modelo no conoce, o una unidad generada desde otra ruta, es
   `404 unit_not_found`, aunque systemd conozca la unidad. El backend fake
   (`PODPOT_SYSTEMD=fake`) solo existe en debug y tests; un binario release
   se niega a arrancar con él.
@@ -104,7 +135,8 @@ usuario rootless, y por eso la lista permitida no es opcional.
 [`docs/migracion-fase-0.md`](docs/migracion-fase-0.md): parar el
 despliegue viejo, fuera `DATABASE_URL`, crear los secretos, registrar el
 redirect HTTPS exacto y esperar nuevo login y cabecera CSRF en clientes
-API. La ligereza se mide y se publica, no se promete:
+API. Si vienes de la agrupación por prefijo, la guía de la fase 1 está
+enlazada arriba. La ligereza se mide y se publica, no se promete:
 [`docs/ligereza.md`](docs/ligereza.md) guarda el método y la tabla de
 línea base.
 

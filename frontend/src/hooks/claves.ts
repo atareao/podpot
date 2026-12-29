@@ -3,7 +3,6 @@
  * una operación deliberada y no una cadena escrita a mano en cada mutación.
  */
 export const claves = {
-  units: ['units'] as const,
   /** `GET /model` — la instantánea del modelo de tres verdades. */
   modelo: ['modelo'] as const,
   /** Definición de una quadlet concreta, por nombre de fichero. */

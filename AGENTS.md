@@ -12,23 +12,25 @@ Quadlets, tarjetas por etiqueta `podpot.stack`, recursos sin dueña, tres
 verdades con discrepancias visibles, OIDC obligatorio fuera de loopback y
 despliegue como contenedor con su propio Quadlet.
 
-**Estado: fase 0 cerrada y fase 1 en curso (PR 5 de 6).**
+**Estado: fases 0 y 1 cerradas en `development`; sin release.**
 Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
-archivada en `plans/PLAN-032-ARCHIVED.md`; la fase 1, en
-`plans/PLAN-033.md`, ya tiene descubrimiento, modelo de tres verdades,
-panel de tarjetas, acciones adaptadas al grafo y página de creación
-con tres caminos. Queda la retirada del modelo anterior. No presentes
-el objetivo como si ya existiera, ni el estado actual como si fuera el
-objetivo.
+archivada en `plans/PLAN-032-ARCHIVED.md` y la fase 1 (modelo nuevo:
+descubrimiento, tres verdades, tarjetas y recursos, acciones adaptadas
+al grafo, creación con tres caminos y retirada del modelo anterior) en
+`plans/PLAN-033-ARCHIVED.md`. La puerta de release sigue abierta:
+ejemplo Quadlet probado en la máquina de Lorenzo —incluido que `%h` y
+`%t` expanden—, ligereza medida allí y aprobación expresa antes de
+`main` o release. No presentes el objetivo como si ya existiera, ni el
+estado actual como si fuera el objetivo.
 
 ## Estado actual frente a objetivo
 
 | Tema | Estado actual | Objetivo | Cambia en |
 |---|---|---|---|
-| Agrupación | Tarjetas por `Label=podpot.stack=<nombre>`, clave fija, y propia sin etiqueta; el prefijo y `groups.toml` solo quedan en la API vieja hasta el PR 6 | Igual | Hecho en fase 1 PR 3; retirada en PR 6 |
-| Descubrimiento | Raíz de `~/.config/containers/systemd`, sin recursión ni drop-ins; accionar y logs solo sobre lo descubierto en la raíz | Igual | Hecho en fase 1 PR 1 y 4 |
-| Tipos | Cinco tipos gobernados creables y editables en campos mínimos; `.pod`, `.kube` y `.artifact` no soportados | Igual | Hecho en fase 1 PR 5 |
-| Recursos | Ficha propia sin dueña, referencias desde tarjetas, compartido con quién; la tarjeta solo acciona sus `.container` | Igual | Hecho en fase 1 PR 2-4 |
+| Agrupación | Tarjetas por `Label=podpot.stack=<nombre>`, clave fija, y propia sin etiqueta; sin prefijo, sin `groups.toml` leído y sin API vieja de unidades | Igual | Hecho en fase 1 |
+| Descubrimiento | Raíz de `~/.config/containers/systemd`, sin recursión ni drop-ins; accionar y logs solo sobre lo descubierto en la raíz, por nombre de archivo | Igual | Hecho en fase 1 |
+| Tipos | Cinco tipos gobernados creables y editables en campos mínimos; `.pod`, `.kube` y `.artifact` no soportados | Igual | Hecho en fase 1 |
+| Recursos | Ficha propia sin dueña, referencias desde tarjetas, compartido con quién; la tarjeta solo acciona sus `.container` | Igual | Hecho en fase 1 |
 | Editor | Formulario tipado con guarda canónica desde el PR 6: editar un fichero que difiere del render de los campos modelados se bloquea (`unmodelled_content`) sin tocarlo | Editor seguro con validación del generador, conflicto y copia previa | Editor en fase 2 |
 | Logs | API de Podman | journald por unidad más salida de acciones | Fase 3 |
 | Acceso a systemd/Podman | D-Bus directo, sin invocar binarios | Híbrido: D-Bus, API de Podman y CLI canónica (generador `--dryrun`, `journalctl`) | Fases 2-3 |
@@ -98,9 +100,32 @@ podman run --rm --userns=keep-id \
   cambia el nombre de la unidad; `ContainerName=` solo el del contenedor.
 - Las Quadlets aparecen como unidades **`UnitFileState=generated`**: no las
   trates como unidades normales al filtrar.
-- El descubrimiento actual **solo mira el primer nivel** de los directorios
-  fuente. El objetivo es la raíz de `~/.config/containers/systemd`, sin
-  recursión y sin drop-ins.
+- El descubrimiento **solo mira el primer nivel** de la raíz de
+  `~/.config/containers/systemd` —o el directorio que resuelva
+  `PODPOT_QUADLET_DIR`—, sin recursión y sin drop-ins. Un `groups.toml`
+  presente se ignora y no se borra.
+- **Parseo conservador**: podpot lee lo necesario para el modelo y las
+  referencias; clave desconocida tolerada e inválido solo por gramática,
+  UTF-8, sección principal ausente, etiqueta repetida distinta o nombre
+  inválido. No te conviertas en segunda verdad frente al generador: la
+  validación de verdad es su `--dryrun`, que llega con el editor.
+- **Sufijos de unidad por tipo**: `.container` da `<stem>.service`,
+  `.volume` da `<stem>-volume.service`, y así con network, image y
+  build; `ServiceName=` en `[Install]` cambia el nombre de la unidad y
+  `ContainerName=` solo el del contenedor. Archivo, unidad y objeto
+  real pueden llevar tres nombres distintos: enlázalos, no los igualas.
+- **Referencias por nombre marcadas**: una referencia por nombre crudo
+  que casa con el recurso de un Quadlet se enseña como referencia a su
+  ficha marcada *por nombre*, porque no crea dependencia en systemd.
+  Conflicto de nombre y referencia ambigua bloquean actuar; nunca se
+  elige en silencio.
+- **Capas degradables**: sin bus, sin socket o sin directorio, la
+  instantánea se sirve con la capa marcada degradada y estados en
+  `null`/`unknown`, nunca con un 500 ni con estados inventados.
+- **Identidad por archivo**: servicio y recurso se identifican por su
+  nombre de archivo del modelo, sin *fallback* al nombre de unidad. El
+  canal de trabajos sí publica el nombre de unidad, porque un job de
+  systemd se identifica por su unidad.
 - Sin base de datos: no reintroduzcas SQLite ni otra persistencia sin
   justificarla; el estado sale de archivos, systemd y Podman, y el registro
   de acciones va al journal con actor `sub`, nunca con contenido ni secretos.

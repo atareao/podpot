@@ -1,5 +1,9 @@
 # Título de edición con la identidad publicada
 
+
+> **Documento histórico.** Describe un follow-up de la tabla anterior; la identidad por nombre de archivo sigue en el panel de tarjetas de la fase 1. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Cierre del follow-up #34: el título de la tarjeta de edición usa la misma identidad que la fila, el `Popconfirm` y los avisos, es decir, el `file_name` publicado por la API. Antes usaba `enEdicion.name`.
