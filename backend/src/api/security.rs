@@ -41,7 +41,7 @@ pub const VALOR_CSRF: &str = "1";
 
 /// El cuerpo máximo de una petición a la API: 1 MiB.
 ///
-/// Lo que la API recibe son formularios tipados pequeños; 1 MiB sobra y
+/// Lo que la API recibe fuera del editor es pequeño; 1 MiB sobra y
 /// acota lo que una petición puede hacer leer al proceso.
 pub const LIMITE_CUERPO: usize = 1024 * 1024;
 
@@ -715,7 +715,7 @@ mod tests {
         let (status, cuerpo) = peticion_con_cabeceras(
             &entorno.app(),
             Method::POST,
-            "/api/v1/quadlets",
+            "/api/v1/model/cards/web/start",
             &[HOST_LOCAL, CSRF, ("content-type", "application/json")],
             Some(grande),
         )

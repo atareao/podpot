@@ -1,20 +1,19 @@
-//! La creación de quadlets nuevas: el vocabulario y las reglas del dominio.
+//! El vocabulario de las quadlets: tipos gobernados, identidad por
+//! nombre de fichero y la definición leída para la ficha.
 //!
-//! Una quadlet **es** un fichero de Podman del que el generador de systemd
-//! deriva una unidad, así que crearla son cuatro pasos y en este módulo viven
-//! los dos que **no** tocan nada:
+//! Una quadlet **es** un fichero de Podman del que el generador de
+//! systemd deriva una unidad. Crear y editar son texto entero por el
+//! pipeline seguro del editor; aquí viven la identidad
+//! ([`Quadlet::from_file_name`]), el descubrimiento, el parseo
+//! conservador del modelo y la lectura tipada de la definición
+//! ([`QuadletDraft::parse`]) para la ficha de inspección.
 //!
-//! 1. validar el nombre y el tipo ([`QuadletDraft::validate`]),
-//! 2. derivar el contenido del fichero de la plantilla tipada
-//!    ([`QuadletDraft::render`]) —nunca de un cuerpo que mande el cliente—,
-//! 3. escribir en el directorio canónico ([`store`]) y
-//! 4. recargar systemd y registrar la creación ([`service`]).
-//!
-//! El tipo es un enumerado cerrado y no la extensión en crudo porque las que se
-//! pueden **crear** son los cinco tipos gobernados: `.pod`, `.kube` y
-//! `.artifact` se enseñan no soportados y `.desktop` sale del mismo generador
-//! sin ser una quadlet. La extensión que llega se lee con
-//! [`QuadletKind::from_extension`], que es la única puerta a un [`QuadletKind`].
+//! El tipo es un enumerado cerrado y no la extensión en crudo porque
+//! los que se gobiernan son cinco: `.pod`, `.kube` y `.artifact` se
+//! enseñan no soportados y `.desktop` sale del mismo generador sin
+//! ser una quadlet. La extensión que llega se lee con
+//! [`QuadletKind::from_extension`], que es la única puerta a un
+//! [`QuadletKind`].
 
 pub mod discovery;
 pub mod parse;
@@ -96,8 +95,8 @@ impl QuadletKind {
 
     /// La cabecera de la sección principal del fichero, sin los corchetes.
     ///
-    /// Es la sección donde el render escribe las claves del tipo
-    /// ([`QuadletDraft::render`]) y, por tanto, la única que la lectura considera:
+    /// Es la sección de las claves del tipo y, por tanto, la única que la
+    /// lectura considera:
     /// una clave modelada escrita en otra sección no es un campo de esta quadlet.
     pub const fn seccion(&self) -> &'static str {
         match self {
@@ -182,30 +181,6 @@ pub enum QuadletError {
         kind: String,
     },
 
-    /// El tipo exige un campo que la petición no traía.
-    #[error("el tipo `{kind}` exige el campo `{field}`")]
-    MissingField {
-        /// El tipo que exige el campo.
-        kind: &'static str,
-        /// El campo que falta.
-        field: &'static str,
-    },
-
-    /// El valor de un campo traía estructura donde sólo cabe un valor.
-    ///
-    /// Un valor acaba en una línea `Clave=valor` del fichero, así que un salto de
-    /// línea —o cualquier carácter de control— no sería parte del valor: sería
-    /// una directiva o una sección nueva. La plantilla tipada sólo garantiza
-    /// estructura si el valor no puede contener estructura, y por eso se rechaza.
-    ///
-    /// El rechazo nombra el **campo** y nunca el valor, como cualquier `4xx` de la
-    /// casa: el valor que llegó se queda en el registro.
-    #[error("el campo `{field}` tiene un valor no válido")]
-    InvalidValue {
-        /// El campo cuyo valor no vale.
-        field: &'static str,
-    },
-
     /// El fichero no se pudo escribir.
     ///
     /// El mensaje **no** publica la ruta: el fichero vive en el home del usuario
@@ -235,18 +210,6 @@ pub enum QuadletError {
         causa: std::io::Error,
     },
 
-    /// El fichero actual lleva contenido que el formulario no modela.
-    ///
-    /// Comentarios, claves desconocidas, secciones ajenas o formato no
-    /// canónico: reescribir desde el struct tipado lo perdería en silencio,
-    /// así que la edición se bloquea con el fichero intacto hasta que
-    /// llegue el editor seguro.
-    #[error("la quadlet `{file_name}` lleva contenido no modelado y editarla lo perdería")]
-    UnmodelledContent {
-        /// El nombre de fichero que no se puede editar desde el panel.
-        file_name: String,
-    },
-
     /// El paso por systemd falló.
     ///
     /// Se reutiliza tal cual —`UnitRejected` y `Transport` incluidos— porque la
@@ -255,27 +218,14 @@ pub enum QuadletError {
     Systemd(#[from] SystemdError),
 }
 
-/// Lo que el cliente envía para crear una quadlet: la **entrada tipada**.
+/// La definición leída de una quadlet para la ficha de inspección.
 ///
-/// Es un struct con campos y no un cuerpo de fichero: el contrato no admite
-/// contenido libre —`deny_unknown_fields` cierra la puerta a un campo `content`
-/// o a cualquier otro que no esté declarado—, así que el fichero se **deriva**
-/// de estos campos y nunca se copia de lo que llegue.
-///
-/// `name` es el stem (sin extensión) y `kind` la extensión, sin el punto. Un
-/// `name` que ya traiga la extensión (`web.container`) se acepta y se recorta
-/// para no acabar con un `web.container.container`.
-///
-/// Los campos por tipo van todos en el mismo struct porque el cuerpo es un solo
-/// objeto JSON; los que exige cada tipo se validan al renderizar
-/// ([`QuadletDraft::render`]), no aquí: un `Option` que no se usa en ese tipo se
-/// ignora en silencio, que es lo que se espera de un campo de otro tipo.
-///
-/// El mismo struct es también la **respuesta** de la lectura
-/// ([`QuadletDraft::parse`]): así el cuerpo de `GET` tiene exactamente la forma
-/// del de `POST`/`PATCH` y un cliente puede precargar el formulario de edición sin
-/// traducir nada. Los opcionales ausentes **no** se serializan —ni `null` ni
-/// inventados—, y el contenido del fichero nunca viaja.
+/// Es un struct con campos y no un cuerpo de fichero: la lectura
+/// publica solo las claves modeladas y el contenido entero vive en
+/// la API del editor. Los campos por tipo van todos en el mismo
+/// struct porque la respuesta es un solo objeto JSON; los que no
+/// aplican a ese tipo quedan ausentes. Los opcionales ausentes **no**
+/// se serializan —ni `null` ni inventados—.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct QuadletDraft {
@@ -283,7 +233,7 @@ pub struct QuadletDraft {
     pub name: String,
     /// La extensión, sin el punto (`container`, `volume`, `network`, `image`, `build`).
     pub kind: String,
-    /// La imagen del contenedor o de la descarga (`.container` y `.image`, obligatoria).
+    /// La imagen del contenedor o de la descarga (`.container` y `.image`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
     /// El `ContainerName=` del contenedor.
@@ -313,10 +263,10 @@ pub struct QuadletDraft {
     /// Los `Network=` del contenedor, en orden: referencias por archivo o nombre.
     #[serde(default)]
     pub networks: Vec<String>,
-    /// El `ImageTag=` de la construcción (`.build`, obligatorio).
+    /// El `ImageTag=` de la construcción (`.build`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_tag: Option<String>,
-    /// El `File=` de la construcción (`.build`, obligatorio).
+    /// El `File=` de la construcción (`.build`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
 }
@@ -338,149 +288,8 @@ impl QuadletDraft {
         QuadletKind::from_extension(&self.kind)
     }
 
-    /// Comprueba el nombre y el tipo, sin tocar el disco.
-    ///
-    /// El nombre de tarjeta se valida con el mismo charset que el stem: es la
-    /// identidad de la tarjeta y el valor de una etiqueta, no texto libre.
-    pub fn validate(&self) -> Result<QuadletKind, QuadletError> {
-        let stem = self.stem();
-
-        if !stem_valido(stem) {
-            return Err(QuadletError::InvalidName {
-                stem: stem.to_owned(),
-            });
-        }
-
-        if let Some(stack) = &self.stack
-            && !stem_valido(stack.trim())
-        {
-            return Err(QuadletError::InvalidValue { field: "stack" });
-        }
-
-        self.kind()
-    }
-
-    /// Renderiza el contenido del fichero desde la plantilla de su tipo.
-    ///
-    /// El orden de las líneas es fijo —el del propio tipo y, dentro de él, el de
-    /// los vectores, que conservan el orden en que llegaron— para que dos
-    /// peticiones iguales den un fichero idéntico. No hay ninguna línea que venga
-    /// de fuera: cada sección y cada clave las pone esta función, y de la petición
-    /// sólo salen los **valores** de los campos declarados, que además pasan por
-    /// [`valor_de_campo`]: un valor no puede traer estructura, así que no puede
-    /// colar una directiva ni una sección nueva.
-    pub fn render(&self) -> Result<String, QuadletError> {
-        let kind = self.kind()?;
-
-        // Una cabecera de sección y sus líneas `Clave=valor`, en el orden en que
-        // se van añadiendo. Se compone con `push_str` en vez de con `format!` de
-        // una pieza entera para que el orden quede a la vista, línea a línea.
-        let mut fichero = String::new();
-
-        match kind {
-            QuadletKind::Container => {
-                fichero.push_str("[Container]\n");
-
-                let imagen = self.image.as_deref().ok_or(QuadletError::MissingField {
-                    kind: "container",
-                    field: "image",
-                })?;
-                fichero.push_str(&format!("Image={}\n", valor_de_campo("image", imagen)?));
-
-                if let Some(stack) = &self.stack {
-                    let stack = valor_de_campo("stack", stack)?;
-                    if !stem_valido(stack) {
-                        return Err(QuadletError::InvalidValue { field: "stack" });
-                    }
-                    fichero.push_str(&format!("Label=podpot.stack={stack}\n"));
-                }
-                if let Some(nombre) = &self.container_name {
-                    fichero.push_str(&format!(
-                        "ContainerName={}\n",
-                        valor_de_campo("container_name", nombre)?
-                    ));
-                }
-                for puerto in &self.publish_ports {
-                    fichero.push_str(&format!(
-                        "PublishPort={}\n",
-                        valor_de_campo("publish_ports", puerto)?
-                    ));
-                }
-                for red in &self.networks {
-                    fichero.push_str(&format!("Network={}\n", valor_de_campo("networks", red)?));
-                }
-                for volumen in &self.volumes {
-                    fichero.push_str(&format!("Volume={}\n", valor_de_campo("volumes", volumen)?));
-                }
-                for entorno in &self.environments {
-                    fichero.push_str(&format!(
-                        "Environment={}\n",
-                        valor_de_campo("environments", entorno)?
-                    ));
-                }
-            }
-            QuadletKind::Volume => {
-                fichero.push_str("[Volume]\n");
-
-                if let Some(nombre) = &self.volume_name {
-                    fichero.push_str(&format!(
-                        "VolumeName={}\n",
-                        valor_de_campo("volume_name", nombre)?
-                    ));
-                }
-            }
-            QuadletKind::Network => {
-                fichero.push_str("[Network]\n");
-
-                if let Some(nombre) = &self.network_name {
-                    fichero.push_str(&format!(
-                        "NetworkName={}\n",
-                        valor_de_campo("network_name", nombre)?
-                    ));
-                }
-                if let Some(subnet) = &self.subnet {
-                    fichero.push_str(&format!("Subnet={}\n", valor_de_campo("subnet", subnet)?));
-                }
-            }
-            QuadletKind::Image => {
-                fichero.push_str("[Image]\n");
-
-                let imagen = self.image.as_deref().ok_or(QuadletError::MissingField {
-                    kind: "image",
-                    field: "image",
-                })?;
-                fichero.push_str(&format!("Image={}\n", valor_de_campo("image", imagen)?));
-            }
-            QuadletKind::Build => {
-                fichero.push_str("[Build]\n");
-
-                let etiqueta = self
-                    .image_tag
-                    .as_deref()
-                    .ok_or(QuadletError::MissingField {
-                        kind: "build",
-                        field: "image_tag",
-                    })?;
-                fichero.push_str(&format!(
-                    "ImageTag={}\n",
-                    valor_de_campo("image_tag", etiqueta)?
-                ));
-                let fichero_build = self.file.as_deref().ok_or(QuadletError::MissingField {
-                    kind: "build",
-                    field: "file",
-                })?;
-                fichero.push_str(&format!(
-                    "File={}\n",
-                    valor_de_campo("file", fichero_build)?
-                ));
-            }
-        }
-
-        Ok(fichero)
-    }
-
-    /// Parsea el **contenido de un fichero** de vuelta a los campos tipados de su
-    /// tipo: es el inverso de [`QuadletDraft::render`].
+    /// Parsea el **contenido de un fichero** a los campos tipados de su
+    /// tipo para la ficha de inspección.
     ///
     /// La identidad —el stem y el tipo— sale de la quadlet ya resuelta
     /// ([`Quadlet::from_file_name`]), no del contenido: el fichero sólo aporta los
@@ -490,10 +299,10 @@ impl QuadletDraft {
     /// `[Service]`…) se ignoran. El contenido libre **no** viaja: la lectura es un
     /// struct tipado, nunca un volcado del fichero.
     ///
-    /// Un campo que no esté en el fichero se queda con el valor por defecto
-    /// coherente con el render: `None` para los opcionales y vacío para los
-    /// vectores. La lectura **no** exige los campos obligatorios de la escritura
-    /// —un `.container` sin `Image=` se lee con `image: None`—: quien lee informa
+    /// Un campo que no esté en el fichero se queda con el valor por defecto:
+    /// `None` para los opcionales y vacío para los vectores. La lectura
+    /// **no** exige campos —un `.container` sin `Image=` se lee con
+    /// `image: None`—: quien lee informa
     /// de lo que el fichero tiene, y es la escritura la que vuelve a exigirlos.
     ///
     /// No es falible: el contenido de un fichero que existe se lee tal cual, y las
@@ -579,31 +388,13 @@ impl QuadletDraft {
 
     /// Resuelve el nombre de fichero y el de unidad generado.
     pub fn quadlet(&self) -> Result<Quadlet, QuadletError> {
-        let kind = self.validate()?;
+        let kind = self.kind()?;
         let stem = self.stem();
 
         Ok(Quadlet {
             file_name: self.file_name(),
             unit_name: kind.unit_name(stem)?,
             kind,
-        })
-    }
-
-    /// ¿El borrador describe exactamente el recurso cuyo nombre de fichero es
-    /// `file_name`?
-    ///
-    /// Editar **nunca** renombra: el stem y la extensión son la identidad, y un
-    /// borrador que resuelva a otro nombre de fichero es un intento de renombrar
-    /// —o de cambiar el tipo—, que se rechaza con [`QuadletError::InvalidName`]
-    /// sin tocar nada. Se compara el nombre de fichero completo, así que da igual
-    /// si lo que cambió fue el stem o la extensión.
-    pub fn describe_a(&self, file_name: &str) -> Result<(), QuadletError> {
-        if self.file_name() == file_name {
-            return Ok(());
-        }
-
-        Err(QuadletError::InvalidName {
-            stem: self.stem().to_owned(),
         })
     }
 }
@@ -672,24 +463,6 @@ impl Quadlet {
             .rsplit_once('.')
             .map_or(self.file_name.as_str(), |(stem, _)| stem)
     }
-}
-
-/// El valor de un campo, ya comprobado y recortado, o el rechazo que le toca.
-///
-/// Un valor de la plantilla acaba en una línea `Clave=valor`, así que **no** puede
-/// traer estructura: un salto de línea, un retorno o cualquier carácter de control
-/// convertirían el valor en una directiva o en una sección nueva, y eso es
-/// exactamente lo que el contrato prohíbe. Se recorta —un valor vacío o con sólo
-/// espacios no es un valor— y se rechaza con [`QuadletError::InvalidValue`], que
-/// nombra el campo y nunca el valor.
-fn valor_de_campo<'a>(campo: &'static str, valor: &'a str) -> Result<&'a str, QuadletError> {
-    let limpio = valor.trim();
-
-    if limpio.is_empty() || limpio.chars().any(char::is_control) {
-        return Err(QuadletError::InvalidValue { field: campo });
-    }
-
-    Ok(limpio)
 }
 
 /// ¿El stem puede ser el nombre de un fichero de quadlet?
@@ -858,8 +631,7 @@ mod tests {
     #[test]
     fn los_stems_admisibles_pasan_la_validacion() {
         for bueno in ["web", "voicebox.prod", "ata-CT2000_1", "a1", "web2"] {
-            borrador(bueno, "container")
-                .validate()
+            Quadlet::from_file_name(&format!("{bueno}.container"))
                 .unwrap_or_else(|error| panic!("{bueno:?} tendría que valer: {error}"));
         }
     }
@@ -880,8 +652,7 @@ mod tests {
             "web\n",
             "web\t.container",
         ] {
-            let error = borrador(malo, "container")
-                .validate()
+            let error = Quadlet::from_file_name(&format!("{malo}.container"))
                 .expect_err("no puede colarse como nombre de quadlet");
 
             assert!(
@@ -889,199 +660,6 @@ mod tests {
                 "se esperaba un nombre inválido para {malo:?}: {error}"
             );
         }
-    }
-
-    /// El tipo se valida en el mismo paso: `.desktop` no es un tipo creable.
-    #[test]
-    fn un_tipo_no_creable_no_pasa_la_validacion() {
-        let error = borrador("web", "desktop")
-            .validate()
-            .expect_err("no puede colarse como tipo creable");
-
-        assert!(matches!(error, QuadletError::InvalidKind { .. }), "{error}");
-    }
-
-    /// Escenario «Contenido derivado del tipo»: el fichero de un contenedor sale
-    /// de sus campos, en un orden estable.
-    #[test]
-    fn el_contenedor_se_renderiza_desde_sus_campos() {
-        let draft = QuadletDraft {
-            image: Some("docker.io/library/nginx:latest".to_owned()),
-            container_name: Some("web".to_owned()),
-            publish_ports: vec!["8080:80".to_owned(), "8443:443".to_owned()],
-            volumes: vec!["web-data:/data:Z".to_owned()],
-            environments: vec!["TZ=Europe/Madrid".to_owned()],
-            ..borrador("web", "container")
-        };
-
-        assert_eq!(
-            draft
-                .render()
-                .expect("un contenedor con imagen se renderiza"),
-            "[Container]\n\
-             Image=docker.io/library/nginx:latest\n\
-             ContainerName=web\n\
-             PublishPort=8080:80\n\
-             PublishPort=8443:443\n\
-             Volume=web-data:/data:Z\n\
-             Environment=TZ=Europe/Madrid\n"
-        );
-    }
-
-    /// Un contenedor sin campos opcionales lleva sólo la imagen.
-    #[test]
-    fn el_contenedor_minimo_lleva_solo_la_imagen() {
-        assert_eq!(
-            contenedor("web").render().expect("se renderiza"),
-            "[Container]\nImage=docker.io/library/nginx:latest\n"
-        );
-    }
-
-    /// Y el render es determinista: dos veces, lo mismo.
-    #[test]
-    fn el_render_es_determinista() {
-        let draft = contenedor("web");
-
-        assert_eq!(
-            draft.render().expect("se renderiza"),
-            draft.render().expect("se renderiza")
-        );
-    }
-
-    #[test]
-    fn el_volumen_se_renderiza_desde_sus_campos() {
-        let con_nombre = QuadletDraft {
-            volume_name: Some("web-data".to_owned()),
-            ..borrador("web-data", "volume")
-        };
-
-        assert_eq!(
-            con_nombre.render().expect("se renderiza"),
-            "[Volume]\nVolumeName=web-data\n"
-        );
-        assert_eq!(
-            borrador("web-data", "volume")
-                .render()
-                .expect("se renderiza"),
-            "[Volume]\n"
-        );
-    }
-
-    #[test]
-    fn la_red_se_renderiza_desde_sus_campos() {
-        let completa = QuadletDraft {
-            network_name: Some("web-net".to_owned()),
-            subnet: Some("10.88.0.0/24".to_owned()),
-            ..borrador("web-net", "network")
-        };
-
-        assert_eq!(
-            completa.render().expect("se renderiza"),
-            "[Network]\nNetworkName=web-net\nSubnet=10.88.0.0/24\n"
-        );
-        assert_eq!(
-            borrador("web-net", "network")
-                .render()
-                .expect("se renderiza"),
-            "[Network]\n"
-        );
-    }
-
-    #[test]
-    fn la_imagen_y_la_construccion_se_renderizan_desde_sus_campos() {
-        let imagen = QuadletDraft {
-            image: Some("docker.io/library/nginx:latest".to_owned()),
-            ..borrador("web", "image")
-        };
-        assert_eq!(
-            imagen.render().expect("se renderiza"),
-            "[Image]\nImage=docker.io/library/nginx:latest\n"
-        );
-
-        let construccion = QuadletDraft {
-            image_tag: Some("localhost/web:latest".to_owned()),
-            file: Some("Containerfile".to_owned()),
-            ..borrador("web", "build")
-        };
-        assert_eq!(
-            construccion.render().expect("se renderiza"),
-            "[Build]\nImageTag=localhost/web:latest\nFile=Containerfile\n"
-        );
-
-        // Sin sus campos mínimos no hay plantilla que valga.
-        assert!(matches!(
-            borrador("web", "image").render(),
-            Err(QuadletError::MissingField { field: "image", .. })
-        ));
-        assert!(matches!(
-            borrador("web", "build").render(),
-            Err(QuadletError::MissingField {
-                field: "image_tag",
-                ..
-            })
-        ));
-    }
-
-    /// La etiqueta de tarjeta y las referencias por archivo viajan en el
-    /// borrador: crear un servicio las escribe y leerlas las devuelve.
-    #[test]
-    fn la_etiqueta_y_las_referencias_viajan_en_el_borrador() {
-        let draft = QuadletDraft {
-            stack: Some("atareao".to_owned()),
-            networks: vec!["web-net.network".to_owned()],
-            volumes: vec!["datos.volume:/data".to_owned()],
-            ..contenedor("web")
-        };
-
-        let contenido = draft.render().expect("se renderiza");
-        assert_eq!(
-            contenido,
-            "[Container]\nImage=docker.io/library/nginx:latest\n\
-             Label=podpot.stack=atareao\nNetwork=web-net.network\n\
-             Volume=datos.volume:/data\n"
-        );
-
-        let quadlet = Quadlet::from_file_name("web.container").expect("válida");
-        assert_eq!(QuadletDraft::parse(&quadlet, &contenido), draft);
-    }
-
-    /// Un nombre de tarjeta fuera del charset se rechaza antes de tocar disco.
-    #[test]
-    fn un_nombre_de_tarjeta_invalido_se_rechaza() {
-        for malo in ["con espacios", "salto\nUser=root", "-empieza-mal", ""] {
-            let draft = QuadletDraft {
-                stack: Some(malo.to_owned()),
-                ..contenedor("web")
-            };
-            assert!(
-                matches!(
-                    draft.validate(),
-                    Err(QuadletError::InvalidValue { field: "stack" })
-                ),
-                "la tarjeta {malo:?} tendría que rechazarse"
-            );
-            assert!(draft.render().is_err());
-        }
-    }
-
-    /// Un contenedor sin imagen no se puede renderizar: la plantilla pide el
-    /// campo y su ausencia es un rechazo de la petición, no un fichero a medias.
-    #[test]
-    fn un_contenedor_sin_imagen_deja_un_campo_que_falta() {
-        let error = borrador("web", "container")
-            .render()
-            .expect_err("un contenedor sin imagen no se puede escribir");
-
-        assert!(
-            matches!(
-                error,
-                QuadletError::MissingField {
-                    kind: "container",
-                    field: "image"
-                }
-            ),
-            "se esperaba que faltara el campo image: {error}"
-        );
     }
 
     /// Escenario «Contenido libre rechazado»: un campo `content` (o cualquier
@@ -1102,93 +680,6 @@ mod tests {
             error.to_string().contains("content"),
             "el rechazo tiene que nombrar el campo que no encaja: {error}"
         );
-    }
-
-    /// Y el contenido sale del tipo, no de lo que llegue: dos borradores del
-    /// mismo nombre y distinto tipo dan ficheros distintos.
-    #[test]
-    fn el_contenido_sale_del_tipo_y_no_de_otro_sitio() {
-        let contenedor = contenedor("web").render().expect("se renderiza");
-        let volumen = borrador("web", "volume").render().expect("se renderiza");
-
-        assert_ne!(contenedor, volumen);
-        assert!(contenedor.starts_with("[Container]"), "{contenedor}");
-        assert!(volumen.starts_with("[Volume]"), "{volumen}");
-    }
-
-    /// Escenario «Valor con estructura»: un valor no puede traer un salto de
-    /// línea —ni ningún carácter de control—, porque acabaría en una línea
-    /// `Clave=valor` del fichero y un `\n` sería una directiva nueva colada por la
-    /// puerta del valor. La plantilla tipada sólo garantiza estructura si el
-    /// valor no puede contener estructura.
-    #[test]
-    fn un_valor_con_salto_de_linea_no_inyecta_directivas() {
-        let draft = QuadletDraft {
-            image: Some("nginx\nUser=root".to_owned()),
-            ..borrador("web", "container")
-        };
-
-        let error = draft
-            .render()
-            .expect_err("un valor con un salto de línea no puede colarse");
-
-        assert!(
-            matches!(error, QuadletError::InvalidValue { field: "image" }),
-            "se esperaba un valor inválido en `image`: {error}"
-        );
-    }
-
-    /// El rechazo vale para cualquier campo de texto y para cualquier carácter de
-    /// control, no sólo para el `image` de un contenedor.
-    #[test]
-    fn ningun_campo_admite_controles_ni_valores_vacios() {
-        let casos: [(&str, QuadletDraft); 5] = [
-            (
-                "container_name",
-                QuadletDraft {
-                    container_name: Some("web\r\nUser=root".to_owned()),
-                    ..contenedor("web")
-                },
-            ),
-            (
-                "volumes",
-                QuadletDraft {
-                    volumes: vec!["/data\0:/data".to_owned()],
-                    ..contenedor("web")
-                },
-            ),
-            (
-                "environments",
-                QuadletDraft {
-                    environments: vec!["TZ=Europe/Madrid\tX".to_owned()],
-                    ..contenedor("web")
-                },
-            ),
-            (
-                "volume_name",
-                QuadletDraft {
-                    volume_name: Some("   ".to_owned()),
-                    ..borrador("web-data", "volume")
-                },
-            ),
-            (
-                "subnet",
-                QuadletDraft {
-                    subnet: Some("10.88.0.0/24\nSubnet=1.2.3.4/32".to_owned()),
-                    ..borrador("web-net", "network")
-                },
-            ),
-        ];
-
-        for (campo, draft) in casos {
-            match draft.render() {
-                Ok(fichero) => panic!("el valor de `{campo}` se coló en el fichero: {fichero}"),
-                Err(error) => assert!(
-                    matches!(&error, QuadletError::InvalidValue { field } if *field == campo),
-                    "se esperaba un valor inválido en `{campo}`: {error}"
-                ),
-            }
-        }
     }
 
     /// Documenta el comportamiento actual de una colisión de stem entre tipos
@@ -1328,37 +819,6 @@ mod tests {
         }
     }
 
-    /// Escenario «Intento de renombrado»: editar nunca renombra. Un borrador que
-    /// no describe exactamente el recurso indicado se rechaza con `InvalidName`.
-    #[test]
-    fn un_borrador_que_renombra_es_invalid_name() {
-        let contenedor = contenedor("web");
-
-        // El mismo recurso: el borrador describe `web.container`.
-        assert!(
-            contenedor.describe_a("web.container").is_ok(),
-            "un borrador del mismo nombre describe el recurso"
-        );
-
-        // Otro stem: intento de renombrar.
-        let error = contenedor
-            .describe_a("otro.container")
-            .expect_err("renombrar no está permitido");
-
-        assert!(matches!(error, QuadletError::InvalidName { .. }), "{error}");
-    }
-
-    /// Y un borrador de otro tipo tampoco describe el recurso: `web.volume` no es
-    /// `web.container`.
-    #[test]
-    fn un_borrador_de_otro_tipo_no_describe_el_recurso() {
-        let error = borrador("web", "volume")
-            .describe_a("web.container")
-            .expect_err("cambiar el tipo tampoco es editar el mismo recurso");
-
-        assert!(matches!(error, QuadletError::InvalidName { .. }), "{error}");
-    }
-
     /// Un contenedor con todos sus campos opcionales rellenos, para el ida y
     /// vuelta del parseo.
     fn contenedor_completo(name: &str) -> QuadletDraft {
@@ -1372,15 +832,19 @@ mod tests {
         }
     }
 
-    /// Escenario «Lectura de una quadlet»: el contenido que produce el render se
-    /// parsea de vuelta a **los mismos** campos. La lectura es el inverso de la
-    /// escritura, y el ida y vuelta vale para los cinco tipos gobernados.
+    /// Escenario «Lectura de una quadlet»: el contenido de cada tipo
+    /// gobernado se parsea a sus campos para la ficha de inspección.
     #[test]
-    fn el_contenido_se_parsea_de_vuelta_a_los_campos() {
+    fn el_contenido_se_parsea_a_los_campos() {
         let casos = [
-            ("web.container", contenedor_completo("web")),
+            (
+                "web.container",
+                "[Container]\nImage=docker.io/library/nginx:latest\nContainerName=web\nPublishPort=8080:80\nPublishPort=8443:443\nVolume=web-data:/data:Z\nEnvironment=TZ=Europe/Madrid\n",
+                contenedor_completo("web"),
+            ),
             (
                 "web-data.volume",
+                "[Volume]\nVolumeName=web-data\n",
                 QuadletDraft {
                     volume_name: Some("web-data".to_owned()),
                     ..borrador("web-data", "volume")
@@ -1388,6 +852,7 @@ mod tests {
             ),
             (
                 "web-net.network",
+                "[Network]\nNetworkName=web-net\nSubnet=10.88.0.0/24\n",
                 QuadletDraft {
                     network_name: Some("web-net".to_owned()),
                     subnet: Some("10.88.0.0/24".to_owned()),
@@ -1396,6 +861,7 @@ mod tests {
             ),
             (
                 "web.image",
+                "[Image]\nImage=docker.io/library/nginx:latest\n",
                 QuadletDraft {
                     image: Some("docker.io/library/nginx:latest".to_owned()),
                     ..borrador("web", "image")
@@ -1403,6 +869,7 @@ mod tests {
             ),
             (
                 "web.build",
+                "[Build]\nImageTag=localhost/web:latest\nFile=Containerfile\n",
                 QuadletDraft {
                     image_tag: Some("localhost/web:latest".to_owned()),
                     file: Some("Containerfile".to_owned()),
@@ -1411,22 +878,19 @@ mod tests {
             ),
         ];
 
-        for (file_name, draft) in casos {
-            let contenido = draft
-                .render()
-                .unwrap_or_else(|error| panic!("{file_name:?} tendría que renderizar: {error}"));
+        for (file_name, contenido, esperado) in casos {
             let quadlet = Quadlet::from_file_name(file_name).expect("es una quadlet válida");
 
             assert_eq!(
-                QuadletDraft::parse(&quadlet, &contenido),
-                draft,
-                "el ida y vuelta de {file_name:?} no devolvió los mismos campos"
+                QuadletDraft::parse(&quadlet, contenido),
+                esperado,
+                "el parseo de {file_name:?} no devolvió los campos esperados"
             );
         }
     }
 
     /// Escenario «Campo ausente»: lo que no está en el fichero se queda con el
-    /// valor por defecto coherente con el render —`None` para los opcionales y
+    /// valor por defecto —`None` para los opcionales y
     /// vacío para los vectores—, sin inventar valores.
     #[test]
     fn un_campo_ausente_queda_ausente() {
@@ -1443,7 +907,7 @@ mod tests {
     }
 
     /// Y el orden de los vectores se conserva: el parseo acumula en el orden en
-    /// que aparecen las líneas, igual que el render las escribió.
+    /// que aparecen las líneas en el fichero.
     #[test]
     fn el_orden_de_los_vectores_se_conserva_al_parsear() {
         let quadlet = Quadlet::from_file_name("web.container").expect("es una quadlet válida");

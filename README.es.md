@@ -31,25 +31,34 @@ Lo que podpot es hoy:
   como éxito, y lo bloqueado dice por qué y no ejecuta. Los recursos
   compartidos se respetan y se gestionan desde su ficha.
 - Página de creación con tres caminos —tarjeta nueva, servicio en una
-  tarjeta existente y recurso— con la etiqueta ya puesta cuando toca y
-  nada arrancado al crear. Búsqueda, tipo y estado comparten una línea
+  tarjeta existente y recurso— que terminan en el editor con la
+  plantilla mínima precargada y la etiqueta ya puesta cuando toca, sin
+  arrancar nada al crear. Búsqueda, tipo y estado comparten una línea
   de filtros.
-- Edición y borrado tipados con la cerradura de la fase 0 intacta:
-  lista permitida, sesión de 7 días, cabecera CSRF, hosts permitidos y
-  reautenticación delicada. Los logs vienen de la API de Podman, por
-  nombre de archivo, y el estado en vivo por SSE.
+- Editor de texto en ruta diferida con guardado seguro: valida con el
+  generador Quadlet en contexto antes de tocar el archivo, bloquea el
+  conflicto en disco enseñando la diferencia, copia la versión anterior
+  fuera de la raíz con restauración desde la ficha, guarda atómicamente,
+  recarga sin reiniciar y marca el cambio pendiente de aplicar con
+  botón para reiniciar solo lo afectado que ya corría. Sin generador
+  alcanzable el editor es de solo lectura y dice el montaje que falta.
+  La Quadlet propia se edita validada sin aplicar hasta el siguiente
+  reinicio. La cerradura de la fase 0 sigue intacta: lista permitida,
+  sesión de 7 días, cabecera CSRF, hosts permitidos y reautenticación
+  delicada. Los logs vienen de la API de Podman, por nombre de archivo,
+  y el estado en vivo por SSE.
 
-Lo que podpot **todavía no es**: editor seguro —crear y editar usa el
-formulario tipado provisional, y un archivo que difiere del render
-canónico se bloquea intacto con `409 unmodelled_content`—, Down, Build
+Lo que podpot **todavía no es**: editor de archivos referenciados,
+mover o renombrar tarjeta por etiqueta, borrado por capas, Down, Build
 ni Update de tarjeta, logs de journald, gráficas de consumo, terminal,
 limpieza protegida por referencias —los externos no tienen salida hasta
 entonces— ni auto-update nativo gobernado: `AutoUpdate=` se enseña, no
 se gobierna. La fase 0 (seguridad y publicación) y la fase 1 (el modelo
-nuevo) están cerradas en `development`; ver
-`plans/PLAN-033-ARCHIVED.md`. Cerrar la fase 1 no autoriza release: el
-ejemplo Quadlet aún tiene que probarse en una máquina real, la ligereza
-medirse allí y la release aprobarse expresamente.
+nuevo) están cerradas en `development` y la fase 2 va en curso; ver
+`plans/PLAN-033-ARCHIVED.md` y `plans/PLAN-034.md`. Nada de esto
+autoriza release: el ejemplo Quadlet aún tiene que probarse en una
+máquina real, la ligereza medirse allí y la release aprobarse
+expresamente.
 
 ¿Vienes de la agrupación por prefijo o de `groups.toml`? La guía de
 migración es [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md):
@@ -84,21 +93,24 @@ hacerlo y ten en cuenta que la API vieja de unidades ya no existe.
   la API se acota a 1 MiB; y la salud pública solo dice estado y modo
   de autenticación. Un proxy inverso tiene que preservar el `Host`
   público, declarado en `PODPOT_ALLOWED_HOSTS`.
-- **Las acciones delicadas vuelven a preguntar.** Editar o borrar una
-  Quadlet y reiniciar la unidad propia declarada exigen una autenticación
-  de 15 minutos o menos; si no, la API contesta `403 reauth_required` y el
-  panel te lleva a reautenticarte (`prompt=login`, `max_age=0`) con retorno
-  local validado. La acción nunca se reejecuta sola: la confirmas de
-  nuevo. Crear, arrancar, parar y reiniciar unidades ordinarias no piden.
-- **El formulario tipado ya no pierde claves en silencio.** Si el archivo
-  actual difiere del render canónico de los campos modelados —comentarios,
-  claves desconocidas, secciones ajenas, formato no canónico— la edición
-  se bloquea con `409 unmodelled_content` y el archivo queda intacto.
-  Edita esos archivos fuera del panel hasta que llegue el editor seguro.
+- **Las acciones delicadas vuelven a preguntar.** Guardar, crear o
+  restaurar en el editor, borrar una Quadlet y reiniciar la unidad
+  propia declarada exigen una autenticación de 15 minutos o menos; si
+  no, la API contesta `403 reauth_required` y el panel te lleva a
+  reautenticarte (`prompt=login`, `max_age=0`) con retorno local
+  validado y el borrador del editor conservado en la pestaña. La acción
+  nunca se reejecuta sola: la confirmas de nuevo. Arrancar, parar y
+  reiniciar unidades ordinarias no piden.
+- **Sin generador alcanzable no se guarda.** Guardar valida con el
+  generador Quadlet del anfitrión en `--dryrun` en contexto; si el
+  contenedor no lo alcanza, el editor abre en solo lectura diciendo el
+  montaje que falta (`PODPOT_QUADLET_GENERATOR`, ver el Quadlet de
+  ejemplo). Abrir y leer sí funciona.
 - **Declara la identidad propia** con `PODPOT_SELF_UNIT` y
   `PODPOT_SELF_QUADLET` a la vez (declarar solo una es error de arranque).
-  Su unidad no se puede parar y su Quadlet no se edita ni se borra desde
-  el panel (`403 protected_unit`); reiniciarla pide reautenticación. Sin
+  Su unidad no se puede parar y su Quadlet no se borra desde el panel
+  (`403 protected_unit`); editarla se permite validada sin aplicar
+  hasta el siguiente reinicio y reiniciarla pide reautenticación. Sin
   declaración, podpot no adivina por nombre.
 - Acciones y logs solo sobre lo descubierto en la raíz: un archivo que
   el modelo no conoce, o una unidad generada desde otra ruta, es

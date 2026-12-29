@@ -29,25 +29,32 @@ What podpot is today:
   and anything blocked says why and does not run. Shared resources are
   respected and managed from their own sheet.
 - A creation page with three paths —new card, service in an existing
-  card, resource— with the label already set where it belongs and
-  nothing started on creation. Search, type and state filters share
-  one line.
-- Typed edit and delete with the phase 0 lock intact: allowlist,
-  7-day session, CSRF header, allowed hosts and step-up
-  reauthentication for delicate actions. Logs come from the Podman API,
-  by file name, and live state over SSE.
+  card, resource— ending in the editor with a minimal template
+  preloaded and the label already set where it belongs, starting
+  nothing on creation. Search, type and state filters share one line.
+- A text editor on a lazy route with a safe save: it validates with
+  the Quadlet generator in context before touching the file, blocks
+  on-disk conflicts showing the diff, copies the previous version
+  outside the root with restore from the sheet, saves atomically,
+  reloads without restarting and marks the change pending apply with
+  a button that restarts only affected services that were already
+  running. With no generator reachable the editor is read-only and
+  says which mount is missing. Podpot's own Quadlet edits validated
+  without applying until the next restart. The phase 0 lock stays
+  intact: allowlist, 7-day session, CSRF header, allowed hosts and
+  step-up reauthentication. Logs come from the Podman API, by file
+  name, and live state over SSE.
 
-What podpot is **not** yet: a safe editor (creation and editing use the
-provisional typed form, and a file that differs from the canonical
-render is blocked untouched with `409 unmodelled_content`), Down,
-Build or Update per card, journald logs, usage graphs, terminal,
-reference-safe cleanup —externals have no exit until then— or governed
-native auto-update (`AutoUpdate=` is shown, not governed). Phase 0
-(security and publishing) and phase 1 (the new model) are closed in
-`development`; see `plans/PLAN-033-ARCHIVED.md`. Closing phase 1 does
-not authorise a release: the example Quadlet still has to be proven on
-a real machine, lightness measured there, and a release approved
-expressly.
+What podpot is **not** yet: referenced-file editing, move or rename
+card by label, layered deletion, Down, Build or Update per card,
+journald logs, usage graphs, terminal, reference-safe cleanup
+—externals have no exit until then— or governed native auto-update
+(`AutoUpdate=` is shown, not governed). Phase 0 (security and
+publishing) and phase 1 (the new model) are closed in `development`
+and phase 2 is in progress; see `plans/PLAN-033-ARCHIVED.md` and
+`plans/PLAN-034.md`. None of this authorises a release: the example
+Quadlet still has to be proven on a real machine, lightness measured
+there, and a release approved expressly.
 
 Coming from prefix grouping or `groups.toml`? The migration guide is
 [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md) (Spanish): label
@@ -80,23 +87,25 @@ old units API is gone.
   (HSTS only with an HTTPS redirect); API bodies are capped at 1 MiB;
   and public health reports only status and auth mode. A reverse proxy
   must preserve the public `Host`, declared in `PODPOT_ALLOWED_HOSTS`.
-- **Delicate actions ask again.** Editing or deleting a Quadlet and
-  restarting podpot's own declared unit require an authentication no older
-  than 15 minutes; otherwise the API answers `403 reauth_required` and the
-  panel sends you through step-up reauthentication (`prompt=login`,
-  `max_age=0`) with a validated local return. The action is never replayed
-  automatically: you confirm it again. Creating, starting, stopping and
+- **Delicate actions ask again.** Saving, creating or restoring in the
+  editor, deleting a Quadlet and restarting podpot's own declared unit
+  require an authentication no older than 15 minutes; otherwise the API
+  answers `403 reauth_required` and the panel sends you through step-up
+  reauthentication (`prompt=login`, `max_age=0`) with a validated local
+  return and the editor draft kept in the tab. The action is never
+  replayed automatically: you confirm it again. Starting, stopping and
   restarting ordinary units do not ask.
-- **The typed form no longer drops keys silently.** If the current file
-  differs from the canonical render of the modelled fields —comments,
-  unknown keys, foreign sections, non-canonical formatting— editing is
-  blocked with `409 unmodelled_content` and the file is left untouched.
-  Edit such files outside the panel until the safe editor lands.
+- **No reachable generator, no save.** Saving validates with the host
+  Quadlet generator in `--dryrun` in context; if the container cannot
+  reach it, the editor opens read-only saying which mount is missing
+  (`PODPOT_QUADLET_GENERATOR`, see the example Quadlet). Opening and
+  reading still work.
 - **Declare podpot's own identity** with both `PODPOT_SELF_UNIT` and
   `PODPOT_SELF_QUADLET` (declaring only one is a startup error). Its unit
-  cannot be stopped and its Quadlet cannot be edited or deleted from the
-  panel (`403 protected_unit`); restarting it asks for step-up. Without a
-  declaration podpot does not guess by name.
+  cannot be stopped and its Quadlet cannot be deleted from the panel
+  (`403 protected_unit`); editing it is allowed validated without
+  applying until the next restart, and restarting it asks for step-up.
+  Without a declaration podpot does not guess by name.
 - Actions and logs only work on what is discovered in the root: a file
   the model does not know, or a unit generated from another path, is
   `404 unit_not_found`, even if systemd knows the unit. The fake systemd

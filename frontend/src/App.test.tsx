@@ -31,6 +31,7 @@ vi.mock('./hooks/useSesion', () => ({
 // datos ni de SSE.
 vi.mock('./pages/unidades', () => ({ default: () => 'Panel de quadlets' }))
 vi.mock('./pages/crear', () => ({ default: () => 'Página de creación' }))
+vi.mock('./pages/editor', () => ({ default: () => 'Editor de texto' }))
 
 function montar(entrada = '/') {
   const cliente = new QueryClient({
@@ -69,6 +70,13 @@ describe('App — cabecera del panel', () => {
     montar('/crear')
 
     expect(screen.getByText('Página de creación')).toBeInTheDocument()
+    expect(screen.queryByText('Panel de quadlets')).not.toBeInTheDocument()
+  })
+
+  it('el editor vive en su ruta diferida', async () => {
+    montar('/editar/web.container')
+
+    expect(await screen.findByText('Editor de texto')).toBeInTheDocument()
     expect(screen.queryByText('Panel de quadlets')).not.toBeInTheDocument()
   })
 

@@ -73,6 +73,14 @@ export interface CapaPodman {
   image_digest?: string
 }
 
+/** Cambio guardado y pendiente de aplicar, derivado sin base de datos. */
+export interface CambioPendiente {
+  /** `pending`, `unknown` o `none`. */
+  status: string
+  affected_cards: string[]
+  affected_services: string[]
+}
+
 /** Un servicio: un `.container` con sus tres verdades. */
 export interface ServicioDelModelo {
   /** Identidad: el nombre de archivo. */
@@ -91,6 +99,7 @@ export interface ServicioDelModelo {
   podman: CapaPodman
   references: ReferenciaDelModelo[]
   dependencies: string[]
+  pending_change: CambioPendiente
   discrepancies: Discrepancia[]
 }
 
@@ -117,6 +126,7 @@ export interface RecursoDelModelo {
   systemd: CapaSystemd
   podman: CapaPodman
   references: ReferenciaDelModelo[]
+  pending_change: CambioPendiente
   discrepancies: Discrepancia[]
 }
 
@@ -130,6 +140,7 @@ export interface TarjetaDelModelo {
   service_ids: string[]
   resource_ids: string[]
   shared_resource_ids: string[]
+  pending_change: CambioPendiente
   discrepancies: Discrepancia[]
 }
 

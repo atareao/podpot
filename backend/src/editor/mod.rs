@@ -7,8 +7,8 @@
 //! hay, escribe atómicamente y recarga sin reiniciar. Restaurar una
 //! copia pasa por el mismo camino.
 //!
-//! La API tipada con su guarda canónica convive un PR más hasta que
-//! el panel tenga editor; ningún cliente nuevo nace sobre ella.
+//! Es la única vía de escritura de Quadlets: la tipada con su guarda
+//! canónica murió cuando el editor llegó al panel.
 
 pub mod copias;
 pub mod generador;
@@ -181,6 +181,10 @@ pub struct Abierto {
     pub backups: Vec<CopiaInfo>,
     /// El estado del generador.
     pub generator: EstadoGenerador,
+    /// Si es la Quadlet propia declarada de podpot: se edita validada
+    /// sin aplicar hasta el siguiente reinicio. Lo rellena la API,
+    /// que es quien conoce la identidad declarada.
+    pub protected: bool,
 }
 
 /// El resultado de un guardado que llegó a término.
@@ -254,6 +258,7 @@ impl<'a> GuardadoSeguro<'a> {
             fingerprint: huella,
             backups: copias,
             generator: self.generador.estado(),
+            protected: false,
         })
     }
 
@@ -348,9 +353,7 @@ impl<'a> GuardadoSeguro<'a> {
     ///
     /// Valida en contexto y escribe con nacimiento cerrado; no hay
     /// versión anterior que copiar, así que no exige directorio de
-    /// copias. Sin generador alcanzable también se bloquea. En este
-    /// PR no tiene ruta HTTP: llega con la creación que termina en
-    /// editor.
+    /// copias. Sin generador alcanzable también se bloquea.
     pub async fn crear(&self, file_name: &str, contenido: &str) -> Result<Guardado, EditorError> {
         Quadlet::from_file_name(file_name)?;
         comprobar_tamano(contenido.len() as u64)?;

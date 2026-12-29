@@ -2,7 +2,11 @@
  * Desarrollo de la envoltura única de la API de podpot.
  *
  * - **Éxito:** `{ "data": <T|null> }`.
- * - **Error:** `{ "error": { "code": "<snake_case>", "message": "<texto>" } }`.
+ * - **Error:** `{ "error": { "code": "<snake_case>", "message": "<texto>",
+ *   "details": <opcional> } }`. El detalle estructurado viaja solo cuando
+ *   el desenlace lo necesita: conflicto con lo que hay en disco, salida
+ *   del generador, rutas buscadas sin generador, copia de la recarga
+ *   fallida o tamaño que se pasó del límite.
  *
  * Un cuerpo sin envoltura (un proxy, un HTML de un `502`) no es de fiar: es un
  * error de **protocolo**, no un dato a medio leer.
@@ -20,12 +24,14 @@ export interface RespuestaEnBruto {
 export class ErrorDeApi extends Error {
   readonly status: number
   readonly code: string
+  readonly details?: unknown
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details?: unknown) {
     super(message)
     this.name = 'ErrorDeApi'
     this.status = status
     this.code = code
+    this.details = details
   }
 }
 
@@ -107,7 +113,7 @@ export function desenvolver<T>(respuesta: RespuestaEnBruto): T {
       typeof error.message === 'string' && error.message !== ''
         ? error.message
         : `la API contestó ${http}`
-    throw new ErrorDeApi(http, code, message)
+    throw new ErrorDeApi(http, code, message, error.details)
   }
 
   if (!('data' in cuerpo)) {

@@ -1,80 +1,59 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Alert, Card, Input, Radio, Select, Space, Spin, Typography } from 'antd'
-import {
-  ARCHIVO_DE_CONSTRUCCION,
-  FormularioDeCreacion,
-  IMAGEN_DE_EJEMPLO,
-} from '../components/FormularioDeCreacion/FormularioDeCreacion'
+import { Alert, Button, Card, Input, Radio, Select, Space, Spin, Typography } from 'antd'
+
 import { mensajeDeError } from '../api/errores'
-import { useCrearQuadlet } from '../hooks/useQuadlets'
 import { useModelo } from '../hooks/useModelo'
-import type { PeticionDeCreacion, TipoDeQuadlet } from '../types/api'
+import { TIPOS_DE_RECURSO, nombreValido } from '../lib/plantillas'
+import type { TipoDeRecurso } from '../lib/plantillas'
 
 /** Los tres caminos de creación de la especificación. */
 type Camino = 'tarjeta' | 'servicio' | 'recurso'
 
 const CAMINOS: Camino[] = ['tarjeta', 'servicio', 'recurso']
 
-/** Tipos de recurso: todo lo gobernado que no es un servicio. */
-const TIPOS_DE_RECURSO: TipoDeQuadlet[] = ['volume', 'network', 'image', 'build']
-
 function caminoValido(valor: string | null): Camino {
   return CAMINOS.includes(valor as Camino) ? (valor as Camino) : 'tarjeta'
 }
 
-function tipoDeRecursoValido(valor: string | null): TipoDeQuadlet {
-  return TIPOS_DE_RECURSO.includes(valor as TipoDeQuadlet)
-    ? (valor as TipoDeQuadlet)
+function tipoDeRecursoValido(valor: string | null): TipoDeRecurso {
+  return TIPOS_DE_RECURSO.includes(valor as TipoDeRecurso)
+    ? (valor as TipoDeRecurso)
     : 'volume'
 }
 
 /**
- * Plantilla mínima precargada del recurso según su tipo de arranque:
- * `volume` y `network` no tienen campos obligatorios, `.image` trae la
- * imagen de ejemplo y `.build` el archivo de construcción (su etiqueta
- * resultante se deriva del nombre al escribirlo).
- */
-function plantillaDeRecurso(tipo: TipoDeQuadlet) {
-  if (tipo === 'image') return { kind: tipo, image: IMAGEN_DE_EJEMPLO }
-  if (tipo === 'build') return { kind: tipo, file: ARCHIVO_DE_CONSTRUCCION }
-  return { kind: tipo }
-}
-
-/**
- * Página propia de creación, con los tres caminos: tarjeta nueva (nombre de
- * tarjeta y del primer servicio), servicio en una tarjeta existente elegida
- * de las descubiertas por etiqueta en el modelo, y recurso sin etiqueta.
+ * Página propia de creación, con los tres caminos: tarjeta nueva
+ * (nombre de tarjeta y del primer servicio), servicio en una tarjeta
+ * existente elegida de las descubiertas por etiqueta en el modelo, y
+ * recurso sin etiqueta.
  *
- * La forma es provisional y se dice: cada camino termina en el formulario
- * tipado con su plantilla mínima precargada porque el editor seguro es la
- * fase 2. La etiqueta `podpot.stack` va ya puesta en los dos primeros
- * caminos —sale del nombre de la tarjeta o de la elegida, no se escribe a
- * mano libre— y el recurso nace sin ella. Crear no arranca nada y la
- * plantilla no escribe `AutoUpdate=` hasta la fase 5.
+ * Cada camino termina en el editor con la plantilla mínima precargada
+ * como texto y la etiqueta ya puesta donde toca. El archivo no existe
+ * hasta guardar en el editor, nada se arranca al crear y la plantilla
+ * no escribe `AutoUpdate=` hasta la fase 5.
  *
  * Los atajos del panel llegan por la URL: `?camino=servicio&tarjeta=<nombre>`
  * desde una tarjeta y `?camino=recurso` desde la zona de recursos (con
- * `&tipo=` opcional). Al crear con éxito, la mutación invalida el modelo y
- * se vuelve al panel con `?creada=<fichero>`: la principal precarga la
- * búsqueda con ese fichero y avisa, enseñando lo creado desde el modelo
- * refrescado, sin inventar estado. Al fallar se enseña el `error.message`
- * de la API —el 409 de nombre en uso incluido— y no se da nada por creado.
+ * `&tipo=` opcional).
  */
 export default function Crear() {
   const [parametros] = useSearchParams()
   const navegar = useNavigate()
   const modelo = useModelo()
-  const creacion = useCrearQuadlet()
 
   const [camino, setCamino] = useState<Camino>(() => caminoValido(parametros.get('camino')))
   const [nombreTarjeta, setNombreTarjeta] = useState('')
+  const [nombreServicio, setNombreServicio] = useState('')
+  const [nombreRecurso, setNombreRecurso] = useState('')
+  const [tipoRecurso, setTipoRecurso] = useState<TipoDeRecurso>(() =>
+    tipoDeRecursoValido(parametros.get('tipo')),
+  )
   // La tarjeta preseleccionada por el atajo solo vale si el modelo la
   // descubre por etiqueta; hasta que el modelo carga no se descarta.
   const [tarjetaElegida, setTarjetaElegida] = useState<string | null>(() =>
     parametros.get('tarjeta'),
   )
-  const [error, setError] = useState<string | null>(null)
 
   // Solo tarjetas por etiqueta: una propia sin etiqueta no es destino de un
   // servicio nuevo, que nacería etiquetado y la convertiría en otra cosa.
@@ -93,23 +72,40 @@ export default function Crear() {
       ? tarjetaElegida
       : null
 
-  const alCrear = async (peticion: PeticionDeCreacion): Promise<boolean> => {
-    setError(null)
-    try {
-      const creada = await creacion.mutateAsync(peticion)
-      navegar(`/?creada=${encodeURIComponent(creada.file_name)}`)
-      return true
-    } catch (fallo) {
-      // El mensaje de la API tal cual: un conflicto de nombre se enseña
-      // igual que cualquier otro error y la creación no se da por buena.
-      setError(mensajeDeError(fallo))
-      return false
-    }
+  const tarjetaNuevaValida = nombreValido(nombreTarjeta.trim())
+  const servicioValido = nombreValido(nombreServicio.trim())
+  const recursoValido = nombreValido(nombreRecurso.trim())
+
+  function abrirEditor(consulta: URLSearchParams) {
+    navegar(`/crear/editor?${consulta.toString()}`)
   }
 
-  const cambiarCamino = (nuevo: Camino) => {
-    setCamino(nuevo)
-    setError(null)
+  function crearTarjetaNueva() {
+    abrirEditor(
+      new URLSearchParams({
+        archivo: `${nombreServicio.trim()}.container`,
+        tarjeta: nombreTarjeta.trim(),
+      }),
+    )
+  }
+
+  function crearServicio() {
+    if (tarjetaValida === null) return
+    abrirEditor(
+      new URLSearchParams({
+        archivo: `${nombreServicio.trim()}.container`,
+        tarjeta: tarjetaValida,
+      }),
+    )
+  }
+
+  function crearRecurso() {
+    abrirEditor(
+      new URLSearchParams({
+        archivo: `${nombreRecurso.trim()}.${tipoRecurso}`,
+        tipo: tipoRecurso,
+      }),
+    )
   }
 
   return (
@@ -121,25 +117,15 @@ export default function Crear() {
       <Alert
         type="info"
         showIcon
-        message="Formulario tipado provisional, no el editor"
-        description="Esto es el formulario tipado provisional con plantillas mínimas: el editor seguro llega en la fase 2. Crear no arranca nada: guardar escribe el archivo y recarga systemd, y arrancar sigue siendo decisión tuya. La plantilla no escribe AutoUpdate= hasta la fase 5."
+        message="Cada camino termina en el editor"
+        description="La plantilla mínima va precargada como texto, con la etiqueta ya puesta donde toca. Guardar en el editor valida con el generador, escribe el archivo y recarga systemd sin arrancar nada: arrancar sigue siendo decisión tuya. La plantilla no escribe AutoUpdate= hasta la fase 5."
         style={{ marginBottom: 16 }}
       />
-
-      {error !== null && (
-        <Alert
-          type="error"
-          showIcon
-          message="No se pudo crear la quadlet"
-          description={error}
-          style={{ marginBottom: 16 }}
-        />
-      )}
 
       <Radio.Group
         aria-label="Camino de creación"
         value={camino}
-        onChange={(evento) => cambiarCamino(evento.target.value as Camino)}
+        onChange={(evento) => setCamino(evento.target.value as Camino)}
         style={{ marginBottom: 16 }}
       >
         <Radio value="tarjeta">Tarjeta nueva</Radio>
@@ -173,17 +159,26 @@ export default function Crear() {
                 />
               )}
             </div>
-            <FormularioDeCreacion
-              key="tarjeta"
-              tiposDisponibles={['container']}
-              etiquetaDeNombre="Nombre del primer servicio"
-              valoresIniciales={{ kind: 'container', image: IMAGEN_DE_EJEMPLO }}
-              stack={nombreTarjeta.trim() === '' ? undefined : nombreTarjeta}
-              mostrarEtiqueta
-              envioDeshabilitado={nombreTarjeta.trim() === ''}
-              onCrear={alCrear}
-              creando={creacion.isPending}
-            />
+            <div>
+              <label htmlFor="nombre-del-primer-servicio">Nombre del primer servicio</label>
+              <Input
+                id="nombre-del-primer-servicio"
+                style={{ width: 220, display: 'block', marginTop: 8 }}
+                placeholder="web"
+                autoComplete="off"
+                value={nombreServicio}
+                onChange={(evento) => setNombreServicio(evento.target.value)}
+              />
+            </div>
+            <div>
+              <Button
+                type="primary"
+                disabled={!tarjetaNuevaValida || !servicioValido}
+                onClick={crearTarjetaNueva}
+              >
+                Abrir en el editor
+              </Button>
+            </div>
           </Space>
         </Card>
       )}
@@ -227,34 +222,64 @@ export default function Crear() {
                 />
               </div>
             )}
-            <FormularioDeCreacion
-              key="servicio"
-              tiposDisponibles={['container']}
-              etiquetaDeNombre="Nombre del servicio"
-              valoresIniciales={{ kind: 'container', image: IMAGEN_DE_EJEMPLO }}
-              stack={tarjetaValida ?? undefined}
-              mostrarEtiqueta
-              envioDeshabilitado={tarjetaValida === null}
-              onCrear={alCrear}
-              creando={creacion.isPending}
-            />
+            <div>
+              <label htmlFor="nombre-del-servicio">Nombre del servicio</label>
+              <Input
+                id="nombre-del-servicio"
+                style={{ width: 220, display: 'block', marginTop: 8 }}
+                placeholder="web"
+                autoComplete="off"
+                value={nombreServicio}
+                onChange={(evento) => setNombreServicio(evento.target.value)}
+              />
+            </div>
+            <div>
+              <Button
+                type="primary"
+                disabled={tarjetaValida === null || !servicioValido}
+                onClick={crearServicio}
+              >
+                Abrir en el editor
+              </Button>
+            </div>
           </Space>
         </Card>
       )}
 
       {camino === 'recurso' && (
         <Card title="Recurso nuevo" size="small" style={{ marginBottom: 16 }}>
-          <Typography.Paragraph type="secondary">
-            Un recurso nace sin etiqueta de tarjeta: lo referencia quien lo use.
-          </Typography.Paragraph>
-          <FormularioDeCreacion
-            key="recurso"
-            tiposDisponibles={TIPOS_DE_RECURSO}
-            etiquetaDeNombre="Nombre del recurso"
-            valoresIniciales={plantillaDeRecurso(tipoDeRecursoValido(parametros.get('tipo')))}
-            onCrear={alCrear}
-            creando={creacion.isPending}
-          />
+          <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
+            <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
+              Un recurso nace sin etiqueta de tarjeta: lo referencia quien lo use.
+            </Typography.Paragraph>
+            <div>
+              <label htmlFor="tipo-del-recurso">Tipo de recurso</label>
+              <Select<TipoDeRecurso>
+                id="tipo-del-recurso"
+                aria-label="Tipo de recurso"
+                style={{ width: 220, display: 'block', marginTop: 8 }}
+                value={tipoRecurso}
+                options={TIPOS_DE_RECURSO.map((tipo) => ({ value: tipo, label: tipo }))}
+                onChange={(valor) => setTipoRecurso(valor)}
+              />
+            </div>
+            <div>
+              <label htmlFor="nombre-del-recurso">Nombre del recurso</label>
+              <Input
+                id="nombre-del-recurso"
+                style={{ width: 220, display: 'block', marginTop: 8 }}
+                placeholder="web-data"
+                autoComplete="off"
+                value={nombreRecurso}
+                onChange={(evento) => setNombreRecurso(evento.target.value)}
+              />
+            </div>
+            <div>
+              <Button type="primary" disabled={!recursoValido} onClick={crearRecurso}>
+                Abrir en el editor
+              </Button>
+            </div>
+          </Space>
         </Card>
       )}
 

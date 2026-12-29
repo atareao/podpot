@@ -77,20 +77,6 @@ El servidor SHALL dejar de aceptar conexiones nuevas y cerrar los recursos ante 
 - **WHEN** el proceso recibe `SIGTERM` con un cliente suscrito a un flujo SSE (`GET /api/v1/model/stream`, el de logs o `GET /api/v1/jobs/stream`)
 - **THEN** SHALL cerrar el flujo SSE y completar el apagado sin bloquearse esperando a esa conexión
 
-### Requirement: Ruta de creación de quadlets
-
-El servidor SHALL exponer `POST /api/v1/quadlets` para crear una quadlet de un tipo soportado. La respuesta SHALL usar la envoltura existente `{data}`/`{error}`.
-
-#### Scenario: Creación correcta
-
-- **WHEN** se envía una petición válida de creación de quadlet
-- **THEN** SHALL responder `201` (o `200`) con `{data}` conteniendo, al menos, el nombre de unidad generado
-
-#### Scenario: Error de creación envuelto
-
-- **WHEN** la creación falla con un error tipado
-- **THEN** la respuesta SHALL usar `{error:{code,message}}` con el estado HTTP correspondiente al tipo de error
-
 ### Requirement: Ruta de consulta de quadlets
 
 El servidor SHALL exponer `GET /api/v1/quadlets/{name}` para leer la definición de una quadlet existente, devolviendo su tipo y sus campos. La respuesta SHALL usar la envoltura existente `{data}`/`{error}`. Si el fichero no existe, SHALL producirse `NotFound` (`not_found`, `404`).
@@ -104,20 +90,6 @@ El servidor SHALL exponer `GET /api/v1/quadlets/{name}` para leer la definición
 
 - **WHEN** se pide un nombre de fichero que no existe en el directorio configurado
 - **THEN** la respuesta SHALL ser `NotFound` (`not_found`, `404`) con la misma envoltura
-
-### Requirement: Ruta de edición de quadlets
-
-El servidor SHALL exponer `PATCH /api/v1/quadlets/{name}` para actualizar una quadlet existente. La respuesta SHALL usar la envoltura existente `{data}`/`{error}`.
-
-#### Scenario: Edición correcta
-
-- **WHEN** se envía una petición válida de edición de una quadlet existente
-- **THEN** SHALL responder `200` con `{data}` conteniendo, al menos, el nombre de unidad afectado
-
-#### Scenario: Error de edición envuelto
-
-- **WHEN** la edición falla con un error tipado
-- **THEN** la respuesta SHALL usar `{error:{code,message}}` con el estado HTTP correspondiente al tipo de error
 
 ### Requirement: Ruta de borrado de quadlets
 
@@ -265,7 +237,18 @@ Toda petición SHALL traer un `Host` permitido: uno de `PODPOT_ALLOWED_HOSTS` o 
 
 ### Requirement: Guardas de acciones delicadas y unidad propia
 
-La API SHALL proteger la unidad propia declarada con `PODPOT_SELF_UNIT` y `PODPOT_SELF_QUADLET`: si se declara una de las dos variables SHALL declararse también la otra, y ambas SHALL validarse al arrancar. Parar la unidad propia SHALL responder `403` con código `protected_unit`; borrar o editar su Quadlet SHALL responder también `403` con código `protected_unit`; reiniciarla SHALL exigir autenticación reciente como acción delicada. Sin declaración, podpot NO SHALL adivinar la unidad propia por nombre. La instantánea del modelo SHALL marcar `protected: true` en la tarjeta y el servicio propios declarados, para que el panel avise sin reconstruir la identidad.
+La API SHALL proteger la unidad propia declarada con
+`PODPOT_SELF_UNIT` y `PODPOT_SELF_QUADLET`: si se declara una de
+las dos variables SHALL declararse también la otra, y ambas SHALL
+validarse al arrancar. Parar la unidad propia SHALL responder
+`403` con código `protected_unit`; borrar su Quadlet SHALL
+responder también `403` con código `protected_unit`; editarla por
+el pipeline seguro SHALL permitirse validada sin aplicar hasta el
+siguiente reinicio; reiniciarla SHALL exigir autenticación
+reciente como acción delicada. Sin declaración, podpot NO SHALL
+adivinar la unidad propia por nombre. La instantánea del modelo
+SHALL marcar `protected: true` en la tarjeta y el servicio propios
+declarados, para que el panel avise sin reconstruir la identidad.
 
 Accionar lo que no sea lo descubierto en la raíz —un archivo que
 el modelo no conoce o una unidad con procedencia de otra ruta—
@@ -280,32 +263,47 @@ disponible en tests y desarrollo debug.
 #### Scenario: Parar la unidad propia
 
 - **WHEN** se para la unidad declarada en `PODPOT_SELF_UNIT`
-- **THEN** SHALL responder `403` con código `protected_unit` y la unidad NO SHALL pararse
+- **THEN** SHALL responder `403` con código `protected_unit` y la
+  unidad NO SHALL pararse
 
 #### Scenario: Borrar la Quadlet propia
 
-- **WHEN** se borra o edita el fichero declarado en `PODPOT_SELF_QUADLET`
-- **THEN** SHALL responder `403` con código `protected_unit` y el fichero SHALL quedar intacto
+- **WHEN** se borra el fichero declarado en `PODPOT_SELF_QUADLET`
+- **THEN** SHALL responder `403` con código `protected_unit` y el
+  fichero SHALL quedar intacto
+
+#### Scenario: Editar la Quadlet propia
+
+- **WHEN** se edita el fichero declarado en `PODPOT_SELF_QUADLET`
+  por la API de contenido
+- **THEN** SHALL guardarse validado sin aplicar hasta el siguiente
+  reinicio
 
 #### Scenario: Identidad propia a medias
 
-- **WHEN** se declara solo una de `PODPOT_SELF_UNIT` y `PODPOT_SELF_QUADLET`
+- **WHEN** se declara solo una de `PODPOT_SELF_UNIT` y
+  `PODPOT_SELF_QUADLET`
 - **THEN** el arranque SHALL fallar nombrando la variable que falta
 
 #### Scenario: Accionar fuera de la raíz
 
-- **WHEN** se acciona una entidad que el modelo no descubre en la raíz
-- **THEN** SHALL responder `404` con código `unit_not_found` sin llamar a `StartUnit`, `StopUnit` ni `RestartUnit`
+- **WHEN** se acciona una entidad que el modelo no descubre en la
+  raíz
+- **THEN** SHALL responder `404` con código `unit_not_found` sin
+  llamar a `StartUnit`, `StopUnit` ni `RestartUnit`
 
 #### Scenario: Logs fuera de la raíz
 
-- **WHEN** se piden los logs de un archivo que no es un servicio descubierto en la raíz
-- **THEN** SHALL responder `404` con código `unit_not_found` sin abrir el flujo
+- **WHEN** se piden los logs de un archivo que no es un servicio
+  descubierto en la raíz
+- **THEN** SHALL responder `404` con código `unit_not_found` sin
+  abrir el flujo
 
 #### Scenario: Fake en release
 
 - **WHEN** un binario de release arranca con `PODPOT_SYSTEMD=fake`
-- **THEN** SHALL fallar como error de configuración; en tests y debug el fake SHALL seguir disponible
+- **THEN** SHALL fallar como error de configuración; en tests y
+  debug el fake SHALL seguir disponible
 
 ### Requirement: Rutas del modelo
 
@@ -359,26 +357,29 @@ diciendo cuáles valen.
 ### Requirement: Rutas de contenido del editor
 
 El servidor SHALL exponer el contenido crudo de un Quadlet
-descubierto como `GET /api/v1/editor/quadlets/{file}/content` y
-`PUT` sobre la misma ruta, sus copias como `GET
-/api/v1/editor/quadlets/{file}/backups` y su restauración como
-`POST /api/v1/editor/quadlets/{file}/restore`, tras el gate de
+descubierto como `GET /api/v1/editor/quadlets/{file}/content`,
+`PUT` sobre la misma ruta para guardar y `POST` sobre la misma
+ruta para crear sin pisar, sus copias como `GET
+/api/v1/editor/quadlets/{file}/backups`, su restauración como
+`POST /api/v1/editor/quadlets/{file}/restore` y el estado del
+generador como `GET /api/v1/editor/generator`, tras el gate de
 sesión de la superficie de negocio. Abrir SHALL devolver texto,
-huella, copias y estado del generador dentro de la envoltura
-`{data}` sin pedir reautenticación reciente. Guardar y restaurar
-SHALL exigir la guarda CSRF de mutaciones y autenticación reciente,
-con `403` y código `reauth_required` si no la hay, sin tocar el
-disco. La Quadlet propia declarada SHALL seguir bloqueada para
-guardar y restaurar con `403` y código `protected_unit` hasta que
-el editor llegue al panel. Cada guardado y restauración SHALL
-registrarse en el journal con actor, archivo, acción y resultado,
-nunca con contenido ni con la salida del generador.
+huella, copias, estado del generador y si el archivo es la Quadlet
+propia dentro de la envoltura `{data}` sin pedir reautenticación
+reciente. Guardar, crear y restaurar SHALL exigir la guarda CSRF
+de mutaciones y autenticación reciente, con `403` y código
+`reauth_required` si no la hay, sin tocar el disco. La Quadlet
+propia declarada SHALL poder guardarse, crearse y restaurarse por
+esta vía; parar y borrar siguen bloqueados. Cada guardado,
+creación y restauración SHALL registrarse en el journal con actor,
+archivo, acción y resultado, nunca con contenido ni con la salida
+del generador.
 
 #### Scenario: Abrir contenido con sesión
 
 - **WHEN** una sesión permitida abre un Quadlet descubierto
-- **THEN** SHALL responder `200` con texto, huella, copias y estado
-  del generador dentro de `data`
+- **THEN** SHALL responder `200` con texto, huella, copias, estado
+  del generador y marca de propia dentro de `data`
 
 #### Scenario: Guardar sin autenticación reciente
 
@@ -388,9 +389,15 @@ nunca con contenido ni con la salida del generador.
 
 #### Scenario: Guardar la Quadlet propia
 
-- **WHEN** se guarda la Quadlet propia declarada
-- **THEN** SHALL responder `403` con código `protected_unit` y el
-  archivo SHALL quedar intacto
+- **WHEN** se guarda la Quadlet propia declarada con autenticación
+  reciente y el generador acepta el candidato
+- **THEN** SHALL guardarse con copia y recarga, sin reiniciar
+
+#### Scenario: Crear por la ruta de contenido
+
+- **WHEN** se crea un archivo nuevo por la ruta de contenido
+- **THEN** SHALL validarse en contexto, escribirse sin pisar y
+  recargarse sin arrancar nada
 
 ### Requirement: Detalle estructurado en el error
 

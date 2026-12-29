@@ -16,10 +16,18 @@ vi.mock('../api/modelo', () => ({
 }))
 
 vi.mock('../api/quadlets', () => ({
-  crearQuadlet: vi.fn(),
-  editarQuadlet: vi.fn(),
   borrarQuadlet: vi.fn(),
   obtenerQuadlet: vi.fn(),
+}))
+
+// Las copias previas de la ficha hablan con la API del editor.
+vi.mock('../api/editor', () => ({
+  abrirContenido: vi.fn(),
+  guardarContenido: vi.fn(),
+  crearContenido: vi.fn(),
+  estadoDelGenerador: vi.fn(),
+  listarCopias: vi.fn().mockResolvedValue([]),
+  restaurarCopia: vi.fn(),
 }))
 
 /**

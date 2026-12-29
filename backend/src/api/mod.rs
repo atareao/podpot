@@ -104,6 +104,7 @@ pub fn router(state: AppState) -> Router {
     let lecturas = Router::new()
         .route("/model", get(modelo::instantanea))
         .route("/quadlets/{name}", get(quadlets::leer))
+        .route("/editor/generator", get(editor::estado_generador))
         .route("/editor/quadlets/{file}/content", get(editor::abrir))
         .route("/editor/quadlets/{file}/backups", get(editor::copias));
 
@@ -125,14 +126,10 @@ pub fn router(state: AppState) -> Router {
             "/model/entities/{file}/{action}",
             post(modelo::accionar_entidad),
         )
-        .route("/quadlets", post(quadlets::crear))
-        .route(
-            "/quadlets/{name}",
-            axum::routing::patch(quadlets::editar).delete(quadlets::borrar),
-        )
+        .route("/quadlets/{name}", axum::routing::delete(quadlets::borrar))
         .route(
             "/editor/quadlets/{file}/content",
-            axum::routing::put(editor::guardar),
+            axum::routing::put(editor::guardar).post(editor::crear),
         )
         .route("/editor/quadlets/{file}/restore", post(editor::restaurar))
         .route_layer(axum::middleware::from_fn_with_state(

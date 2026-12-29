@@ -32,8 +32,8 @@ export interface QuadletUnit {
   name: string
   /**
    * Nombre de fichero real de la quadlet (`web.container`): su
-   * **identidad**, la clave de `PATCH`/`DELETE` y de las acciones del
-   * modelo. Lo publica el modelo; el panel **no** lo deduce del
+   * **identidad**, la clave del editor, del borrado y de las acciones
+   * del modelo. Lo publica el modelo; el panel **no** lo deduce del
    * nombre de unidad —esa regla inversa no es inyectiva—.
    */
   file_name: string
@@ -48,8 +48,9 @@ export interface QuadletUnit {
   unit_file_state: string
   /**
    * Si es la unidad propia declarada de podpot: el panel la marca
-   * protegida y deshabilita parar, editar y borrar. La guarda de verdad
-   * vive en la API; esto es solo presentación.
+   * protegida y deshabilita parar y borrar; editarla validada sí se
+   * permite. La guarda de verdad vive en la API; esto es solo
+   * presentación.
    */
   protected: boolean
 }
@@ -61,23 +62,18 @@ export interface QuadletUnit {
 export type TipoDeQuadlet = 'container' | 'volume' | 'network' | 'image' | 'build'
 
 /**
- * Cuerpo de `POST /api/v1/quadlets`, espejo **plano** de `QuadletDraft`
- * (`backend/src/quadlet/mod.rs`).
+ * Definición leída de una quadlet (`GET /api/v1/quadlets/{name}`),
+ * espejo **plano** de `QuadletDraft` (`backend/src/quadlet/mod.rs`)
+ * para la ficha de inspección.
  *
- * El backend usa `#[serde(deny_unknown_fields)]`: **no** existe una clave
- * `fields` ni ninguna anidada, y mandar un campo de más da `400`. El cuerpo del
- * fichero **nunca** viaja: se renderiza en el servidor desde estos campos.
- *
- * `.container` y `.image` exigen `image`; `.build` exige `image_tag` y
- * `file`; `volume` y `network` se conforman con `name` y `kind`. El resto de
- * campos son opcionales. Crear no arranca nada: guardar escribe el fichero y
- * recarga systemd, y el arranque sigue siendo decisión del usuario.
+ * Es solo lectura: crear y editar son texto entero por la API de
+ * contenido del editor. Los campos que el archivo no trae no viajan.
  */
-export interface PeticionDeCreacion {
+export interface DefinicionDeQuadlet {
   /** Stem del fichero, sin extensión (p. ej. `web` para `web.container`). */
   name: string
   kind: TipoDeQuadlet
-  /** `Image=` del contenedor o de la descarga (`.container` y `.image`, obligatoria). */
+  /** `Image=` del contenedor o de la descarga (`.container` y `.image`). */
   image?: string
   /** `ContainerName=` del contenedor. */
   container_name?: string
@@ -93,55 +89,33 @@ export interface PeticionDeCreacion {
   network_name?: string
   /** `Subnet=` de la red. */
   subnet?: string
-  /**
-   * Tarjeta del servicio: se renderiza como `Label=podpot.stack=<nombre>`.
-   * Solo `.container`; un recurso nace sin etiqueta. El nombre se valida con
-   * el mismo charset que el stem antes de tocar disco.
-   */
+  /** Tarjeta del servicio: `Label=podpot.stack=<nombre>`. Solo `.container`. */
   stack?: string
   /** `Network=` del contenedor, en orden: referencias por archivo o por nombre. */
   networks?: string[]
-  /** `ImageTag=` de la construcción (`.build`, obligatorio). */
+  /** `ImageTag=` de la construcción (`.build`). */
   image_tag?: string
-  /** `File=` de la construcción (`.build`, obligatorio). */
+  /** `File=` de la construcción (`.build`). */
   file?: string
 }
 
-/** Quadlet recién creada: el fichero escrito, el nombre de unidad y su tipo. */
-export interface QuadletCreada {
-  /** Nombre del fichero escrito (`web.container`). */
-  file_name: string
-  /** Nombre de unidad generado (`<stem>.service` o `<stem>-<ext>.service`). */
-  unit_name: string
-  kind: TipoDeQuadlet
-}
-
 /**
- * Resultado de `PATCH`/`DELETE /api/v1/quadlets/{name}` sobre una quadlet
- * existente.
+ * Resultado de `DELETE /api/v1/quadlets/{name}`.
  *
- * Espejo de `QuadletOutcome` (`backend/src/api/quadlets.rs`), la misma forma que
- * devuelve la creación: el fichero afectado, su nombre de unidad y su tipo.
+ * Espejo de `QuadletOutcome` (`backend/src/api/quadlets.rs`): el
+ * fichero borrado, su nombre de unidad y su tipo.
  */
 export interface QuadletAfectada {
-  /** Nombre del fichero afectado (`web.container`). */
+  /** Nombre del fichero borrado (`web.container`). */
   file_name: string
   /** Nombre de unidad afectado (`web.service`). */
   unit_name: string
-  /** Tipo de la quadlet afectada. */
+  /** Tipo de la quadlet borrada. */
   kind: TipoDeQuadlet
 }
 
-/**
- * Definición leída de una quadlet (`GET /api/v1/quadlets/{name}`).
- *
- * Es el mismo contrato **plano** de la escritura —lo que el servidor lee del
- * fichero y con lo que lo vuelve a renderizar—: el `GET` no añade ni el nombre de
- * fichero ni el de unidad, que el panel ya conoce por la fila. El alias existe
- * para que el sentido de la lectura se lea en las firmas, no para modelar campos
- * que la API no manda.
- */
-export type QuadletDetalle = PeticionDeCreacion
+/** La definición leída, con el sentido de la lectura en las firmas. */
+export type QuadletDetalle = DefinicionDeQuadlet
 
 /** Acciones de control admitidas por la API. */
 export type AccionDeUnidad = 'start' | 'stop' | 'restart'

@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import {
   externoDelModelo,
@@ -9,7 +10,22 @@ import {
   servicioDelModelo,
 } from '../../../tests/fixtures'
 import type { InstantaneaDelModelo } from '../../types/modelo'
+import { listarCopias } from '../../api/editor'
 import { PanelDelModelo } from './PanelDelModelo'
+
+// Las copias previas de la ficha hablan con la API del editor.
+vi.mock('../../api/editor', () => ({
+  abrirContenido: vi.fn(),
+  guardarContenido: vi.fn(),
+  crearContenido: vi.fn(),
+  estadoDelGenerador: vi.fn(),
+  listarCopias: vi.fn(),
+  restaurarCopia: vi.fn(),
+}))
+
+beforeEach(() => {
+  vi.mocked(listarCopias).mockResolvedValue([])
+})
 
 const referenciaADatos = {
   key: 'Volume',
@@ -81,22 +97,29 @@ function modeloCompleto(): InstantaneaDelModelo {
 function montar(modelo: InstantaneaDelModelo = modeloCompleto()) {
   const onAccion = vi.fn()
   const onAccionTarjeta = vi.fn()
+  // La ficha lista las copias previas con React Query: sin proveedor
+  // la consulta no tiene cliente y la ficha no se puede abrir.
+  const cliente = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: 0 } },
+  })
   const vista = render(
-    <AppDeAntd>
-      <MemoryRouter>
-      <PanelDelModelo
-        modelo={modelo}
-        cargando={false}
-        onAccion={onAccion}
-        onAccionTarjeta={onAccionTarjeta}
-        onEditar={vi.fn()}
-        onVerRegistros={vi.fn()}
-        onBorrar={vi.fn()}
-        enCurso={null}
-        progresoPorUnidad={{}}
-      />
-      </MemoryRouter>
-    </AppDeAntd>,
+    <QueryClientProvider client={cliente}>
+      <AppDeAntd>
+        <MemoryRouter>
+          <PanelDelModelo
+            modelo={modelo}
+            cargando={false}
+            onAccion={onAccion}
+            onAccionTarjeta={onAccionTarjeta}
+            onEditar={vi.fn()}
+            onVerRegistros={vi.fn()}
+            onBorrar={vi.fn()}
+            enCurso={null}
+            progresoPorUnidad={{}}
+          />
+        </MemoryRouter>
+      </AppDeAntd>
+    </QueryClientProvider>,
   )
   return { onAccion, onAccionTarjeta, ...vista }
 }

@@ -5,9 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { modeloDelPanel, recursoDelModelo, servicioDelModelo } from '../../tests/fixtures'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
-import { ErrorDeApi } from '../api/envelope'
 import { obtenerModelo } from '../api/modelo'
-import { crearQuadlet } from '../api/quadlets'
 import type { InstantaneaDelModelo } from '../types/modelo'
 import Crear from './crear'
 
@@ -16,13 +14,6 @@ vi.mock('../api/modelo', () => ({
   obtenerModelo: vi.fn(),
   accionDeTarjeta: vi.fn(),
   accionDeEntidad: vi.fn(),
-}))
-
-vi.mock('../api/quadlets', () => ({
-  crearQuadlet: vi.fn(),
-  editarQuadlet: vi.fn(),
-  borrarQuadlet: vi.fn(),
-  obtenerQuadlet: vi.fn(),
 }))
 
 /**
@@ -39,10 +30,10 @@ function modeloConTarjetas(): InstantaneaDelModelo {
   })
 }
 
-/** Panel de mentira: enseña a dónde volvió la navegación tras crear. */
-function PanelFalso() {
+/** Editor de mentira: enseña a dónde navegó el camino elegido. */
+function EditorFalso() {
   const ubicacion = useLocation()
-  return <p>{`Panel ${ubicacion.pathname}${ubicacion.search}`}</p>
+  return <p>{`Editor ${ubicacion.pathname}${ubicacion.search}`}</p>
 }
 
 function montar(entrada = '/crear') {
@@ -58,7 +49,7 @@ function montar(entrada = '/crear') {
         <MemoryRouter initialEntries={[entrada]}>
           <Routes>
             <Route path="/crear" element={<Crear />} />
-            <Route path="/" element={<PanelFalso />} />
+            <Route path="/crear/editor" element={<EditorFalso />} />
           </Routes>
         </MemoryRouter>
       </AppDeAntd>
@@ -73,56 +64,32 @@ beforeEach(() => {
 })
 
 describe('página de creación', () => {
-  it('dice que es el formulario tipado provisional y no el editor', () => {
+  it('dice que cada camino termina en el editor, sin aviso provisional', () => {
     montar()
 
-    // El aviso lo dice en el título y lo repite en la descripción: se busca
-    // el título exacto dentro del alert, que una regex suelta casaría dos
-    // veces y `getByText` exige un único elemento.
     const aviso = screen.getByRole('alert')
-    expect(
-      within(aviso).getByText('Formulario tipado provisional, no el editor'),
-    ).toBeInTheDocument()
-    expect(within(aviso).getByText(/editor seguro llega en la fase 2/i)).toBeInTheDocument()
-    expect(within(aviso).getByText(/crear no arranca nada/i)).toBeInTheDocument()
+    expect(within(aviso).getByText('Cada camino termina en el editor')).toBeInTheDocument()
+    expect(within(aviso).getByText(/sin arrancar nada/i)).toBeInTheDocument()
     expect(
       within(aviso).getByText(/no escribe AutoUpdate= hasta la fase 5/i),
     ).toBeInTheDocument()
+    expect(screen.queryByText(/formulario tipado provisional/i)).not.toBeInTheDocument()
   })
 
-  it('tarjeta nueva: el primer servicio nace con la etiqueta de la tarjeta', async () => {
+  it('tarjeta nueva: termina en el editor con la etiqueta de la tarjeta', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(crearQuadlet).mockResolvedValue({
-      file_name: 'web.container',
-      unit_name: 'web.service',
-      kind: 'container',
-    })
     montar()
 
-    // Sin nombre de tarjeta no se puede crear: la etiqueta saldría vacía.
-    expect(screen.getByRole('button', { name: 'Crear' })).toBeDisabled()
+    // Sin nombres válidos no se abre el editor.
+    expect(screen.getByRole('button', { name: 'Abrir en el editor' })).toBeDisabled()
 
     await usuario.type(screen.getByLabelText('Nombre de la tarjeta'), 'blog')
     await usuario.type(screen.getByLabelText('Nombre del primer servicio'), 'web')
+    await usuario.click(screen.getByRole('button', { name: 'Abrir en el editor' }))
 
-    // Plantilla mínima precargada y etiqueta ya puesta, sin mano libre.
-    expect(screen.getByLabelText('Imagen')).toHaveValue('docker.io/library/nginx:latest')
-    expect(screen.getByLabelText('Etiqueta de tarjeta')).toHaveValue(
-      'Label=podpot.stack=blog',
-    )
-
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
-
-    await waitFor(() =>
-      expect(vi.mocked(crearQuadlet)).toHaveBeenCalledWith({
-        name: 'web',
-        kind: 'container',
-        image: 'docker.io/library/nginx:latest',
-        stack: 'blog',
-      }),
-    )
-    // Vuelta al panel enseñando lo creado por la búsqueda precargada.
-    expect(await screen.findByText('Panel /?creada=web.container')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Editor /crear/editor?archivo=web.container&tarjeta=blog'),
+    ).toBeInTheDocument()
   })
 
   it('tarjeta nueva con nombre ya descubierto avisa de que entrará en la existente', async () => {
@@ -136,42 +103,32 @@ describe('página de creación', () => {
 
   it('servicio en tarjeta existente preseleccionada por el atajo', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(crearQuadlet).mockResolvedValue({
-      file_name: 'api.container',
-      unit_name: 'api.service',
-      kind: 'container',
-    })
     montar('/crear?camino=servicio&tarjeta=atareao')
 
-    // La etiqueta de la tarjeta elegida ya viene puesta.
-    expect(await screen.findByDisplayValue('Label=podpot.stack=atareao')).toBeInTheDocument()
-
+    // La preseleccionada solo vale cuando el modelo la descubre: sin
+    // esperar a que cargue, el botón aún está desactivado y el clic
+    // se pierde.
+    expect(
+      await screen.findByRole('combobox', { name: 'Tarjeta existente' }),
+    ).toBeInTheDocument()
     await usuario.type(screen.getByLabelText('Nombre del servicio'), 'api')
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
-
     await waitFor(() =>
-      expect(vi.mocked(crearQuadlet)).toHaveBeenCalledWith({
-        name: 'api',
-        kind: 'container',
-        image: 'docker.io/library/nginx:latest',
-        stack: 'atareao',
-      }),
+      expect(screen.getByRole('button', { name: 'Abrir en el editor' })).not.toBeDisabled(),
     )
-    expect(await screen.findByText('Panel /?creada=api.container')).toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: 'Abrir en el editor' }))
+
+    expect(
+      await screen.findByText('Editor /crear/editor?archivo=api.container&tarjeta=atareao'),
+    ).toBeInTheDocument()
   })
 
   it('servicio en tarjeta existente elegida de las descubiertas por etiqueta', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(crearQuadlet).mockResolvedValue({
-      file_name: 'api.container',
-      unit_name: 'api.service',
-      kind: 'container',
-    })
     montar('/crear?camino=servicio')
 
-    // Sin tarjeta elegida no se crea nada.
+    // Sin tarjeta elegida no se abre el editor.
     expect(await screen.findByRole('combobox', { name: 'Tarjeta existente' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Crear' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Abrir en el editor' })).toBeDisabled()
 
     await usuario.click(screen.getByRole('combobox', { name: 'Tarjeta existente' }))
     // Solo tarjetas por etiqueta: la propia sin etiqueta no se ofrece.
@@ -180,13 +137,11 @@ describe('página de creación', () => {
     await usuario.click(screen.getByTitle('atareao'))
 
     await usuario.type(screen.getByLabelText('Nombre del servicio'), 'api')
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
+    await usuario.click(screen.getByRole('button', { name: 'Abrir en el editor' }))
 
-    await waitFor(() =>
-      expect(vi.mocked(crearQuadlet)).toHaveBeenCalledWith(
-        expect.objectContaining({ name: 'api', kind: 'container', stack: 'atareao' }),
-      ),
-    )
+    expect(
+      await screen.findByText('Editor /crear/editor?archivo=api.container&tarjeta=atareao'),
+    ).toBeInTheDocument()
   })
 
   it('sin tarjetas por etiqueta lo dice y no deja crear el servicio', async () => {
@@ -198,77 +153,40 @@ describe('página de creación', () => {
     expect(
       await screen.findByText('No hay tarjetas por etiqueta todavía'),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Crear' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Abrir en el editor' })).toBeDisabled()
   })
 
-  it('recurso nuevo: nace sin etiqueta y vuelve enseñándolo', async () => {
+  it('recurso nuevo: termina en el editor sin tarjeta', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(crearQuadlet).mockResolvedValue({
-      file_name: 'cache.volume',
-      unit_name: 'cache-volume.service',
-      kind: 'volume',
-    })
     montar('/crear?camino=recurso')
 
     await usuario.type(screen.getByLabelText('Nombre del recurso'), 'cache')
-    // Un volumen no tiene campos obligatorios ni etiqueta.
-    expect(screen.queryByLabelText('Imagen')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Etiqueta de tarjeta')).not.toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: 'Abrir en el editor' }))
 
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
-
-    await waitFor(() =>
-      expect(vi.mocked(crearQuadlet)).toHaveBeenCalledWith({ name: 'cache', kind: 'volume' }),
-    )
-    expect(await screen.findByText('Panel /?creada=cache.volume')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Editor /crear/editor?archivo=cache.volume&tipo=volume'),
+    ).toBeInTheDocument()
   })
 
-  it('recurso build: plantilla con Containerfile y etiqueta derivada, sin stack', async () => {
+  it('recurso build: el tipo viaja al editor', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(crearQuadlet).mockResolvedValue({
-      file_name: 'app.build',
-      unit_name: 'app-build.service',
-      kind: 'build',
-    })
-    montar('/crear?camino=recurso')
+    montar('/crear?camino=recurso&tipo=build')
 
-    await usuario.click(screen.getByLabelText('Tipo de quadlet'))
-    await usuario.click(await screen.findByText('Construcción (.build)'))
     await usuario.type(screen.getByLabelText('Nombre del recurso'), 'app')
+    await usuario.click(screen.getByRole('button', { name: 'Abrir en el editor' }))
 
-    expect(screen.getByLabelText('Archivo de construcción (File)')).toHaveValue('Containerfile')
-    expect(screen.getByLabelText('Etiqueta de la imagen resultante (ImageTag)')).toHaveValue(
-      'localhost/app:latest',
-    )
-
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
-
-    await waitFor(() =>
-      expect(vi.mocked(crearQuadlet)).toHaveBeenCalledWith({
-        name: 'app',
-        kind: 'build',
-        image_tag: 'localhost/app:latest',
-        file: 'Containerfile',
-      }),
-    )
-    expect(await screen.findByText('Panel /?creada=app.build')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Editor /crear/editor?archivo=app.build&tipo=build'),
+    ).toBeInTheDocument()
   })
 
-  it('un conflicto de nombre (409) enseña el error.message y no da nada por creado', async () => {
+  it('un nombre con caracteres no válidos no abre el editor', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(crearQuadlet).mockRejectedValue(
-      new ErrorDeApi(409, 'duplicate', 'ya existe una quadlet «web.container»'),
-    )
     montar()
 
-    await usuario.type(screen.getByLabelText('Nombre de la tarjeta'), 'blog')
+    await usuario.type(screen.getByLabelText('Nombre de la tarjeta'), 'con espacio')
     await usuario.type(screen.getByLabelText('Nombre del primer servicio'), 'web')
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
 
-    expect(await screen.findByText('ya existe una quadlet «web.container»')).toBeInTheDocument()
-    // Sigue en la página de creación, con lo escrito para corregirlo.
-    expect(screen.getByRole('heading', { name: 'Crear quadlet' })).toBeInTheDocument()
-    expect(screen.getByLabelText('Nombre del primer servicio')).toHaveValue('web')
-    expect(screen.queryByText(/Panel \//)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Abrir en el editor' })).toBeDisabled()
   })
 })

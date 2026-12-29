@@ -1,49 +1,64 @@
 /**
- * Borrador de edición que sobrevive al salto de reautenticación.
+ * Borrador del editor que sobrevive al salto de reautenticación.
  *
- * Solo se guarda en el momento de saltar a reautenticarse —cuando guardar
- * contestó `reauth_required`— y solo en `sessionStorage`: muere con la
- * pestaña, se restaura al volver a la misma Quadlet y se borra al guardar
- * o cancelar. No es un autoguardado: editar sin step-up no deja rastro.
+ * Solo se guarda en el momento de saltar a reautenticarse —cuando
+ * guardar contestó `reauth_required`— y solo en `sessionStorage`:
+ * muere con la pestaña, se restaura al volver a la misma ruta y se
+ * borra al guardar o cancelar. No es un autoguardado: editar sin
+ * step-up no deja rastro. Si no cabe, quien salta lo sabe antes de
+ * saltar y avisa; el salto no se hace a ciegas perdiendo el texto.
  */
 
-import type { PeticionDeCreacion } from '../types/api'
+import type { Huella } from '../types/editor'
 
-/** Clave única: hay como mucho un borrador, el de la edición en curso. */
+/** Clave única: hay como mucho un borrador, el del editor en curso. */
 const CLAVE = 'podpot:borrador-de-edicion'
 
-interface Borrador {
-  /** Fichero de la Quadlet que se estaba editando. */
+export interface BorradorDeEditor {
+  /** Archivo que se estaba editando o creando. */
   file_name: string
-  /** Valores del formulario tal como se intentaron guardar. */
-  valores: PeticionDeCreacion
+  /** Editar uno existente o crear uno nuevo. */
+  modo: 'editar' | 'crear'
+  /** El texto entero tal como se intentó guardar. */
+  texto: string
+  /** Huella base de la apertura, si editaba. */
+  huella_base?: Huella
 }
 
-/** Guarda el borrador de `fileName` antes de saltar a reautenticarse. */
-export function guardarBorrador(fileName: string, valores: PeticionDeCreacion): void {
+/**
+ * Guarda el borrador antes de saltar a reautenticarse. Devuelve si
+ * cupo: si no, quien llama avisa antes de saltar.
+ */
+export function guardarBorrador(borrador: BorradorDeEditor): boolean {
   try {
-    const borrador: Borrador = { file_name: fileName, valores }
     sessionStorage.setItem(CLAVE, JSON.stringify(borrador))
+    return true
   } catch {
-    // Sin almacenamiento (modo privado, cuota): se pierde el borrador,
-    // no la reautenticación. El salto sigue igual.
+    return false
   }
 }
 
 /**
- * Lee el borrador si es de `fileName`. Uno de otra Quadlet no se restaura
- * en la equivocada: se descarta.
+ * Lee el borrador si es de `fileName` y del mismo modo. Uno de otro
+ * archivo no se restaura en el equivocado: se descarta.
  */
-export function leerBorrador(fileName: string): PeticionDeCreacion | null {
+export function leerBorrador(
+  fileName: string,
+  modo: 'editar' | 'crear',
+): BorradorDeEditor | null {
   try {
     const crudo = sessionStorage.getItem(CLAVE)
     if (crudo === null) return null
-    const borrador = JSON.parse(crudo) as Partial<Borrador>
-    if (borrador.file_name !== fileName || borrador.valores === undefined) {
+    const borrador = JSON.parse(crudo) as Partial<BorradorDeEditor>
+    if (
+      borrador.file_name !== fileName ||
+      borrador.modo !== modo ||
+      typeof borrador.texto !== 'string'
+    ) {
       borrarBorrador()
       return null
     }
-    return borrador.valores
+    return borrador as BorradorDeEditor
   } catch {
     return null
   }

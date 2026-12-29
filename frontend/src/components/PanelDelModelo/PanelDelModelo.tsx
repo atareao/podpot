@@ -10,9 +10,11 @@ import {
   tiposDelModelo,
 } from '../../lib/filtrosDelModelo'
 import { unidadDeRecurso, unidadDeServicio } from '../../lib/unidadDelModelo'
+import { CopiasPrevias } from '../CopiasPrevias/CopiasPrevias'
 import type { TrabajosEnCurso } from '../../hooks/useTrabajosEnVivo'
 import type { AccionDeUnidad, QuadletUnit } from '../../types/api'
 import type {
+  CambioPendiente,
   Discrepancia,
   InstantaneaDelModelo,
   RecursoDelModelo,
@@ -30,6 +32,13 @@ export interface PanelDelModeloProps {
   /** Acción de tarjeta: solo sus servicios, nunca los recursos. */
   onAccionTarjeta: (tarjeta: TarjetaDelModelo, accion: AccionDeUnidad) => void
   onEditar: (unidad: QuadletUnit) => void
+  /**
+   * Aplicar un cambio pendiente: reiniciar solo los servicios
+   * afectados que ya corrían. La confirmación vive aquí.
+   */
+  onAplicarPendiente?: (servicios: string[], contexto: string) => void
+  /** Tras restaurar una copia en la ficha: refrescar el modelo. */
+  onRestaurarCopia?: () => void
   onVerRegistros: (unidad: QuadletUnit) => void
   /** Borrado **confirmado**: la confirmación vive aquí. */
   onBorrar: (unidad: QuadletUnit) => void
@@ -104,6 +113,71 @@ function Discrepancias({ discrepancias }: { discrepancias: Discrepancia[] }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+interface MarcaPendienteProps {
+  pendiente: CambioPendiente
+  /** Quién lleva la marca, para el nombre accesible del botón. */
+  contexto: string
+  /** Servicios afectados que ya corrían: solo esos se reinician. */
+  serviciosEnMarcha: string[]
+  /** La tarjeta propia: marca sin botón, no se aplica hasta reiniciar. */
+  protegida?: boolean
+  onAplicarPendiente?: PanelDelModeloProps['onAplicarPendiente']
+}
+
+/**
+ * Marca de cambio pendiente de aplicar con botón de aplicar.
+ *
+ * Guardar no reinicia nada: la marca dice que el archivo es más
+ * nuevo que el arranque y el botón reinicia solo lo afectado que ya
+ * corría, con confirmación que lo lista. Desconocido se enseña sin
+ * botón y la propia sin botón que corte el panel sin aviso expreso.
+ */
+function MarcaPendiente({
+  pendiente,
+  contexto,
+  serviciosEnMarcha,
+  protegida = false,
+  onAplicarPendiente,
+}: MarcaPendienteProps) {
+  if (pendiente.status === 'none') return null
+  if (pendiente.status === 'unknown') {
+    return <Tag color="default">Cambio pendiente: desconocido</Tag>
+  }
+  const tarjetas =
+    pendiente.affected_cards.length > 0
+      ? ` Tarjetas afectadas: ${pendiente.affected_cards.join(', ')}.`
+      : ''
+  return (
+    <Space size="small" wrap>
+      <Tag color="orange">Cambio pendiente de aplicar</Tag>
+      {protegida ? (
+        <Typography.Text type="secondary">
+          No se aplica hasta el siguiente reinicio de podpot.
+        </Typography.Text>
+      ) : onAplicarPendiente !== undefined && serviciosEnMarcha.length > 0 ? (
+        <Popconfirm
+          title={`¿Aplicar el cambio pendiente de ${contexto}?`}
+          description={`Se reiniciarán solo los servicios afectados que ya corrían: ${serviciosEnMarcha.join(', ')}.${tarjetas} Un servicio parado no se levanta por aplicar.`}
+          okText="Sí, aplicar"
+          cancelText="Cancelar"
+          onConfirm={() => onAplicarPendiente(serviciosEnMarcha, contexto)}
+        >
+          <Button
+            size="small"
+            aria-label={`Aplicar cambio pendiente de ${contexto}`}
+          >
+            Aplicar
+          </Button>
+        </Popconfirm>
+      ) : (
+        <Typography.Text type="secondary">
+          Ningún servicio afectado está en marcha: se aplicará en su próximo arranque.
+        </Typography.Text>
+      )}
+    </Space>
   )
 }
 
@@ -286,16 +360,16 @@ function AccionesDeEntidad({
         <Tooltip
           title={
             unidad.protected
-              ? 'La Quadlet de podpot no se edita desde el panel'
+              ? 'Editar la Quadlet de podpot: validada, sin aplicar hasta el siguiente reinicio'
               : !archivoValido
-                ? 'El archivo tiene errores: corrígelo fuera del panel hasta el editor de la fase 2'
+                ? 'El archivo tiene errores: ábrelo en el editor para arreglarlo'
                 : etiquetaDeAccion('edit')
           }
         >
           <Button
             size="small"
             aria-label={editar(identidad)}
-            disabled={operando || unidad.protected || !archivoValido}
+            disabled={operando}
             onClick={() => onEditar(unidad)}
           >
             {iconoEditar}
@@ -401,12 +475,27 @@ function Referencias({
 }
 
 
+function serviciosEnMarcha(
+  modelo: InstantaneaDelModelo,
+  afectados: string[],
+): string[] {
+  const porId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
+  return afectados.filter((id) => {
+    const servicio = porId.get(id)
+    return (
+      servicio !== undefined &&
+      ['running', 'starting', 'restarting'].includes(servicio.state)
+    )
+  })
+}
+
 interface AccionesDeTarjetaProps {
   tarjeta: TarjetaDelModelo
   servicios: ServicioDelModelo[]
   recursosPorId: Map<string, RecursoDelModelo>
   enCurso: string | null
   onAccionTarjeta: PanelDelModeloProps['onAccionTarjeta']
+  onAplicarPendiente?: PanelDelModeloProps['onAplicarPendiente']
 }
 
 /**
@@ -423,6 +512,7 @@ function AccionesDeTarjeta({
   recursosPorId,
   enCurso,
   onAccionTarjeta,
+  onAplicarPendiente,
 }: AccionesDeTarjetaProps) {
   const operando = enCurso === tarjeta.id
   const bloqueado = servicios.find(
@@ -512,6 +602,19 @@ function AccionesDeTarjeta({
           </Button>
         </Tooltip>
       )}
+      <MarcaPendiente
+        pendiente={tarjeta.pending_change}
+        contexto={`la tarjeta ${tarjeta.name}`}
+        serviciosEnMarcha={servicios
+          .filter(
+            (servicio) =>
+              tarjeta.pending_change.affected_services.includes(servicio.id) &&
+              ['running', 'starting', 'restarting'].includes(servicio.state),
+          )
+          .map((servicio) => servicio.id)}
+        protegida={tarjeta.protected}
+        onAplicarPendiente={onAplicarPendiente}
+      />
       {motivoBloqueo !== null && (
         <Typography.Text type="secondary">{motivoBloqueo}</Typography.Text>
       )}
@@ -527,10 +630,12 @@ interface FichaProps {
   acciones: Omit<AccionesProps, 'unidad' | 'kind' | 'estado' | 'bloqueado' | 'cargada' | 'archivoValido' | 'esServicio' | 'afectados'>
   onAccionTarjeta: PanelDelModeloProps['onAccionTarjeta']
   onInspeccionar?: PanelDelModeloProps['onInspeccionar']
+  onAplicarPendiente?: PanelDelModeloProps['onAplicarPendiente']
+  onRestaurarCopia?: PanelDelModeloProps['onRestaurarCopia']
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -557,6 +662,7 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
           recursosPorId={recursosPorId}
           enCurso={acciones.enCurso}
           onAccionTarjeta={onAccionTarjeta}
+          onAplicarPendiente={onAplicarPendiente}
         />
         {!tarjeta.own_card && (
           <p>
@@ -710,6 +816,17 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
         alAbrirRecurso={(id) => alSeleccionar({ tipo: 'recurso', id })}
       />
       <Discrepancias discrepancias={entidad.discrepancies} />
+      <MarcaPendiente
+        pendiente={entidad.pending_change}
+        contexto={entidad.id}
+        serviciosEnMarcha={serviciosEnMarcha(
+          modelo,
+          entidad.pending_change.affected_services,
+        )}
+        protegida={servicio?.protected === true}
+        onAplicarPendiente={onAplicarPendiente}
+      />
+      <CopiasPrevias archivo={entidad.id} alRestaurar={onRestaurarCopia} />
       <AccionesDeEntidad
         {...acciones}
         unidad={unidad}
@@ -743,9 +860,10 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
  * La casa según el modelo: tarjetas, recursos, externos y no
  * gobernados, con filtros en una línea y capas degradadas a la vista.
  *
- * Presentacional: no habla con la API. Las acciones individuales y
- * de tarjeta se delegan a la página; la tarjeta solo acciona sus
- * servicios, nunca los recursos referenciados.
+ * Presentacional salvo las copias previas de la ficha, que hablan
+ * con la API del editor. Las acciones individuales y de tarjeta se
+ * delegan a la página; la tarjeta solo acciona sus servicios, nunca
+ * los recursos referenciados.
  */
 export function PanelDelModelo({
   modelo,
@@ -753,6 +871,8 @@ export function PanelDelModelo({
   onAccion,
   onAccionTarjeta,
   onEditar,
+  onAplicarPendiente,
+  onRestaurarCopia,
   onVerRegistros,
   onBorrar,
   onInspeccionar,
@@ -926,6 +1046,7 @@ export function PanelDelModelo({
                         recursosPorId={recursosPorId}
                         enCurso={enCurso}
                         onAccionTarjeta={onAccionTarjeta}
+                        onAplicarPendiente={onAplicarPendiente}
                       />
                       {!tarjeta.own_card && (
                         <Link
@@ -1007,6 +1128,16 @@ export function PanelDelModelo({
                               <Dato etiqueta="AutoUpdate" valor={servicio.auto_update} />
                             </dl>
                             <Discrepancias discrepancias={servicio.discrepancies} />
+                            <MarcaPendiente
+                              pendiente={servicio.pending_change}
+                              contexto={servicio.id}
+                              serviciosEnMarcha={serviciosEnMarcha(
+                                modelo,
+                                servicio.pending_change.affected_services,
+                              )}
+                              protegida={servicio.protected}
+                              onAplicarPendiente={onAplicarPendiente}
+                            />
                             <AccionesDeEntidad
                               {...acciones}
                               unidad={unidadDeServicio(servicio)}
@@ -1075,6 +1206,15 @@ export function PanelDelModelo({
                             .join(', ')}`}
                     </Typography.Text>
                     <Discrepancias discrepancias={recurso.discrepancies} />
+                    <MarcaPendiente
+                      pendiente={recurso.pending_change}
+                      contexto={recurso.id}
+                      serviciosEnMarcha={serviciosEnMarcha(
+                        modelo,
+                        recurso.pending_change.affected_services,
+                      )}
+                      onAplicarPendiente={onAplicarPendiente}
+                    />
                     <AccionesDeEntidad
                       {...acciones}
                       unidad={unidadDeRecurso(recurso)}
@@ -1168,6 +1308,8 @@ export function PanelDelModelo({
         acciones={acciones}
         onAccionTarjeta={onAccionTarjeta}
         onInspeccionar={onInspeccionar}
+        onAplicarPendiente={onAplicarPendiente}
+        onRestaurarCopia={onRestaurarCopia}
       />
     </div>
   )
