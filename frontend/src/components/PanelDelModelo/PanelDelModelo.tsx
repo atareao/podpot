@@ -427,10 +427,12 @@ function Dato({ etiqueta, valor }: { etiqueta: string; valor: string | undefined
 }
 
 function Referencias({
+  entidad,
   referencias,
   recursosPorId,
   alAbrirRecurso,
 }: {
+  entidad: string
   referencias: ReferenciaDelModelo[]
   recursosPorId: Map<string, RecursoDelModelo>
   alAbrirRecurso: (id: string) => void
@@ -445,6 +447,12 @@ function Referencias({
             referencia.target_id !== undefined
               ? recursosPorId.get(referencia.target_id)
               : undefined
+          const esArchivo = referencia.kind === 'filesystem'
+          const ruta = referencia.file_path ?? referencia.value
+          const consulta = new URLSearchParams({
+            key: referencia.key,
+            value: referencia.value,
+          }).toString()
           return (
             <li key={`${referencia.key}-${referencia.value}-${indice}`}>
               <code>
@@ -459,12 +467,52 @@ function Referencias({
                 >
                   {destino.id}
                 </Button>
+              ) : esArchivo && referencia.editable ? (
+                <Link
+                  to={`/editar-referencia/${encodeURIComponent(entidad)}?${consulta}`}
+                  aria-label={`Editar archivo referenciado ${ruta} de ${entidad}`}
+                >
+                  Editar archivo
+                </Link>
+              ) : esArchivo && referencia.target_id !== undefined ? (
+                <Link
+                  to={`/editar/${encodeURIComponent(referencia.target_id)}`}
+                  aria-label={`Editar Quadlet destino ${referencia.target_id}`}
+                >
+                  Editar Quadlet destino
+                </Link>
               ) : (
                 <span>{referencia.target_name ?? referencia.resolution}</span>
               )}
               {referencia.by_name && <Tag>por nombre</Tag>}
               {destino?.shared === true && (
                 <Tag color="blue">compartido con {destino.shared_with.join(', ')}</Tag>
+              )}
+              {esArchivo && referencia.file_path !== undefined && (
+                <div>
+                  <Typography.Text type="secondary">{referencia.file_path}</Typography.Text>
+                  {referencia.real_path !== undefined &&
+                    referencia.real_path !== referencia.file_path && (
+                      <Typography.Text type="secondary">
+                        {' '}
+                        → ruta real {referencia.real_path}
+                      </Typography.Text>
+                    )}
+                </div>
+              )}
+              {esArchivo && !referencia.editable && referencia.unavailable_reason !== undefined && (
+                <div>
+                  <Typography.Text type="secondary">
+                    {referencia.unavailable_reason}
+                  </Typography.Text>
+                  {referencia.missing_mount !== undefined && (
+                    <div>
+                      <Typography.Text type="secondary">
+                        Montaje que falta: <code>{referencia.missing_mount}</code>
+                      </Typography.Text>
+                    </div>
+                  )}
+                </div>
               )}
             </li>
           )
@@ -811,6 +859,7 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
         </div>
       )}
       <Referencias
+        entidad={entidad.id}
         referencias={entidad.references}
         recursosPorId={recursosPorId}
         alAbrirRecurso={(id) => alSeleccionar({ tipo: 'recurso', id })}

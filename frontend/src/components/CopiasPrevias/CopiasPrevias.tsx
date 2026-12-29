@@ -2,18 +2,28 @@ import { useState } from 'react'
 import { Alert, App, Button, Space, Typography } from 'antd'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { abrirContenido, restaurarCopia } from '../../api/editor'
+import {
+  abrirContenido,
+  abrirReferenciado,
+  restaurarCopia,
+  restaurarCopiaReferenciado,
+} from '../../api/editor'
 import { ErrorDeApi, esErrorDeReautenticacion } from '../../api/envelope'
 import { irAReautenticar } from '../../api/sesion'
 import { claves } from '../../hooks/claves'
 import { useCopiasPrevias } from '../../hooks/useCopias'
-import type { CopiaPrevia } from '../../types/editor'
+import type { CopiaPrevia, IdentidadReferencia } from '../../types/editor'
 
 const { Text } = Typography
 
 interface Props {
-  /** Archivo del que se listan las copias. */
+  /** Archivo del que se listan las copias; en un referenciado, su
+   * clave de caché compuesta por la identidad declarada. */
   archivo: string
+  /** Nombre visible del archivo, si difiere de la clave. */
+  etiqueta?: string
+  /** Identidad declarada, si las copias son de un referenciado. */
+  referenciado?: IdentidadReferencia
   /** Tras restaurar con éxito: el modelo se refresca fuera. */
   alRestaurar?: () => void
 }
@@ -38,10 +48,10 @@ function fecha(epochSegundos: number): string {
  * antigua de ReactDOM, que React 19 retiró, y el diálogo no llega
  * a pintarse ni en el panel ni en las pruebas.
  */
-export function CopiasPrevias({ archivo, alRestaurar }: Props) {
+export function CopiasPrevias({ archivo, etiqueta, referenciado, alRestaurar }: Props) {
   const { modal } = App.useApp()
   const cliente = useQueryClient()
-  const consulta = useCopiasPrevias(archivo)
+  const consulta = useCopiasPrevias(archivo, referenciado)
   const copias = consulta.data
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
@@ -59,7 +69,7 @@ export function CopiasPrevias({ archivo, alRestaurar }: Props) {
   function confirmarRestaurar(copia: CopiaPrevia) {
     modal.confirm({
       title: `Restaurar la copia del ${fecha(copia.created_at)}`,
-      content: `Se sustituirá el contenido actual de ${archivo} por el de esa copia. Lo sustituido también se copiará antes, así que se podrá volver. Nada se reinicia: quedará pendiente de aplicar.`,
+      content: `Se sustituirá el contenido actual de ${etiqueta ?? archivo} por el de esa copia. Lo sustituido también se copiará antes, así que se podrá volver. Nada se reinicia: quedará pendiente de aplicar.`,
       okText: 'Restaurar',
       cancelText: 'Cancelar',
       onOk: () => restaurar(copia),
@@ -71,8 +81,13 @@ export function CopiasPrevias({ archivo, alRestaurar }: Props) {
     setError(null)
     setAviso(null)
     try {
-      const abierto = await abrirContenido(archivo)
-      await restaurarCopia(archivo, copia.id, abierto.fingerprint)
+      if (referenciado !== undefined) {
+        const abierto = await abrirReferenciado(referenciado)
+        await restaurarCopiaReferenciado(referenciado, copia.id, abierto.fingerprint)
+      } else {
+        const abierto = await abrirContenido(archivo)
+        await restaurarCopia(archivo, copia.id, abierto.fingerprint)
+      }
       setAviso('Copia restaurada. Queda pendiente de aplicar: nada se ha reiniciado.')
       await cliente.invalidateQueries({ queryKey: claves.copias(archivo) })
       alRestaurar?.()

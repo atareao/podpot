@@ -2,25 +2,31 @@
 //!
 //! `GET`, `PUT` y `POST /api/v1/editor/quadlets/{file}/content`,
 //! `GET …/backups`, `POST …/restore` y `GET /api/v1/editor/generator`
-//! sobre un Quadlet descubierto,
-//! identificado por su nombre de archivo. La ruta no decide nada: el
+//! sobre un Quadlet descubierto, identificado por su nombre de
+//! archivo, y las rutas de referenciado bajo
+//! `/api/v1/editor/references/{entity}/…`, identificadas por entidad,
+//! clave y valor declarados y resueltas contra el modelo reconstruido:
+//! la API no acepta una ruta libre. La ruta no decide nada: el
 //! pipeline vive en [`crate::editor`] y la traducción de errores en
 //! [`crate::error`], con detalle estructurado cuando el desenlace lo
 //! necesita.
 //!
-//! Abrir no pide reautenticación reciente, como leer la definición
-//! hoy. Guardar, crear y restaurar son delicados: autenticación
-//! reciente antes de tocar el disco. La Quadlet propia se edita
-//! validada sin aplicar hasta el siguiente reinicio; parar y borrar
-//! siguen bloqueados en sus rutas. Cada guardado, creación y
-//! restauración se registra con actor, archivo, acción y resultado,
-//! nunca con contenido ni con la salida del generador.
+//! Abrir un Quadlet no pide reautenticación reciente, como leer la
+//! definición hoy. Guardar, crear y restaurar son delicados, y abrir,
+//! listar copias, guardar y restaurar un referenciado también,
+//! porque puede enseñar un secreto: autenticación reciente antes de
+//! resolver o tocar el disco. La Quadlet propia se edita validada sin
+//! aplicar hasta el siguiente reinicio; parar y borrar siguen
+//! bloqueados en sus rutas. Cada acción se registra con actor,
+//! archivo, acción y resultado, nunca con contenido ni con la salida
+//! del generador.
 //!
 //! El cuerpo se deserializa a mano, como en el resto de la casa, para
 //! que el rechazo lleve la envoltura y no cite el valor recibido.
 
 use axum::body::Bytes;
-use axum::extract::{Extension, Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::StatusCode;
 use serde::Deserialize;
 
@@ -29,8 +35,12 @@ use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::editor::copias::CopiaInfo;
 use crate::editor::generador::EstadoGenerador;
-use crate::editor::{Abierto, EditorError, Guardado, GuardadoSeguro, Huella};
+use crate::editor::{
+    Abierto, EditorError, Guardado, GuardadoReferenciado, GuardadoSeguro, Huella,
+    ReferenciadoAbierto,
+};
 use crate::error::AppError;
+use crate::modelo::{self, ReferenciadoResuelto};
 use crate::state::AppState;
 
 /// El cuerpo de guardar: contenido entero y huella base.
@@ -52,6 +62,38 @@ struct Crear {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Restaurar {
+    backup_id: String,
+    base_fingerprint: Huella,
+}
+
+/// La identidad de un referenciado en la consulta: clave y valor
+/// declarados exactos. La entidad va en la ruta. Es `pub` porque el
+/// manejador que la extrae también lo es.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentidadReferencia {
+    key: String,
+    value: String,
+}
+
+/// El cuerpo de guardar un referenciado: identidad declarada,
+/// contenido entero y huella base.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GuardarReferenciado {
+    key: String,
+    value: String,
+    content: String,
+    base_fingerprint: Huella,
+}
+
+/// El cuerpo de restaurar un referenciado: identidad declarada,
+/// copia por identificador y huella base.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestaurarReferenciado {
+    key: String,
+    value: String,
     backup_id: String,
     base_fingerprint: Huella,
 }
@@ -93,6 +135,57 @@ fn cuerpo<T: for<'de> Deserialize<'de>>(bytes: &[u8], que: &str) -> Result<T, Ap
 /// falló con el archivo ya guardado y el modelo tiene que enterarse.
 fn cambio_el_disco(resultado: &Result<Guardado, EditorError>) -> bool {
     resultado.is_ok() || matches!(resultado, Err(EditorError::RecargaFallida { .. }))
+}
+
+/// Resuelve la tripleta contra el modelo reconstruido.
+///
+/// Solo lo que un archivo descubierto declara como referencia de
+/// sistema de archivos existe para esta API: lo demás es
+/// `reference_not_found` sin leer ningún archivo.
+async fn resolver_referenciado(
+    state: &AppState,
+    entidad: &str,
+    clave: &str,
+    valor: &str,
+) -> Result<ReferenciadoResuelto, AppError> {
+    let instantanea = modelo::construir(
+        &state.config,
+        state.systemd.as_ref(),
+        state.inventario.as_ref(),
+    )
+    .await;
+    modelo::buscar_referenciado(&instantanea, entidad, clave, valor)
+        .ok_or_else(|| EditorError::ReferenciaNoEncontrada.into())
+}
+
+/// El objetivo que se registra de un referenciado: entidad, clave,
+/// ruta real y tarjetas afectadas. Nunca contenido.
+fn objetivo_referenciado(resuelto: &ReferenciadoResuelto) -> String {
+    format!(
+        "{} {}={} ruta={} tarjetas={}",
+        resuelto.entity_id,
+        resuelto.referencia.key,
+        resuelto.referencia.value,
+        resuelto
+            .referencia
+            .real_path
+            .as_deref()
+            .or(resuelto.referencia.file_path.as_deref())
+            .unwrap_or("-"),
+        resuelto.affected_cards.join(",")
+    )
+}
+
+/// La identidad de la consulta, o el rechazo con envoltura.
+fn identidad_consulta(
+    params: Result<Query<IdentidadReferencia>, QueryRejection>,
+) -> Result<IdentidadReferencia, AppError> {
+    match params {
+        Ok(Query(identidad)) => Ok(identidad),
+        Err(_) => Err(AppError::BadRequest(
+            "la consulta tiene que llevar key y value declarados".to_owned(),
+        )),
+    }
 }
 
 /// `GET /api/v1/editor/quadlets/{file}/content` — abre el texto entero
@@ -234,6 +327,154 @@ pub async fn restaurar(
         avisar_modelo(&state);
     }
 
+    Ok((StatusCode::OK, ApiResponse::new(resultado?)))
+}
+
+/// `GET /api/v1/editor/references/{entity}/content?key=…&value=…` —
+/// abre un referenciado declarado, con reautenticación reciente
+/// antes de resolver: puede enseñar un secreto.
+pub async fn abrir_referenciado(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(entidad): Path<String>,
+    params: Result<Query<IdentidadReferencia>, QueryRejection>,
+) -> Result<(StatusCode, ApiResponse<ReferenciadoAbierto>), AppError> {
+    if let Err(error) = guarda(identidad.as_ref()) {
+        registrar_accion(
+            identidad.as_ref().map(|Extension(i)| i),
+            "open-reference",
+            &entidad,
+            "error",
+        );
+        return Err(error);
+    }
+    let consulta = identidad_consulta(params)?;
+    let resuelto = resolver_referenciado(&state, &entidad, &consulta.key, &consulta.value).await;
+    let resultado = match resuelto {
+        Ok(resuelto) => {
+            let objetivo = objetivo_referenciado(&resuelto);
+            let resultado = pipeline(&state).abrir_referenciado(&resuelto).await;
+            registrar_accion(
+                identidad.as_ref().map(|Extension(i)| i),
+                "open-reference",
+                &objetivo,
+                if resultado.is_ok() { "ok" } else { "error" },
+            );
+            resultado
+        }
+        Err(error) => return Err(error),
+    };
+    Ok((StatusCode::OK, ApiResponse::new(resultado?)))
+}
+
+/// `GET /api/v1/editor/references/{entity}/backups?key=…&value=…` —
+/// las copias previas de un referenciado, también delicadas: enseñan
+/// metadatos de un posible secreto.
+pub async fn copias_referenciado(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(entidad): Path<String>,
+    params: Result<Query<IdentidadReferencia>, QueryRejection>,
+) -> Result<(StatusCode, ApiResponse<Vec<CopiaInfo>>), AppError> {
+    if let Err(error) = guarda(identidad.as_ref()) {
+        registrar_accion(
+            identidad.as_ref().map(|Extension(i)| i),
+            "list-reference-backups",
+            &entidad,
+            "error",
+        );
+        return Err(error);
+    }
+    let consulta = identidad_consulta(params)?;
+    let resuelto = resolver_referenciado(&state, &entidad, &consulta.key, &consulta.value).await?;
+    let objetivo = objetivo_referenciado(&resuelto);
+    let resultado = pipeline(&state).listar_copias_referenciado(&resuelto).await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "list-reference-backups",
+        &objetivo,
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    Ok((StatusCode::OK, ApiResponse::new(resultado?)))
+}
+
+/// `PUT /api/v1/editor/references/{entity}/content` — guarda un
+/// referenciado declarado sin generador ni recarga.
+pub async fn guardar_referenciado(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(entidad): Path<String>,
+    bytes: Bytes,
+) -> Result<(StatusCode, ApiResponse<GuardadoReferenciado>), AppError> {
+    if let Err(error) = guarda(identidad.as_ref()) {
+        registrar_accion(
+            identidad.as_ref().map(|Extension(i)| i),
+            "edit-reference",
+            &entidad,
+            "error",
+        );
+        return Err(error);
+    }
+    let peticion: GuardarReferenciado = cuerpo(&bytes, "un guardado de referenciado")?;
+    let resuelto = resolver_referenciado(&state, &entidad, &peticion.key, &peticion.value).await?;
+    let objetivo = objetivo_referenciado(&resuelto);
+    let resultado = pipeline(&state)
+        .guardar_referenciado(
+            &resuelto,
+            &peticion.content,
+            &peticion.base_fingerprint,
+            actor(identidad.as_ref()),
+        )
+        .await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "edit-reference",
+        &objetivo,
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    if resultado.as_ref().is_ok_and(|guardado| !guardado.unchanged) {
+        avisar_modelo(&state);
+    }
+    Ok((StatusCode::OK, ApiResponse::new(resultado?)))
+}
+
+/// `POST /api/v1/editor/references/{entity}/restore` — restaura una
+/// copia de un referenciado por el mismo camino.
+pub async fn restaurar_referenciado(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(entidad): Path<String>,
+    bytes: Bytes,
+) -> Result<(StatusCode, ApiResponse<GuardadoReferenciado>), AppError> {
+    if let Err(error) = guarda(identidad.as_ref()) {
+        registrar_accion(
+            identidad.as_ref().map(|Extension(i)| i),
+            "restore-reference",
+            &entidad,
+            "error",
+        );
+        return Err(error);
+    }
+    let peticion: RestaurarReferenciado = cuerpo(&bytes, "una restauración de referenciado")?;
+    let resuelto = resolver_referenciado(&state, &entidad, &peticion.key, &peticion.value).await?;
+    let objetivo = objetivo_referenciado(&resuelto);
+    let resultado = pipeline(&state)
+        .restaurar_referenciado(
+            &resuelto,
+            &peticion.backup_id,
+            &peticion.base_fingerprint,
+            actor(identidad.as_ref()),
+        )
+        .await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "restore-reference",
+        &objetivo,
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    if resultado.as_ref().is_ok_and(|guardado| !guardado.unchanged) {
+        avisar_modelo(&state);
+    }
     Ok((StatusCode::OK, ApiResponse::new(resultado?)))
 }
 
@@ -560,6 +801,188 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(entorno.quadlet_dir().join("web.container")).expect("leer"),
             WEB
+        );
+    }
+
+    /// Codifica un valor declarado para la consulta de la prueba.
+    fn en_consulta(valor: &str) -> String {
+        valor
+            .replace('%', "%25")
+            .replace('/', "%2F")
+            .replace('=', "%3D")
+            .replace('&', "%26")
+            .replace('?', "%3F")
+            .replace('#', "%23")
+            .replace(' ', "%20")
+    }
+
+    /// Referenciado accesible y secreto: se abre y se guarda sin
+    /// generador ni recarga, con copia y restauración, y su contenido
+    /// no aparece en el registro. Lo no declarado se rechaza sin
+    /// leerlo y lo fuera de montaje dice el montaje que falta.
+    #[tokio::test]
+    async fn referenciado_se_abre_guarda_y_restaura_sin_filtrar() {
+        let entorno = entorno_con_editor(Arc::new(FakeGenerador::no_alcanzable())).await;
+        let casa = tempfile::tempdir().expect("temporal");
+        let secreto = casa.path().join("auth.json");
+        std::fs::write(&secreto, "{\"clave\":\"vieja-secreta\"}\n").expect("secreto");
+        let declarado = secreto.display().to_string();
+        std::fs::write(
+            entorno.quadlet_dir().join("web.container"),
+            format!(
+                "[Container]\nImage=nginx\nLabel=podpot.stack=web\nAuthFile={declarado}\nEnvironmentFile=/no-existe-podpot/web.env\n"
+            ),
+        )
+        .expect("web");
+
+        let ruta = format!(
+            "/api/v1/editor/references/web.container/content?key=AuthFile&value={}",
+            en_consulta(&declarado)
+        );
+        let (status, cuerpo) = peticion(&entorno.app(), Method::GET, &ruta).await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["content"], "{\"clave\":\"vieja-secreta\"}\n");
+        assert_eq!(cuerpo["data"]["affected_cards"][0], "web");
+        let huella = cuerpo["data"]["fingerprint"].clone();
+
+        let (registro, _guardia) = capturar_log();
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::PUT,
+            "/api/v1/editor/references/web.container/content",
+            json!({
+                "key": "AuthFile",
+                "value": declarado,
+                "content": "{\"clave\":\"nueva-secreta\"}\n",
+                "base_fingerprint": huella
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["reloaded"], false);
+        assert!(cuerpo["data"]["backup_id"].is_string(), "{cuerpo}");
+        assert_eq!(
+            std::fs::read_to_string(&secreto).expect("leer"),
+            "{\"clave\":\"nueva-secreta\"}\n"
+        );
+        let texto_registro = registro.texto();
+        assert!(
+            !texto_registro.contains("vieja-secreta") && !texto_registro.contains("nueva-secreta"),
+            "el contenido referenciado no va al registro"
+        );
+        let huella_nueva = cuerpo["data"]["fingerprint"].clone();
+        let copia = cuerpo["data"]["backup_id"].clone();
+
+        let ruta_copias = format!(
+            "/api/v1/editor/references/web.container/backups?key=AuthFile&value={}",
+            en_consulta(&declarado)
+        );
+        let (status, cuerpo) = peticion(&entorno.app(), Method::GET, &ruta_copias).await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"].as_array().expect("copias").len(), 1);
+
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/references/web.container/restore",
+            json!({
+                "key": "AuthFile",
+                "value": declarado,
+                "backup_id": copia,
+                "base_fingerprint": huella_nueva
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(
+            std::fs::read_to_string(&secreto).expect("leer"),
+            "{\"clave\":\"vieja-secreta\"}\n"
+        );
+
+        // Ruta arbitraria existente pero no declarada: rechazada sin
+        // leerla, aunque el archivo exista y sea accesible.
+        let (status, cuerpo) = peticion(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/editor/references/web.container/content?key=AuthFile&value=%2Fetc%2Fpasswd",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "reference_not_found");
+        assert!(
+            !cuerpo.to_string().contains("root:"),
+            "lo no declarado no se lee: {cuerpo}"
+        );
+
+        // Fuera de montaje: no editable con el montaje exacto.
+        let (status, cuerpo) = peticion(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/editor/references/web.container/content?key=EnvironmentFile&value=%2Fno-existe-podpot%2Fweb.env",
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "reference_not_editable");
+        assert_eq!(
+            cuerpo["error"]["details"]["missing_mount"],
+            "Volume=/no-existe-podpot:/no-existe-podpot:rw"
+        );
+    }
+
+    /// Abrir y guardar un referenciado piden reautenticación
+    /// reciente: con la vieja no se enseña contenido ni se toca el
+    /// disco; con la reciente se abre.
+    #[tokio::test]
+    async fn referenciado_exige_reauth_al_abrir_y_guardar() {
+        let entorno = entorno_oidc_con_editor(Arc::new(FakeGenerador::valida()), &[]).await;
+        let casa = tempfile::tempdir().expect("temporal");
+        let secreto = casa.path().join("auth.json");
+        std::fs::write(&secreto, "{\"clave\":\"secreta\"}\n").expect("secreto");
+        let declarado = secreto.display().to_string();
+        std::fs::write(
+            entorno.quadlet_dir().join("web.container"),
+            format!("[Container]\nImage=nginx\nAuthFile={declarado}\n"),
+        )
+        .expect("web");
+        let ruta = format!(
+            "/api/v1/editor/references/web.container/content?key=AuthFile&value={}",
+            en_consulta(&declarado)
+        );
+        let vieja = cookie_de_sesion_con_auth_time_hace(16 * 60);
+        let reciente = cookie_de_sesion_con_auth_time_hace(14 * 60);
+
+        let (status, cuerpo) =
+            peticion_con_cookie(&entorno.app(), Method::GET, &ruta, &vieja).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "reauth_required");
+        assert!(
+            !cuerpo.to_string().contains("secreta"),
+            "sin reauth no se enseña el secreto: {cuerpo}"
+        );
+
+        let (status, cuerpo) =
+            peticion_con_cookie(&entorno.app(), Method::GET, &ruta, &reciente).await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        let huella = cuerpo["data"]["fingerprint"].clone();
+
+        let (status, cuerpo) = peticion_json_con_cookie(
+            &entorno.app(),
+            Method::PUT,
+            "/api/v1/editor/references/web.container/content",
+            &vieja,
+            json!({
+                "key": "AuthFile",
+                "value": declarado,
+                "content": "{\"clave\":\"otra\"}\n",
+                "base_fingerprint": huella
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "reauth_required");
+        assert_eq!(
+            std::fs::read_to_string(&secreto).expect("leer"),
+            "{\"clave\":\"secreta\"}\n"
         );
     }
 

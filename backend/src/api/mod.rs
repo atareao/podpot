@@ -106,7 +106,15 @@ pub fn router(state: AppState) -> Router {
         .route("/quadlets/{name}", get(quadlets::leer))
         .route("/editor/generator", get(editor::estado_generador))
         .route("/editor/quadlets/{file}/content", get(editor::abrir))
-        .route("/editor/quadlets/{file}/backups", get(editor::copias));
+        .route("/editor/quadlets/{file}/backups", get(editor::copias))
+        .route(
+            "/editor/references/{entity}/content",
+            get(editor::abrir_referenciado),
+        )
+        .route(
+            "/editor/references/{entity}/backups",
+            get(editor::copias_referenciado),
+        );
 
     // Los canales en vivo: el del modelo, el de trabajos y el de logs
     // por archivo. El SSE queda protegido por el mismo *gate* que el
@@ -132,6 +140,14 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(editor::guardar).post(editor::crear),
         )
         .route("/editor/quadlets/{file}/restore", post(editor::restaurar))
+        .route(
+            "/editor/references/{entity}/content",
+            axum::routing::put(editor::guardar_referenciado),
+        )
+        .route(
+            "/editor/references/{entity}/restore",
+            post(editor::restaurar_referenciado),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             security::mutacion_o_sse,

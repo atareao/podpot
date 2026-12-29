@@ -4,15 +4,20 @@ import type {
   CopiaPrevia,
   EstadoGenerador,
   GuardadoDeContenido,
+  GuardadoReferenciado,
   Huella,
+  IdentidadReferencia,
+  ReferenciadoAbierto,
 } from '../types/editor'
 
 /**
  * Cliente de la API de contenido del editor.
  *
- * Abrir no pide reautenticación reciente; guardar, crear y restaurar
- * sí, y el `403 reauth_required` llega como `ErrorDeApi` con su
- * código. Los desenlaces con detalle —conflicto, rechazo del
+ * Abrir un Quadlet no pide reautenticación reciente; guardar, crear
+ * y restaurar sí, y abrir un referenciado también, porque puede
+ * enseñar un secreto. El `403 reauth_required` llega como
+ * `ErrorDeApi` con su código. Los desenlaces con detalle
+ * —conflicto, rechazo del
  * generador, sin generador, recarga fallida— traen `details`.
  */
 
@@ -77,4 +82,73 @@ export function restaurarCopia(
       cuerpo: { backup_id: copiaId, base_fingerprint: huellaBase },
     },
   )
+}
+
+/** La consulta con la identidad declarada de un referenciado. */
+function consultaDeReferencia(identidad: IdentidadReferencia): string {
+  const consulta = new URLSearchParams({ key: identidad.key, value: identidad.value })
+  return consulta.toString()
+}
+
+function rutaDeReferencia(identidad: IdentidadReferencia, cola: string): string {
+  return `/editor/references/${encodeURIComponent(identidad.entity_id)}/${cola}`
+}
+
+/**
+ * `GET …/references/{entity}/content`: abre un referenciado
+ * declarado. Pide reautenticación reciente: puede enseñar un secreto.
+ */
+export function abrirReferenciado(
+  identidad: IdentidadReferencia,
+  signal?: AbortSignal,
+): Promise<ReferenciadoAbierto> {
+  return peticion<ReferenciadoAbierto>(
+    `${rutaDeReferencia(identidad, 'content')}?${consultaDeReferencia(identidad)}`,
+    { signal },
+  )
+}
+
+/** `PUT …/references/{entity}/content`: guarda sin generador ni recarga. */
+export function guardarReferenciado(
+  identidad: IdentidadReferencia,
+  contenido: string,
+  huellaBase: Huella,
+): Promise<GuardadoReferenciado> {
+  return peticion<GuardadoReferenciado>(rutaDeReferencia(identidad, 'content'), {
+    method: 'PUT',
+    cuerpo: {
+      key: identidad.key,
+      value: identidad.value,
+      content: contenido,
+      base_fingerprint: huellaBase,
+    },
+  })
+}
+
+/** `GET …/references/{entity}/backups`: copias del referenciado. */
+export function listarCopiasReferenciado(
+  identidad: IdentidadReferencia,
+  signal?: AbortSignal,
+): Promise<CopiaPrevia[]> {
+  return peticion<CopiaPrevia[]>(
+    `${rutaDeReferencia(identidad, 'backups')}?${consultaDeReferencia(identidad)}`,
+    { signal },
+  )
+}
+
+/** `POST …/references/{entity}/restore`: restaura por el mismo camino. */
+export function restaurarCopiaReferenciado(
+  identidad: IdentidadReferencia,
+  copiaId: string,
+  huellaBase: Huella,
+): Promise<GuardadoReferenciado> {
+  return peticion<GuardadoReferenciado>(rutaDeReferencia(identidad, 'restore'), {
+    method: 'POST',
+    cuerpo: {
+      key: identidad.key,
+      value: identidad.value,
+      backup_id: copiaId,
+      base_fingerprint: huellaBase,
+    },
+  })
 }

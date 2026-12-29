@@ -19,7 +19,7 @@ expresa).
 |---:|---|---|---|
 | 1 | Cimientos del guardado seguro en backend | `feature/safe-save-foundations` | hecho en este PR: generador por puerto, validación en contexto, copias previas, conflicto por huella, API de contenido y marca de cambio pendiente, sin tocar el panel |
 | 2 | Editor en el panel y creación que termina en editor | `feature/editor-panel` | hecho en este PR: editor diferido con resaltado propio, creación que termina en editor, copias en la ficha, marca pendiente con botón; fuera formulario tipado, aviso provisional y guarda canónica; tarjeta propia editable |
-| 3 | Archivos referenciados editables | `feature/referenced-files-editor` | pendiente: cualquier ruta referenciada accesible con la misma red; no accesible con el montaje que falta |
+| 3 | Archivos referenciados editables | `feature/referenced-files-editor` | hecho en este PR: cualquier ruta referenciada accesible editable resuelta contra el modelo, secretos incluidos, con reauth al abrir, copia/conflicto/atómico sin generador ni recarga, enlace al destino y montaje que falta enseñado |
 | 4 | Mover servicio y renombrar tarjeta | `feature/move-and-rename-card` | pendiente: reescribir solo la etiqueta, lista exacta y validación de todos antes de escribir ninguno |
 | 5 | Borrado por capas | `feature/layered-deletion` | pendiente: servicio, tarjeta y recurso con bloqueos, casilla de recurso real y nombre de volumen escrito |
 | 6 | Cierre de la fase 2 | `chore/phase2-closeout` | pendiente: documentación en estado hecho, restos retirados y plan archivado |

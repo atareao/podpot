@@ -13,7 +13,7 @@
 //! con la medición que la pida, no antes.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -159,9 +159,10 @@ pub struct Referencia {
     pub kind: String,
     /// Resolución: `file`, `by_name`, `external`, `broken`,
     /// `unsupported`, `ambiguous`, `system`, `registry`,
-    /// `accessible` o `inaccessible`.
+    /// `accessible`, `inaccessible` o `not_regular_file`.
     pub resolution: String,
-    /// Identidad del destino cuando es un recurso del modelo.
+    /// Identidad del destino cuando es un recurso del modelo o un
+    /// Quadlet descubierto al que apunta una ruta referenciada.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_id: Option<String>,
     /// Nombre del destino cuando se conoce.
@@ -169,6 +170,28 @@ pub struct Referencia {
     pub target_name: Option<String>,
     /// Si enlaza por nombre crudo, sin dependencia systemd.
     pub by_name: bool,
+    /// Ruta de sistema de archivos ya expandida, si la referencia es
+    /// de archivo y se pudo expandir.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
+    /// Ruta real del destino si existe, siguiendo enlaces.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub real_path: Option<String>,
+    /// Si se puede abrir en el editor de referenciados.
+    pub editable: bool,
+    /// Por qué no es editable, en lenguaje llano, si no lo es.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    /// Montaje exacto que falta, en forma `Volume=…`, cuando ni el
+    /// directorio padre existe en el disco visible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_mount: Option<String>,
+    /// Tamaño del destino regular, si existe.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// Fecha de modificación del destino regular, en segundos.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified_at: Option<u64>,
 }
 
 /// La capa de archivo de un servicio o recurso.
@@ -417,6 +440,100 @@ pub struct InstantaneaModelo {
     pub discrepancies: Vec<Discrepancia>,
 }
 
+/// Un referenciado localizado en la instantánea por su tripleta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenciadoResuelto {
+    /// Entidad que lo declara.
+    pub entity_id: String,
+    /// La referencia ya resuelta contra el disco.
+    pub referencia: Referencia,
+    /// Tarjetas cuyos servicios usan el mismo destino.
+    pub affected_cards: Vec<String>,
+    /// Servicios que usan el mismo destino.
+    pub affected_services: Vec<String>,
+}
+
+/// Busca un referenciado por entidad, clave y valor declarados.
+///
+/// Es la puerta del editor de referenciados: solo lo que un archivo
+/// descubierto declara como referencia de sistema de archivos puede
+/// abrirse, y las afectadas salen de todos los que usan el mismo
+/// destino real, no solo de quien lo declara en esta petición.
+pub fn buscar_referenciado(
+    instantanea: &InstantaneaModelo,
+    entity_id: &str,
+    key: &str,
+    value: &str,
+) -> Option<ReferenciadoResuelto> {
+    let referencia = instantanea
+        .services
+        .iter()
+        .find(|servicio| servicio.id == entity_id)
+        .and_then(|servicio| {
+            servicio
+                .references
+                .iter()
+                .find(|r| r.kind == "filesystem" && r.key == key && r.value == value)
+        })
+        .or_else(|| {
+            instantanea
+                .resources
+                .iter()
+                .find(|recurso| recurso.id == entity_id)
+                .and_then(|recurso| {
+                    recurso
+                        .references
+                        .iter()
+                        .find(|r| r.kind == "filesystem" && r.key == key && r.value == value)
+                })
+        })?
+        .clone();
+
+    let destino = referencia
+        .real_path
+        .as_deref()
+        .or(referencia.file_path.as_deref());
+    let mismo_destino = |otra: &Referencia| {
+        otra.kind == "filesystem"
+            && destino.is_some()
+            && otra.real_path.as_deref().or(otra.file_path.as_deref()) == destino
+    };
+
+    let mut tarjetas: Vec<String> = Vec::new();
+    let mut servicios: Vec<String> = Vec::new();
+    for servicio in &instantanea.services {
+        if servicio.references.iter().any(&mismo_destino) {
+            if !tarjetas.contains(&servicio.card_name) {
+                tarjetas.push(servicio.card_name.clone());
+            }
+            if !servicios.contains(&servicio.id) {
+                servicios.push(servicio.id.clone());
+            }
+        }
+    }
+    for recurso in &instantanea.resources {
+        if recurso.references.iter().any(&mismo_destino) {
+            for uso in &recurso.used_by {
+                if !tarjetas.contains(&uso.card_name) {
+                    tarjetas.push(uso.card_name.clone());
+                }
+                if !servicios.contains(&uso.service_id) {
+                    servicios.push(uso.service_id.clone());
+                }
+            }
+        }
+    }
+    tarjetas.sort();
+    servicios.sort();
+
+    Some(ReferenciadoResuelto {
+        entity_id: entity_id.to_owned(),
+        referencia,
+        affected_cards: tarjetas,
+        affected_services: servicios,
+    })
+}
+
 /// Construye la instantánea pidiendo las tres capas de verdad.
 ///
 /// Descubrir es lectura de disco y se hace en el sitio; systemd y
@@ -450,7 +567,7 @@ pub async fn construir(
         }
     };
 
-    construir_desde(
+    construir_desde_con_home(
         descubrimiento,
         unidades,
         foto,
@@ -458,6 +575,7 @@ pub async fn construir(
             .identidad_propia
             .as_ref()
             .map(|propia| (propia.unit.as_str(), propia.quadlet.as_str())),
+        config.home_dir.as_deref(),
     )
 }
 
@@ -597,6 +715,18 @@ pub fn construir_desde(
     inventario: Result<Inventario, ()>,
     identidad_propia: Option<(&str, &str)>,
 ) -> InstantaneaModelo {
+    construir_desde_con_home(descubrimiento, unidades, inventario, identidad_propia, None)
+}
+
+/// Como [`construir_desde`], con el HOME del despliegue para expandir
+/// `%h` y `~` en las rutas referenciadas.
+pub fn construir_desde_con_home(
+    descubrimiento: Descubrimiento,
+    unidades: Result<Vec<UnidadCargada>, ()>,
+    inventario: Result<Inventario, ()>,
+    identidad_propia: Option<(&str, &str)>,
+    home: Option<&Path>,
+) -> InstantaneaModelo {
     let raiz = descubrimiento.raiz.clone();
 
     let capa_archivos = match &descubrimiento.error_raiz {
@@ -653,7 +783,7 @@ pub fn construir_desde(
         .collect();
 
     marcar_conflictos(&mut preparados);
-    resolver_referencias(&mut preparados, &inventario, podman_ok, &raiz);
+    resolver_referencias(&mut preparados, &inventario, podman_ok, &raiz, home);
 
     // Objetos reclamados por algún archivo o declaración: lo que no
     // esté aquí y esté en el inventario es externo.
@@ -902,6 +1032,9 @@ struct Indices {
     imagenes_declaradas: BTreeMap<String, Vec<String>>,
     /// Archivo por unidad esperada.
     por_unidad: BTreeMap<String, String>,
+    /// Quadlet descubierto por ruta real, para que una referencia de
+    /// archivo que apunta a uno no se salte su pipeline.
+    por_ruta_real: BTreeMap<PathBuf, String>,
 }
 
 /// Resuelve las referencias declaradas de cada archivo.
@@ -914,15 +1047,22 @@ fn resolver_referencias(
     inventario: &Inventario,
     podman_ok: bool,
     raiz: &Path,
+    home: Option<&Path>,
 ) {
     let mut indices = Indices {
         por_archivo: BTreeMap::new(),
         recursos_por_nombre: BTreeMap::new(),
         imagenes_declaradas: BTreeMap::new(),
         por_unidad: BTreeMap::new(),
+        por_ruta_real: BTreeMap::new(),
     };
 
     for preparado in preparados.iter() {
+        if let Ok(real) = preparado.archivo.ruta.canonicalize() {
+            indices
+                .por_ruta_real
+                .insert(real, preparado.id().to_owned());
+        }
         indices
             .por_archivo
             .insert(preparado.id().to_owned(), preparado.archivo.tipo);
@@ -954,14 +1094,18 @@ fn resolver_referencias(
     for preparado in preparados.iter_mut() {
         let declaradas = preparado.datos.referencias.clone();
         for declarada in declaradas {
+            let contexto = ContextoResolucion {
+                indices: &indices,
+                raiz,
+                home,
+            };
             let referencia = resolver_una(
                 preparado,
                 &declarada.clave,
                 &declarada.valor,
-                &indices,
+                &contexto,
                 inventario,
                 podman_ok,
-                raiz,
             );
             preparado.referencias.push(referencia);
         }
@@ -988,15 +1132,11 @@ fn resolver_referencias(
                 if let Some(destino) = indices.por_unidad.get(unidad)
                     && destino != preparado.id()
                 {
-                    preparado.referencias.push(Referencia {
-                        key: dependencia.clave.clone(),
-                        value: unidad.to_owned(),
-                        kind: "unit_dependency".to_owned(),
-                        resolution: "file".to_owned(),
-                        target_id: Some(destino.clone()),
-                        target_name: Some(unidad.to_owned()),
-                        by_name: false,
-                    });
+                    let mut referencia =
+                        referencia_base(&dependencia.clave, unidad, "unit_dependency", "file");
+                    referencia.target_id = Some(destino.clone());
+                    referencia.target_name = Some(unidad.to_owned());
+                    preparado.referencias.push(referencia);
                 }
             }
         }
@@ -1013,7 +1153,22 @@ fn referencia_base(clave: &str, valor: &str, kind: &str, resolution: &str) -> Re
         target_id: None,
         target_name: None,
         by_name: false,
+        file_path: None,
+        real_path: None,
+        editable: false,
+        unavailable_reason: None,
+        missing_mount: None,
+        size: None,
+        modified_at: None,
     }
+}
+
+/// Lo que la resolución de referencias necesita además de la
+/// declaración: índices del descubrimiento, raíz y HOME.
+struct ContextoResolucion<'a> {
+    indices: &'a Indices,
+    raiz: &'a Path,
+    home: Option<&'a Path>,
 }
 
 /// Resuelve una referencia declarada concreta.
@@ -1021,10 +1176,9 @@ fn resolver_una(
     preparado: &mut Preparado,
     clave: &str,
     valor: &str,
-    indices: &Indices,
+    contexto: &ContextoResolucion<'_>,
     inventario: &Inventario,
     podman_ok: bool,
-    raiz: &Path,
 ) -> Referencia {
     match clave {
         "Pod" => {
@@ -1039,10 +1193,10 @@ fn resolver_una(
             referencia.target_name = Some(valor.to_owned());
             referencia
         }
-        "Network" => resolver_red(preparado, valor, indices, inventario, podman_ok),
-        "Volume" => resolver_volumen(preparado, valor, indices, inventario, podman_ok, raiz),
+        "Network" => resolver_red(preparado, valor, contexto.indices, inventario, podman_ok),
+        "Volume" => resolver_volumen(preparado, valor, contexto, inventario, podman_ok),
         "EnvironmentFile" | "AuthFile" | "File" | "Secret" | "Mount" => {
-            resolver_archivo_sistema(preparado, clave, valor, raiz)
+            resolver_archivo_sistema(preparado, clave, valor, contexto)
         }
         _ => referencia_base(clave, valor, "filesystem", "system"),
     }
@@ -1098,11 +1252,11 @@ fn resolver_red(
 fn resolver_volumen(
     preparado: &mut Preparado,
     valor: &str,
-    indices: &Indices,
+    contexto: &ContextoResolucion<'_>,
     inventario: &Inventario,
     podman_ok: bool,
-    raiz: &Path,
 ) -> Referencia {
+    let indices = contexto.indices;
     // Sin `:` es un volumen anónimo sobre la ruta destino: no hay
     // fuente que resolver ni ruta del anfitrión que juzgar.
     if !valor.contains(':') {
@@ -1115,7 +1269,7 @@ fn resolver_volumen(
 
     // Con fuente de ruta es un montaje del sistema de archivos.
     if es_ruta(fuente) {
-        return resolver_ruta(preparado, "Volume", valor, fuente, raiz, false);
+        return resolver_ruta(preparado, "Volume", valor, fuente, contexto, false);
     }
 
     if fuente.ends_with(".volume") {
@@ -1351,7 +1505,7 @@ fn resolver_archivo_sistema(
     preparado: &mut Preparado,
     clave: &str,
     valor: &str,
-    raiz: &Path,
+    contexto: &ContextoResolucion<'_>,
 ) -> Referencia {
     // `Mount=` lleva pares clave=valor; la fuente es lo referenciado.
     if clave == "Mount" {
@@ -1365,7 +1519,7 @@ fn resolver_archivo_sistema(
             });
         return match fuente {
             Some(fuente) if es_ruta(fuente) => {
-                resolver_ruta(preparado, clave, valor, fuente, raiz, false)
+                resolver_ruta(preparado, clave, valor, fuente, contexto, false)
             }
             Some(fuente) => {
                 let mut referencia = referencia_base(clave, valor, "external_object", "external");
@@ -1384,10 +1538,15 @@ fn resolver_archivo_sistema(
     }
 
     // Un secreto por nombre no es una ruta: se enseña sin juzgarlo.
-    if clave == "Secret" && !valor.contains('/') && !es_ruta(valor) {
-        let mut referencia = referencia_base(clave, valor, "external_object", "system");
-        referencia.target_name = Some(valor.to_owned());
-        return referencia;
+    // Con opciones tras la coma, lo referenciado es lo de antes.
+    if clave == "Secret" {
+        let fuente = valor.split(',').next().unwrap_or(valor).trim();
+        if !fuente.contains('/') && !es_ruta(fuente) {
+            let mut referencia = referencia_base(clave, valor, "external_object", "system");
+            referencia.target_name = Some(fuente.to_owned());
+            return referencia;
+        }
+        return resolver_ruta(preparado, clave, valor, fuente, contexto, false);
     }
 
     // El `-` inicial de EnvironmentFile= hace el archivo opcional.
@@ -1396,67 +1555,273 @@ fn resolver_archivo_sistema(
         _ => (valor, false),
     };
 
-    resolver_ruta(preparado, clave, valor, ruta, raiz, opcional)
+    resolver_ruta(preparado, clave, valor, ruta, contexto, opcional)
 }
 
-/// Juzga una ruta referenciada: accesible, inaccesible o rota.
+/// Expande una ruta declarada a absoluta, o dice por qué no puede.
 ///
-/// El directorio montado conocido hoy es la raíz de Quadlets: una
-/// ruta absoluta fuera de ella queda fuera del contenedor de podpot
-/// tal como se despliega en esta fase, y se dice. Una relativa se
-/// resuelve contra la raíz. Los especificadores `%h` y demás no se
-/// expanden aquí: sin saber el HOME dentro del contenedor, se marcan
-/// inaccesibles en vez de fingir que se llega.
+/// `%h` y `~` salen del HOME del despliegue, `%%` es un porcentaje
+/// literal y un relativo se resuelve contra la raíz. Cualquier otro
+/// especificador no se adivina: el motivo viaja a la ficha.
+fn expandir_ruta(ruta: &str, raiz: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+    let ruta = ruta.trim();
+    let mut expandida = String::new();
+    let mut resto = ruta;
+
+    if let Some(tras) = resto.strip_prefix('~') {
+        if tras.is_empty() || tras.starts_with('/') {
+            let Some(home) = home else {
+                return Err("usa ~ pero el despliegue no declara HOME para expandirlo".to_owned());
+            };
+            expandida.push_str(&home.display().to_string());
+            resto = tras;
+        } else {
+            return Err("usa ~ de otro usuario y podpot no lo adivina".to_owned());
+        }
+    }
+
+    let mut caracteres = resto.chars().peekable();
+    while let Some(caracter) = caracteres.next() {
+        if caracter != '%' {
+            expandida.push(caracter);
+            continue;
+        }
+        match caracteres.next() {
+            Some('%') => expandida.push('%'),
+            Some('h') => {
+                let Some(home) = home else {
+                    return Err(
+                        "usa %h pero el despliegue no declara HOME para expandirlo".to_owned()
+                    );
+                };
+                expandida.push_str(&home.display().to_string());
+            }
+            Some(otro) => {
+                return Err(format!(
+                    "usa el especificador %{otro}, que podpot no sabe expandir"
+                ));
+            }
+            None => return Err("termina en un % suelto que no se puede expandir".to_owned()),
+        }
+    }
+
+    let camino = PathBuf::from(expandida);
+    let absoluta = if camino.is_absolute() {
+        camino
+    } else {
+        raiz.join(camino)
+    };
+    Ok(normalizar_lexico(&absoluta))
+}
+
+/// Normaliza `.` y `..` sin tocar el disco ni seguir enlaces.
+fn normalizar_lexico(ruta: &Path) -> PathBuf {
+    let mut salida = PathBuf::new();
+    for componente in ruta.components() {
+        match componente {
+            Component::RootDir => salida.push("/"),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                salida.pop();
+            }
+            Component::Normal(parte) => salida.push(parte),
+            Component::Prefix(prefijo) => salida.push(prefijo.as_os_str()),
+        }
+    }
+    if salida.as_os_str().is_empty() {
+        salida.push("/");
+    }
+    salida
+}
+
+/// La clase de lo que no es archivo regular, en lenguaje llano.
+fn clase_no_regular(tipo: std::fs::FileType) -> &'static str {
+    if tipo.is_dir() {
+        "un directorio"
+    } else if tipo.is_symlink() {
+        "un enlace simbólico sin destino regular"
+    } else {
+        "algo que no es un archivo regular"
+    }
+}
+
+/// Juzga una ruta referenciada contra el disco visible.
+///
+/// Accesible y editable si el destino real es un archivo regular,
+/// esté donde esté: no hay valla de raíz ni de HOME. No regular si
+/// existe y no lo es. Rota si falta con el padre presente. No
+/// accesible si ni el padre existe —con el montaje exacto del padre—
+/// o si los permisos lo impiden. Un destino que es un Quadlet
+/// descubierto se enseña accesible pero no editable por esta vía.
+#[allow(clippy::too_many_arguments)]
 fn resolver_ruta(
     preparado: &mut Preparado,
     clave: &str,
     valor: &str,
     ruta: &str,
-    raiz: &Path,
+    contexto: &ContextoResolucion<'_>,
     opcional: bool,
 ) -> Referencia {
+    let indices = contexto.indices;
     let mut referencia = referencia_base(clave, valor, "filesystem", "accessible");
     referencia.target_name = Some(ruta.to_owned());
 
-    if ruta.contains('%') {
-        referencia.resolution = "inaccessible".to_owned();
-        preparado.marcar(
-            "inaccessible_reference",
-            format!(
-                "la referencia {clave}={valor} usa un especificador que podpot no puede resolver desde su contenedor"
-            ),
-            Some("montar la ruta en el Quadlet de podpot o usar una ruta dentro de la raíz"),
-        );
-        return referencia;
-    }
+    let absoluta = match expandir_ruta(ruta, contexto.raiz, contexto.home) {
+        Ok(absoluta) => absoluta,
+        Err(motivo) => {
+            referencia.resolution = "inaccessible".to_owned();
+            referencia.unavailable_reason = Some(motivo.clone());
+            preparado.marcar(
+                "inaccessible_reference",
+                format!("la referencia {clave}={valor} {motivo}"),
+                Some("corregir la ruta o declarar el HOME del despliegue"),
+            );
+            return referencia;
+        }
+    };
+    referencia.file_path = Some(absoluta.display().to_string());
 
-    let absoluta: PathBuf = if Path::new(ruta).is_absolute() {
-        PathBuf::from(ruta)
-    } else {
-        raiz.join(ruta)
+    let metadatos_enlace = match std::fs::symlink_metadata(&absoluta) {
+        Ok(metadatos) => metadatos,
+        Err(causa) if causa.kind() == std::io::ErrorKind::NotFound => {
+            let padre = absoluta.parent().map(Path::to_path_buf);
+            let padre_es_directorio = padre
+                .as_deref()
+                .is_some_and(|padre| std::fs::metadata(padre).is_ok_and(|m| m.is_dir()));
+            if padre_es_directorio {
+                referencia.resolution = "broken".to_owned();
+                referencia.unavailable_reason = Some(if opcional {
+                    "el archivo opcional no existe".to_owned()
+                } else {
+                    "el archivo referenciado no existe".to_owned()
+                });
+                if !opcional {
+                    preparado.marcar(
+                        "broken_reference",
+                        format!(
+                            "la referencia {clave}={valor} nombra {}, que no existe",
+                            absoluta.display()
+                        ),
+                        Some("crear el archivo referenciado o corregir la ruta"),
+                    );
+                }
+            } else {
+                referencia.resolution = "inaccessible".to_owned();
+                let padre = padre.unwrap_or_else(|| PathBuf::from("/"));
+                referencia.missing_mount = Some(format!("Volume={0}:{0}:rw", padre.display()));
+                referencia.unavailable_reason = Some(format!(
+                    "ni {} ni su directorio padre existen en el disco visible desde podpot",
+                    absoluta.display()
+                ));
+                preparado.marcar(
+                    "inaccessible_reference",
+                    format!(
+                        "la referencia {clave}={valor} queda fuera de los montajes visibles: falta montar {} en la misma ruta",
+                        padre.display()
+                    ),
+                    Some("añadir el montaje que falta al Quadlet de podpot"),
+                );
+            }
+            return referencia;
+        }
+        Err(causa) => {
+            referencia.resolution = "inaccessible".to_owned();
+            let motivo = if causa.kind() == std::io::ErrorKind::PermissionDenied {
+                format!("podpot no tiene permiso para mirar {}", absoluta.display())
+            } else {
+                format!("podpot no puede mirar {}: {causa}", absoluta.display())
+            };
+            referencia.unavailable_reason = Some(motivo.clone());
+            preparado.marcar(
+                "inaccessible_reference",
+                format!("la referencia {clave}={valor} no es accesible: {motivo}"),
+                Some("revisar los permisos de la ruta y de su directorio"),
+            );
+            return referencia;
+        }
     };
 
-    if !absoluta.starts_with(raiz) {
-        referencia.resolution = "inaccessible".to_owned();
-        preparado.marcar(
-            "inaccessible_reference",
-            format!(
-                "la referencia {clave}={valor} queda fuera del directorio montado conocido y podpot no puede leerla desde su contenedor"
-            ),
-            Some("montar la ruta en el Quadlet de podpot"),
-        );
+    let real = match absoluta.canonicalize() {
+        Ok(real) => real,
+        Err(causa) => {
+            let roto = metadatos_enlace.file_type().is_symlink()
+                && causa.kind() == std::io::ErrorKind::NotFound;
+            if roto {
+                referencia.resolution = "broken".to_owned();
+                referencia.unavailable_reason =
+                    Some("es un enlace simbólico cuyo destino no existe".to_owned());
+                if !opcional {
+                    preparado.marcar(
+                        "broken_reference",
+                        format!(
+                            "la referencia {clave}={valor} es un enlace cuyo destino no existe"
+                        ),
+                        Some("crear el destino del enlace o corregir la ruta"),
+                    );
+                }
+            } else {
+                referencia.resolution = "inaccessible".to_owned();
+                let motivo = if causa.kind() == std::io::ErrorKind::PermissionDenied {
+                    format!(
+                        "podpot no tiene permiso para resolver {}",
+                        absoluta.display()
+                    )
+                } else {
+                    format!("podpot no puede resolver {}: {causa}", absoluta.display())
+                };
+                referencia.unavailable_reason = Some(motivo.clone());
+                preparado.marcar(
+                    "inaccessible_reference",
+                    format!("la referencia {clave}={valor} no es accesible: {motivo}"),
+                    Some("revisar los permisos de la ruta y de su directorio"),
+                );
+            }
+            return referencia;
+        }
+    };
+    referencia.real_path = Some(real.display().to_string());
+
+    let destino = match std::fs::metadata(&real) {
+        Ok(destino) => destino,
+        Err(causa) => {
+            referencia.resolution = "inaccessible".to_owned();
+            let motivo = format!("podpot no puede mirar {}: {causa}", real.display());
+            referencia.unavailable_reason = Some(motivo.clone());
+            preparado.marcar(
+                "inaccessible_reference",
+                format!("la referencia {clave}={valor} no es accesible: {motivo}"),
+                Some("revisar los permisos de la ruta y de su directorio"),
+            );
+            return referencia;
+        }
+    };
+
+    if !destino.is_file() {
+        referencia.resolution = "not_regular_file".to_owned();
+        referencia.unavailable_reason = Some(format!(
+            "existe pero es {}: no se abre en el editor",
+            clase_no_regular(destino.file_type())
+        ));
         return referencia;
     }
 
-    if !opcional && !absoluta.exists() {
-        referencia.resolution = "broken".to_owned();
-        preparado.marcar(
-            "broken_reference",
-            format!("la referencia {clave}={valor} nombra un archivo que no existe"),
-            Some("crear el archivo referenciado o corregir la ruta"),
-        );
+    referencia.size = Some(destino.len());
+    referencia.modified_at = destino
+        .modified()
+        .ok()
+        .and_then(|fecha| fecha.duration_since(UNIX_EPOCH).ok())
+        .map(|duracion| duracion.as_secs());
+
+    if let Some(quadlet) = indices.por_ruta_real.get(&real) {
+        referencia.target_id = Some(quadlet.clone());
+        referencia.target_name = Some(quadlet.clone());
+        referencia.unavailable_reason = Some(format!(
+            "es el Quadlet {quadlet}: se edita desde su editor, validado y con recarga"
+        ));
+        return referencia;
     }
 
+    referencia.editable = true;
     referencia
 }
 
@@ -1732,6 +2097,38 @@ fn origen_casa(origen: &str, preparado: &Preparado, raiz: &Path) -> bool {
                 .is_none_or(|padre| padre.as_os_str().is_empty()))
 }
 
+/// La fecha más nueva entre el archivo y sus referenciados editables,
+/// con qué la puso, para la marca pendiente.
+fn fecha_mas_nueva(
+    referencias: &[Referencia],
+    modificado_archivo: Option<u64>,
+    id_archivo: &str,
+) -> Option<(u64, String)> {
+    let mut mejor: Option<(u64, String)> =
+        modificado_archivo.map(|fecha| (fecha, format!("el archivo {id_archivo}")));
+    for referencia in referencias {
+        if !referencia.editable {
+            continue;
+        }
+        if let Some(fecha) = referencia.modified_at
+            && mejor.as_ref().is_none_or(|(actual, _)| fecha > *actual)
+        {
+            mejor = Some((
+                fecha,
+                format!(
+                    "el archivo referenciado {}",
+                    referencia
+                        .real_path
+                        .as_deref()
+                        .or(referencia.file_path.as_deref())
+                        .unwrap_or(&referencia.value)
+                ),
+            ));
+        }
+    }
+    mejor
+}
+
 /// Construye un servicio con sus tres verdades y discrepancias.
 #[allow(clippy::too_many_arguments)]
 fn construir_servicio(
@@ -1880,17 +2277,20 @@ fn construir_servicio(
             estado_unidad,
             Some(ActiveState::Active | ActiveState::Activating | ActiveState::Reloading)
         );
-    let modificado = capa_archivo(&preparado).modified_at;
+    let mas_nuevo = fecha_mas_nueva(
+        &preparado.referencias,
+        capa_archivo(&preparado).modified_at,
+        preparado.id(),
+    );
     let pendiente = if !en_marcha {
         CambioPendiente::ninguno()
     } else {
-        match (modificado, systemd.started_at) {
-            (Some(modificado), Some(arranque)) if modificado > arranque => {
+        match (mas_nuevo, systemd.started_at) {
+            (Some((modificado, que)), Some(arranque)) if modificado > arranque => {
                 preparado.marcar(
                     "pending_apply",
                     format!(
-                        "el archivo {} se guardó después de arrancar {}: el cambio aún no se ha aplicado",
-                        preparado.id(),
+                        "{que} se guardó después de arrancar {}: el cambio aún no se ha aplicado",
                         preparado.unidad
                     ),
                     Some("reiniciar el servicio para aplicar el cambio guardado"),
@@ -2134,7 +2534,9 @@ fn construir_recurso(
 /// confirma pendiente; sin uso en marcha, ninguno.
 fn marcar_pendientes_de_recursos(servicios: &[Servicio], recursos: &mut [Recurso]) {
     for recurso in recursos.iter_mut() {
-        let Some(modificado) = recurso.file.modified_at else {
+        let Some((modificado, que)) =
+            fecha_mas_nueva(&recurso.references, recurso.file.modified_at, &recurso.id)
+        else {
             continue;
         };
 
@@ -2173,8 +2575,7 @@ fn marcar_pendientes_de_recursos(servicios: &[Servicio], recursos: &mut [Recurso
             recurso.discrepancies.push(Discrepancia::nueva(
                 "pending_apply",
                 format!(
-                    "el archivo {} se guardó después de arrancar los servicios que lo usan ({}): el cambio aún no se ha aplicado",
-                    recurso.id,
+                    "{que} se guardó después de arrancar los servicios que lo usan ({}): el cambio aún no se ha aplicado",
                     afectados.join(", ")
                 ),
                 Some("reiniciar los servicios afectados para aplicar el cambio guardado"),
@@ -2908,6 +3309,189 @@ mod tests {
         assert!(codigos(&web.discrepancies).contains(&"unsupported_reference"));
         assert!(codigos(&web.discrepancies).contains(&"broken_reference"));
         assert!(web.blocked);
+    }
+
+    /// Resolución enseñable: `%h` y absoluto fuera de la raíz son
+    /// editables, directorio no regular, roto con padre, no accesible
+    /// sin padre con montaje exacto, especificador sin expandir y
+    /// Quadlet destino dirigido a su editor.
+    #[test]
+    fn referencias_de_archivo_se_resuelven_contra_el_disco() {
+        let dir = tempfile::tempdir().expect("temporal");
+        let raiz = dir.path().join("quadlets");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&raiz).expect("raíz");
+        std::fs::create_dir_all(home.join(".config")).expect("home");
+        std::fs::write(home.join(".config/web.env"), "CLAVE=valor\n").expect("env");
+        let secreto = dir.path().join("secreto.json");
+        std::fs::write(&secreto, "{}\n").expect("secreto");
+        let datos = dir.path().join("datos");
+        std::fs::create_dir(&datos).expect("datos");
+        std::fs::write(raiz.join("vecino.container"), "[Container]\nImage=nginx\n")
+            .expect("vecino");
+        let web = format!(
+            "[Container]\nImage=nginx\nEnvironmentFile=%h/.config/web.env\nAuthFile={}\nVolume={}:/data\nEnvironmentFile={}/falta.env\nEnvironmentFile=/no-existe-podpot/secreto.env\nEnvironmentFile=%t/web.env\nEnvironmentFile=vecino.container\n",
+            secreto.display(),
+            datos.display(),
+            home.display()
+        );
+        std::fs::write(raiz.join("web.container"), web).expect("web");
+
+        let foto = construir_desde_con_home(
+            descubrir(&raiz),
+            Ok(Vec::new()),
+            Ok(Inventario::default()),
+            None,
+            Some(&home),
+        );
+        let web = foto
+            .services
+            .iter()
+            .find(|servicio| servicio.id == "web.container")
+            .expect("web");
+        let por_valor = |valor: &str| {
+            web.references
+                .iter()
+                .find(|referencia| referencia.value == valor)
+                .unwrap_or_else(|| panic!("referencia {valor}"))
+        };
+
+        let env = por_valor("%h/.config/web.env");
+        assert_eq!(env.resolution, "accessible");
+        assert!(env.editable);
+        assert_eq!(
+            env.file_path.as_deref(),
+            Some(home.join(".config/web.env").display().to_string().as_str())
+        );
+        assert!(env.real_path.is_some());
+        assert!(env.modified_at.is_some());
+
+        let auth = por_valor(&secreto.display().to_string());
+        assert!(auth.editable, "fuera de la raíz también es editable");
+
+        let volumen = web
+            .references
+            .iter()
+            .find(|referencia| referencia.key == "Volume")
+            .expect("volumen");
+        assert_eq!(volumen.resolution, "not_regular_file");
+        assert!(!volumen.editable);
+        assert!(
+            volumen
+                .unavailable_reason
+                .as_deref()
+                .is_some_and(|motivo| motivo.contains("directorio"))
+        );
+
+        let roto = por_valor(&format!("{}/falta.env", home.display()));
+        assert_eq!(roto.resolution, "broken");
+        assert!(!roto.editable);
+        assert!(roto.missing_mount.is_none());
+
+        let fuera = por_valor("/no-existe-podpot/secreto.env");
+        assert_eq!(fuera.resolution, "inaccessible");
+        assert_eq!(
+            fuera.missing_mount.as_deref(),
+            Some("Volume=/no-existe-podpot:/no-existe-podpot:rw")
+        );
+
+        let especificador = por_valor("%t/web.env");
+        assert_eq!(especificador.resolution, "inaccessible");
+        assert!(especificador.missing_mount.is_none());
+        assert!(
+            especificador
+                .unavailable_reason
+                .as_deref()
+                .is_some_and(|motivo| motivo.contains("%t"))
+        );
+
+        let quadlet = por_valor("vecino.container");
+        assert_eq!(quadlet.resolution, "accessible");
+        assert!(!quadlet.editable);
+        assert_eq!(quadlet.target_id.as_deref(), Some("vecino.container"));
+    }
+
+    /// Un referenciado más nuevo que el arranque marca pendiente el
+    /// servicio y la tarjeta; el de un recurso marca el recurso y las
+    /// tarjetas que lo usan.
+    #[test]
+    fn referenciado_mas_nuevo_marca_pendiente() {
+        let dir = tempfile::tempdir().expect("temporal");
+        let raiz = dir.path().join("quadlets");
+        std::fs::create_dir_all(&raiz).expect("raíz");
+        let env = dir.path().join("web.env");
+        std::fs::write(
+            raiz.join("web.container"),
+            format!(
+                "[Container]\nImage=app.build\nLabel=podpot.stack=atareao\nEnvironmentFile={}\n",
+                env.display()
+            ),
+        )
+        .expect("web");
+        std::fs::write(
+            raiz.join("app.build"),
+            "[Build]\nFile=Containerfile\nImageTag=localhost/app:latest\n",
+        )
+        .expect("build");
+        let modificado = std::fs::metadata(raiz.join("web.container"))
+            .expect("metadatos")
+            .modified()
+            .expect("fecha")
+            .duration_since(UNIX_EPOCH)
+            .expect("época")
+            .as_secs();
+        // Los referenciados nacen en el segundo siguiente al arranque
+        // fijado: la comparación del modelo es en segundos.
+        while SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("reloj")
+            .as_secs()
+            <= modificado
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::fs::write(&env, "CLAVE=valor\n").expect("env");
+        std::fs::write(raiz.join("Containerfile"), "FROM nginx\n").expect("containerfile");
+
+        let unidades = vec![
+            unidad_con_arranque(
+                &raiz,
+                "web.service",
+                "web.container",
+                ActiveState::Active,
+                Some(modificado),
+            ),
+            unidad_con_arranque(
+                &raiz,
+                "app-build.service",
+                "app.build",
+                ActiveState::Active,
+                Some(modificado),
+            ),
+        ];
+        let inventario = Inventario {
+            contenedores: vec![contenedor("c1", "systemd-web", "running")],
+            ..Inventario::default()
+        };
+        let foto = construir_desde(descubrir(&raiz), Ok(unidades), Ok(inventario), None);
+
+        let web = &foto.services[0];
+        assert_eq!(web.pending_change.status, "pending");
+        assert_eq!(
+            web.pending_change.affected_cards,
+            vec!["atareao".to_owned()]
+        );
+        let build = foto
+            .resources
+            .iter()
+            .find(|recurso| recurso.id == "app.build")
+            .expect("build");
+        assert_eq!(build.pending_change.status, "pending");
+        assert_eq!(
+            build.pending_change.affected_services,
+            vec!["web.container".to_owned()]
+        );
+        assert_eq!(foto.cards[0].pending_change.status, "pending");
     }
 
     #[test]
