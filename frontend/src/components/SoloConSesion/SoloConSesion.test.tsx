@@ -4,7 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { App as AppDeAntd } from 'antd'
 import App from '../../App'
 import { crearClienteDeConsultas } from '../../api/clienteDeConsultas'
-import { unidad } from '../../../tests/fixtures'
+import { modeloDesdeUnidades, unidad } from '../../../tests/fixtures'
 
 /**
  * La guarda de sesión en las rutas: se monta `App` entero (guard + pantalla),
@@ -60,8 +60,8 @@ describe('guarda de sesión', () => {
   it('en modo disabled muestra las unidades sin exigir sesión', async () => {
     const fetch = instalarFetch((url) => {
       if (url.endsWith('/api/v1/health')) return respuesta(200, { data: SALUD_DISABLED })
-      if (url.endsWith('/api/v1/units')) {
-        return respuesta(200, { data: [unidad({ name: 'web.service' })] })
+      if (url.endsWith('/api/v1/model')) {
+        return respuesta(200, { data: modeloDesdeUnidades([unidad({ name: 'web.service' })]) })
       }
       throw new Error(`ruta inesperada: ${url}`)
     })
@@ -93,8 +93,8 @@ describe('guarda de sesión', () => {
     instalarFetch((url) => {
       if (url.endsWith('/api/v1/health')) return respuesta(200, { data: SALUD_OIDC })
       if (url.endsWith('/api/v1/auth/session')) return respuesta(200, { data: SESION })
-      if (url.endsWith('/api/v1/units')) {
-        return respuesta(200, { data: [unidad({ name: 'web.service' })] })
+      if (url.endsWith('/api/v1/model')) {
+        return respuesta(200, { data: modeloDesdeUnidades([unidad({ name: 'web.service' })]) })
       }
       throw new Error(`ruta inesperada: ${url}`)
     })
@@ -131,7 +131,7 @@ describe('guarda de sesión', () => {
       if (url.endsWith('/api/v1/auth/session')) {
         return sesionValida ? respuesta(200, { data: SESION }) : respuesta(401, SIN_SESION)
       }
-      if (url.endsWith('/api/v1/units')) {
+      if (url.endsWith('/api/v1/model')) {
         // La sesión vale al cargar; el servidor la invalida al contestar el listado.
         sesionValida = false
         return respuesta(401, SIN_SESION)

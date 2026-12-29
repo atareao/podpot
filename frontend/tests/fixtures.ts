@@ -5,6 +5,13 @@
  */
 
 import type { ProgresoDeJob, QuadletUnit } from '../src/types/api'
+import type {
+  ExternoDelModelo,
+  InstantaneaDelModelo,
+  RecursoDelModelo,
+  ServicioDelModelo,
+  TarjetaDelModelo,
+} from '../src/types/modelo'
 
 export function unidad(campos: Partial<QuadletUnit> & { name: string }): QuadletUnit {
   return {
@@ -39,4 +46,259 @@ export function progresoDeJob(campos: Partial<ProgresoDeJob> & { unit: string })
     result: null,
     ...campos,
   }
+}
+
+
+/** Un servicio del modelo con las tres verdades casando, salvo sobrescritura. */
+export function servicioDelModelo(
+  campos: Partial<ServicioDelModelo> & { id: string },
+): ServicioDelModelo {
+  const stem = campos.id.replace(/\.container$/, '')
+  return {
+    name: stem,
+    card_id: `own:${campos.id}`,
+    card_name: stem,
+    protected: false,
+    state: 'running',
+    blocked: false,
+    image: 'nginx',
+    file: {
+      file_name: campos.id,
+      path: `/raiz/${campos.id}`,
+      kind: 'container',
+      valid: true,
+      errors: [],
+    },
+    systemd: {
+      expected_unit: `${stem}.service`,
+      loaded: true,
+      active_state: 'active',
+      sub_state: 'running',
+      unit_file_state: 'generated',
+      load_state: 'loaded',
+      origin_matches: true,
+    },
+    podman: {
+      expected_name: `systemd-${stem}`,
+      present: true,
+      name: `systemd-${stem}`,
+      state: 'running',
+      image: 'nginx',
+    },
+    references: [],
+    dependencies: [],
+    discrepancies: [],
+    ...campos,
+  }
+}
+
+/** Un recurso del modelo creado y sin uso, salvo sobrescritura. */
+export function recursoDelModelo(
+  campos: Partial<RecursoDelModelo> & { id: string },
+): RecursoDelModelo {
+  const stem = campos.id.replace(/\.[^.]+$/, '')
+  const kind = campos.id.split('.').at(-1) ?? 'volume'
+  return {
+    name: stem,
+    kind,
+    state: 'created',
+    blocked: false,
+    shared: false,
+    shared_with: [],
+    used_by: [],
+    file: {
+      file_name: campos.id,
+      path: `/raiz/${campos.id}`,
+      kind,
+      valid: true,
+      errors: [],
+    },
+    systemd: {
+      expected_unit: `${stem}-${kind}.service`,
+      loaded: true,
+      active_state: 'active',
+      sub_state: 'exited',
+      unit_file_state: 'generated',
+      load_state: 'loaded',
+      origin_matches: true,
+    },
+    podman: {
+      expected_name: `systemd-${stem}`,
+      present: true,
+      name: `systemd-${stem}`,
+      state: 'created',
+    },
+    references: [],
+    discrepancies: [],
+    ...campos,
+  }
+}
+
+/** Una tarjeta del modelo con los servicios dados. */
+export function tarjetaDelModelo(
+  campos: Partial<TarjetaDelModelo> & { id: string; name: string },
+): TarjetaDelModelo {
+  return {
+    own_card: campos.id.startsWith('own:'),
+    protected: false,
+    state: 'all_running',
+    service_ids: [],
+    resource_ids: [],
+    shared_resource_ids: [],
+    discrepancies: [],
+    ...campos,
+  }
+}
+
+/** Un externo sin Quadlet. */
+export function externoDelModelo(
+  campos: Partial<ExternoDelModelo> & { id: string; name: string },
+): ExternoDelModelo {
+  return {
+    kind: 'container',
+    state: 'running',
+    used_by: [],
+    discrepancies: [
+      {
+        code: 'external_without_quadlet',
+        message: 'objeto de Podman sin archivo Quadlet en la raíz descubierta',
+        subject: campos.name,
+      },
+    ],
+    ...campos,
+  }
+}
+
+/**
+ * Instantánea del modelo desde piezas: las tarjetas se derivan de los
+ * servicios si no se pasan, agrupando por `card_id` como hace el
+ * backend, para que cada prueba escriba solo lo que afirma.
+ */
+export function modeloDelPanel(
+  campos: Partial<InstantaneaDelModelo> = {},
+): InstantaneaDelModelo {
+  const services = campos.services ?? []
+  const resources = campos.resources ?? []
+  let cards = campos.cards
+  if (cards === undefined) {
+    const porId = new Map<string, ServicioDelModelo[]>()
+    for (const servicio of services) {
+      const grupo = porId.get(servicio.card_id) ?? []
+      grupo.push(servicio)
+      porId.set(servicio.card_id, grupo)
+    }
+    cards = [...porId.entries()].map(([id, grupo]) =>
+      tarjetaDelModelo({
+        id,
+        name: grupo[0]!.card_name,
+        protected: grupo.some((servicio) => servicio.protected),
+        state: grupo.some((servicio) => servicio.state === 'failed')
+          ? 'failed'
+          : grupo.every((servicio) => servicio.state === 'running')
+            ? 'all_running'
+            : grupo.every((servicio) => servicio.state === 'stopped')
+              ? 'all_stopped'
+              : 'mixed',
+        service_ids: grupo.map((servicio) => servicio.id),
+        resource_ids: [
+          ...new Set(
+            grupo.flatMap((servicio) =>
+              servicio.references
+                .map((referencia) => referencia.target_id)
+                .filter((destino): destino is string => destino !== undefined),
+            ),
+          ),
+        ],
+        shared_resource_ids: resources
+          .filter(
+            (recurso) =>
+              recurso.shared &&
+              grupo.some((servicio) =>
+                servicio.references.some(
+                  (referencia) => referencia.target_id === recurso.id,
+                ),
+              ),
+          )
+          .map((recurso) => recurso.id),
+        discrepancies: grupo.flatMap((servicio) => servicio.discrepancies),
+      }),
+    )
+  }
+  return {
+    generated_at: 0,
+    root: '/raiz',
+    layers: {
+      files: { status: 'ok' },
+      systemd: { status: 'ok' },
+      podman: { status: 'ok' },
+    },
+    cards,
+    services,
+    resources,
+    externals: [],
+    unsupported_files: [],
+    discrepancies: [],
+    ...campos,
+  }
+}
+
+/**
+ * Instantánea equivalente a una lista de unidades del modelo viejo:
+ * contenedores como servicios en la tarjeta de su `stack`, volúmenes
+ * y redes como recursos. Solo para adaptar pruebas de pantalla que
+ * afirman comportamiento conservado —edición, borrado, reautenticación—.
+ */
+export function modeloDesdeUnidades(unidades: QuadletUnit[]): InstantaneaDelModelo {
+  const services: ServicioDelModelo[] = []
+  const resources: RecursoDelModelo[] = []
+  for (const unidad of unidades) {
+    const enMarcha = unidad.active_state === 'active'
+    const fallida = unidad.active_state === 'failed'
+    if (unidad.kind === 'volume' || unidad.kind === 'network') {
+      resources.push(
+        recursoDelModelo({
+          id: unidad.file_name,
+          state: enMarcha ? 'created' : 'not_created',
+          systemd: {
+            expected_unit: unidad.name,
+            loaded: true,
+            active_state: unidad.active_state,
+            sub_state: unidad.sub_state,
+            unit_file_state: unidad.unit_file_state,
+            load_state: 'loaded',
+            origin_matches: true,
+          },
+        }),
+      )
+    } else {
+      services.push(
+        servicioDelModelo({
+          id: unidad.file_name,
+          card_id: `label:${unidad.stack}`,
+          card_name: unidad.stack,
+          protected: unidad.protected,
+          state: fallida ? 'failed' : enMarcha ? 'running' : 'stopped',
+          systemd: {
+            expected_unit: unidad.name,
+            loaded: true,
+            active_state: unidad.active_state,
+            sub_state: unidad.sub_state,
+            unit_file_state: unidad.unit_file_state,
+            load_state: 'loaded',
+            origin_matches: true,
+          },
+          podman: {
+            expected_name: `systemd-${unidad.file_name.replace(/\.container$/, '')}`,
+            present: enMarcha,
+            name: enMarcha
+              ? `systemd-${unidad.file_name.replace(/\.container$/, '')}`
+              : undefined,
+            state: enMarcha ? 'running' : undefined,
+            image: 'nginx',
+          },
+        }),
+      )
+    }
+  }
+  return modeloDelPanel({ services, resources })
 }

@@ -2,20 +2,25 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { unidad } from '../../tests/fixtures'
+import { modeloDesdeUnidades, unidad } from '../../tests/fixtures'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { ErrorDeApi } from '../api/envelope'
-import { accionDeUnidad, listarUnidades } from '../api/units'
+import { accionDeUnidad } from '../api/units'
+import { obtenerModelo } from '../api/modelo'
 import { borrarQuadlet, crearQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
 import { irAReautenticar } from '../api/sesion'
 import { guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
-import type { QuadletAfectada, QuadletDetalle } from '../types/api'
+import type { QuadletAfectada, QuadletDetalle, QuadletUnit } from '../types/api'
 import Unidades from './unidades'
 
 // La capa de red se dobla entera: las pruebas de pantalla no hablan con la API.
 vi.mock('../api/units', () => ({
   listarUnidades: vi.fn(),
   accionDeUnidad: vi.fn(),
+}))
+
+vi.mock('../api/modelo', () => ({
+  obtenerModelo: vi.fn(),
 }))
 
 vi.mock('../api/quadlets', () => ({
@@ -30,6 +35,25 @@ vi.mock('../api/quadlets', () => ({
 vi.mock('../api/sesion', () => ({
   irAReautenticar: vi.fn(),
 }))
+
+/**
+ * Doble de la carga inicial: las pruebas escriben unidades y aquí se
+ * convierten a la instantánea del modelo que la página consume ahora.
+ */
+const listarUnidades = {
+  mockResolvedValue(unidades: QuadletUnit[]) {
+    vi.mocked(obtenerModelo).mockResolvedValue(modeloDesdeUnidades(unidades))
+    return listarUnidades
+  },
+  mockResolvedValueOnce(unidades: QuadletUnit[]) {
+    vi.mocked(obtenerModelo).mockResolvedValueOnce(modeloDesdeUnidades(unidades))
+    return listarUnidades
+  },
+  mockRejectedValueOnce(error: unknown) {
+    vi.mocked(obtenerModelo).mockRejectedValueOnce(error)
+    return listarUnidades
+  },
+}
 
 function montar() {
   const cliente = new QueryClient({
@@ -65,7 +89,7 @@ beforeEach(() => {
 
 describe('pantalla de quadlets', () => {
   it('lista cada quadlet con su estado', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', active_state: 'active', sub_state: 'running' }),
       unidad({ name: 'db.service', active_state: 'failed', sub_state: 'failed' }),
     ])
@@ -77,17 +101,17 @@ describe('pantalla de quadlets', () => {
     // El resumen también dice «En ejecución»: el estado se comprueba dentro de
     // la tarjeta de la unidad, no en el panel de métricas.
     expect(
-      within(screen.getByRole('listitem', { name: 'Unidad web.container' })).getByText(
+      within(screen.getByRole('listitem', { name: 'Servicio web.container' })).getByText(
         'En ejecución',
       ),
     ).toBeInTheDocument()
     expect(
-      within(screen.getByRole('listitem', { name: 'Unidad db.container' })).getByText('Fallida'),
+      within(screen.getByRole('listitem', { name: 'Servicio db.container' })).getByText('Fallida'),
     ).toBeInTheDocument()
   })
 
   it('muestra un aviso cuando no hay quadlets', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([])
+    listarUnidades.mockResolvedValue([])
 
     montar()
 
@@ -96,7 +120,7 @@ describe('pantalla de quadlets', () => {
 
   it('ante un error de carga lo explica y permite reintentar', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades)
+    listarUnidades
       .mockRejectedValueOnce(new ErrorDeApi(500, 'internal_error', 'no se pudo hablar con systemd'))
       .mockResolvedValueOnce([unidad({ name: 'web.service' })])
 
@@ -112,7 +136,7 @@ describe('pantalla de quadlets', () => {
 
   it('arranca una quadlet, avisa del resultado y refresca el estado', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades)
+    listarUnidades
       .mockResolvedValueOnce([
         unidad({ name: 'web.service', active_state: 'inactive', sub_state: 'dead' }),
       ])
@@ -133,17 +157,17 @@ describe('pantalla de quadlets', () => {
     // en la tarjeta (el resumen de métricas repite la misma etiqueta).
     await waitFor(() =>
       expect(
-        within(screen.getByRole('listitem', { name: 'Unidad web.container' })).getByText(
+        within(screen.getByRole('listitem', { name: 'Servicio web.container' })).getByText(
           'En ejecución',
         ),
       ).toBeInTheDocument(),
     )
-    await waitFor(() => expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(2))
   })
 
   it('un error de acción avisa y mantiene el estado real de la unidad', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', active_state: 'inactive', sub_state: 'dead' }),
     ])
     vi.mocked(accionDeUnidad).mockRejectedValue(
@@ -159,12 +183,12 @@ describe('pantalla de quadlets', () => {
     expect(await screen.findByText('la unidad está en transición')).toBeInTheDocument()
     // Sin refresco: la tabla sigue enseñando el estado real de la unidad.
     expect(screen.getByText('Parada')).toBeInTheDocument()
-    expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 
   it('crea una quadlet desde el formulario, avisa y refresca el listado', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades)
+    listarUnidades
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([unidad({ name: 'web.service' })])
     vi.mocked(crearQuadlet).mockResolvedValue({
@@ -189,12 +213,12 @@ describe('pantalla de quadlets', () => {
     })
     // El refresco vuelve a pedir la lista y termina mostrando la quadlet nueva.
     expect(await screen.findByText('web.service')).toBeInTheDocument()
-    await waitFor(() => expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(2))
   })
 
   it('un error de creación (colisión) muestra el mensaje y no refresca el listado', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([])
+    listarUnidades.mockResolvedValue([])
     vi.mocked(crearQuadlet).mockRejectedValue(
       new ErrorDeApi(409, 'duplicate', 'ya existe una quadlet «web»'),
     )
@@ -209,7 +233,7 @@ describe('pantalla de quadlets', () => {
 
     expect(await screen.findByText('ya existe una quadlet «web»')).toBeInTheDocument()
     // Sin refresco como si hubiera tenido éxito.
-    expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -222,7 +246,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('al pulsar «Editar» pide la definición y precarga el tipo y los campos reales', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue(contenedor)
@@ -240,7 +264,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('precarga el tipo que devuelve la definición', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({
         name: 'web-data-volume.service',
         file_name: 'web-data.volume',
@@ -266,7 +290,7 @@ describe('edición de quadlets desde el panel', () => {
   it('mientras llega la definición avisa de que está cargando y aún no abre el formulario', async () => {
     const usuario = userEvent.setup()
     const definicion = diferido<QuadletDetalle>()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockReturnValue(definicion.promesa)
@@ -285,7 +309,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('si la definición no se puede leer, muestra el error de la API y no abre el formulario', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockRejectedValue(
@@ -305,7 +329,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('guarda con PATCH sobre el nombre de fichero y refresca el listado', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades)
+    listarUnidades
       .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
       .mockResolvedValueOnce([unidad({ name: 'web.service' })])
     vi.mocked(obtenerQuadlet).mockResolvedValue(contenedor)
@@ -327,12 +351,12 @@ describe('edición de quadlets desde el panel', () => {
       kind: 'container',
       image: 'docker.io/library/nginx',
     })
-    await waitFor(() => expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(2))
   })
 
   it('conserva los campos que el formulario no expone y devolvió la definición', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({
@@ -370,7 +394,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('un error de edición muestra el mensaje de la API y no refresca el listado', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue(contenedor)
@@ -386,12 +410,12 @@ describe('edición de quadlets desde el panel', () => {
     expect(await screen.findByText('la imagen no admite saltos de línea')).toBeInTheDocument()
     // Sin refresco: sigue en modo edición para poder corregir.
     expect(screen.getByRole('button', { name: 'Guardar' })).toBeInTheDocument()
-    expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 
   it('cancelar la edición vuelve al formulario de creación sin llamar a la API', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue(contenedor)
@@ -409,7 +433,7 @@ describe('edición de quadlets desde el panel', () => {
     const usuario = userEvent.setup()
     const definicion = diferido<QuadletDetalle>()
     const guardado = diferido<QuadletAfectada>()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({
         name: 'web.service',
         active_state: 'inactive',
@@ -445,7 +469,7 @@ describe('identidad publicada por la API', () => {
     const usuario = userEvent.setup()
     // `web-volume.service` no permite reconstruir el fichero: la inversa
     // resolvería al volumen `web.volume`, pero el fichero real es otro.
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({
         name: 'web-volume.service',
         file_name: 'web-volume.container',
@@ -473,7 +497,7 @@ describe('identidad publicada por la API', () => {
 
   it('el título de la tarjeta de edición usa el file_name publicado', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', file_name: 'web.container', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({
@@ -495,7 +519,7 @@ describe('identidad publicada por la API', () => {
 
   it('borra usando el file_name publicado, sin invertir el nombre de unidad', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades)
+    listarUnidades
       .mockResolvedValueOnce([
         unidad({
           name: 'web-volume.service',
@@ -534,7 +558,7 @@ describe('dos quadlets con el mismo nombre de unidad', () => {
     const usuario = userEvent.setup()
     // Un contenedor `web-volume` y un volumen `web` comparten la unidad
     // `web-volume.service`; el panel debe operar sobre el fichero de cada fila.
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({
         name: 'web-volume.service',
         file_name: 'web-volume.container',
@@ -573,7 +597,7 @@ describe('dos quadlets con el mismo nombre de unidad', () => {
 describe('borrado de quadlets desde el panel', () => {
   it('pide confirmación antes de borrar y no envía petición si se cancela', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
 
@@ -588,12 +612,12 @@ describe('borrado de quadlets desde el panel', () => {
     // Ni verificación ni borrado: cancelar no sale de la fila.
     expect(vi.mocked(obtenerQuadlet)).not.toHaveBeenCalled()
     expect(vi.mocked(borrarQuadlet)).not.toHaveBeenCalled()
-    expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 
   it('verifica la identidad con un GET antes de enviar el DELETE, y luego borra', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades)
+    listarUnidades
       .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
       .mockResolvedValueOnce([])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
@@ -619,7 +643,7 @@ describe('borrado de quadlets desde el panel', () => {
 
   it('si la verificación falla no envía el DELETE y muestra el error', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({
         name: 'web-volume.service',
         file_name: 'web-volume.container',
@@ -640,12 +664,12 @@ describe('borrado de quadlets desde el panel', () => {
       await screen.findByText('no existe la quadlet «web-volume.container»'),
     ).toBeInTheDocument()
     expect(vi.mocked(borrarQuadlet)).not.toHaveBeenCalled()
-    expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 
   it('borra al confirmar y refresca el listado sin la quadlet', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades)
+    listarUnidades
       .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
       .mockResolvedValueOnce([])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
@@ -662,13 +686,13 @@ describe('borrado de quadlets desde el panel', () => {
 
     expect(await screen.findByText(/«web.container» borrada/i)).toBeInTheDocument()
     expect(vi.mocked(borrarQuadlet)).toHaveBeenCalledWith('web.container')
-    await waitFor(() => expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(2))
     expect(await screen.findByText('No hay quadlets')).toBeInTheDocument()
   })
 
   it('borrar la quadlet que se está editando cierra el formulario', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades)
+    listarUnidades
       .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
       .mockResolvedValueOnce([])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container', image: 'nginx' })
@@ -693,7 +717,7 @@ describe('borrado de quadlets desde el panel', () => {
 
   it('un error de borrado muestra el mensaje de la API y no refresca el listado', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
@@ -707,40 +731,35 @@ describe('borrado de quadlets desde el panel', () => {
     await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
 
     expect(await screen.findByText('no existe la quadlet «web.container»')).toBeInTheDocument()
-    expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 
-  it('si el file_name llega vacío, el aviso de borrado usa el nombre de unidad', async () => {
+  it('el aviso de borrado usa la identidad del modelo, el nombre de archivo', async () => {
     const usuario = userEvent.setup()
-    // Prueba defensiva de UI: el contrato publica `file_name` no nulo, pero si
-    // llega vacío la identidad cae al nombre de unidad y el aviso no muestra
-    // el literal `null`.
-    vi.mocked(listarUnidades)
-      .mockResolvedValueOnce([unidad({ name: 'web.service', file_name: '' })])
+    listarUnidades
+      .mockResolvedValueOnce([unidad({ name: 'web.service', file_name: 'web.container' })])
       .mockResolvedValueOnce([])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
     vi.mocked(borrarQuadlet).mockResolvedValue({
-      file_name: '',
+      file_name: 'web.container',
       unit_name: 'web.service',
       kind: 'container',
     })
 
     montar()
 
-    await usuario.click(await screen.findByRole('button', { name: 'Borrar web.service' }))
+    await usuario.click(await screen.findByRole('button', { name: 'Borrar web.container' }))
     await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
 
-    expect(await screen.findByText('Quadlet «web.service» borrada.')).toBeInTheDocument()
-    expect(screen.queryAllByText(/null/i)).toHaveLength(0)
-    expect(vi.mocked(obtenerQuadlet)).toHaveBeenCalledWith('', expect.anything())
-    expect(vi.mocked(borrarQuadlet)).toHaveBeenCalledWith('')
+    expect(await screen.findByText('Quadlet «web.container» borrada.')).toBeInTheDocument()
+    expect(vi.mocked(borrarQuadlet)).toHaveBeenCalledWith('web.container')
   })
 })
 
 describe('visor de logs desde el panel', () => {
   it('abre el visor de la unidad al pulsar «Logs» y se suscribe a su canal', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([unidad({ name: 'web.service' })])
+    listarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
     montar()
 
@@ -754,9 +773,9 @@ describe('visor de logs desde el panel', () => {
   })
 })
 
-describe('acciones masivas por stack', () => {
-  /** Cinco unidades del stack `db`: dos paradas, dos en marcha y una fallida. */
-  function stackMixto() {
+describe('acciones de tarjeta en lote desactivadas hasta el PR 4', () => {
+  /** Cinco servicios de la tarjeta `db`: dos parados, dos en marcha y uno fallido. */
+  function tarjetaMixta() {
     return [
       unidad({ name: 'db-0.service', stack: 'db', active_state: 'inactive', sub_state: 'dead' }),
       unidad({ name: 'db-1.service', stack: 'db', active_state: 'active', sub_state: 'running' }),
@@ -766,126 +785,62 @@ describe('acciones masivas por stack', () => {
     ]
   }
 
-  function nombresAccionados(): string[] {
-    return vi
-      .mocked(accionDeUnidad)
-      .mock.calls.map(([name, accion]) => (accion === 'start' ? name : `ERROR:${name}`))
-  }
-
-  function accionesEnviadas(): string[] {
-    return vi
-      .mocked(accionDeUnidad)
-      .mock.calls.map(([name, accion]) => `${accion}:${name}`)
-  }
-
-  function avisos(): HTMLElement[] {
-    return Array.from(document.querySelectorAll<HTMLElement>('.ant-notification-notice'))
-  }
-
-  it('arranca solo las unidades paradas o fallidas y avisa una sola vez', async () => {
-    const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue(stackMixto())
-    vi.mocked(accionDeUnidad).mockResolvedValue({ name: 'db.service', active_state: 'active' })
-
-    montar()
-
-    await usuario.click(await screen.findByRole('button', { name: 'Arrancar todo en el stack db' }))
-
-    await waitFor(() => expect(avisos()).toHaveLength(1))
-    expect(avisos()[0]).toHaveTextContent(/Stack db: 3 arrancadas, 0 fallos/i)
-    expect(nombresAccionados().sort()).toEqual([
-      'db-0.service',
-      'db-2.service',
-      'db-3.service',
-    ])
-  })
-
-  it('un fallo parcial no interrumpe las demás peticiones y se avisa agregado', async () => {
-    const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue(stackMixto())
-    vi.mocked(accionDeUnidad).mockImplementation((name) => {
-      if (name === 'db-2.service') {
-        return Promise.reject(new ErrorDeApi(409, 'unit_conflict', 'la unidad está en transición'))
-      }
-      return Promise.resolve({ name, active_state: 'active' })
-    })
-
-    montar()
-
-    await usuario.click(await screen.findByRole('button', { name: 'Arrancar todo en el stack db' }))
-
-    await waitFor(() => expect(avisos()).toHaveLength(1))
-    expect(avisos()[0]).toHaveTextContent(/Stack db: 2 arrancadas, 1 fallo/i)
-    expect(nombresAccionados().sort()).toEqual([
-      'db-0.service',
-      'db-2.service',
-      'db-3.service',
-    ])
-  })
-
-  it('para solo las unidades en marcha y omite las ya paradas', async () => {
-    const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue(stackMixto())
-    vi.mocked(accionDeUnidad).mockResolvedValue({ name: 'db.service', active_state: 'inactive' })
-
-    montar()
-
-    await usuario.click(await screen.findByRole('button', { name: 'Parar todo en el stack db' }))
-
-    await waitFor(() => expect(avisos()).toHaveLength(1))
-    expect(avisos()[0]).toHaveTextContent(/Stack db: 2 paradas, 0 fallos/i)
-    expect(accionesEnviadas().sort()).toEqual(['stop:db-1.service', 'stop:db-4.service'])
-  })
-
-  it('deshabilita arrancar cuando todas las unidades ya están en marcha', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([
-      unidad({ name: 'db-0.service', stack: 'db', active_state: 'active' }),
-      unidad({ name: 'db-1.service', stack: 'db', active_state: 'activating' }),
-    ])
+  it('el lote está desactivado con el motivo visible y no acciona nada', async () => {
+    listarUnidades.mockResolvedValue(tarjetaMixta())
 
     montar()
 
     expect(
-      await screen.findByRole('button', { name: 'Arrancar todo en el stack db' }),
+      await screen.findByRole('button', { name: 'Arrancar todo en la tarjeta db' }),
     ).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Parar todo en el stack db' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Parar todo en la tarjeta db' })).toBeDisabled()
+    expect(
+      screen.getByRole('button', { name: 'Reiniciar todo en la tarjeta db' }),
+    ).toBeDisabled()
+    expect(screen.getByText(/en lote desactivadas hasta el PR 4/i)).toBeInTheDocument()
+    expect(vi.mocked(accionDeUnidad)).not.toHaveBeenCalled()
   })
 
-  it('deshabilita parar cuando ninguna unidad está en marcha', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([
-      unidad({ name: 'db-0.service', stack: 'db', active_state: 'inactive' }),
-      unidad({ name: 'db-1.service', stack: 'db', active_state: 'failed' }),
-    ])
+  it('la acción individual sigue disponible dentro de la tarjeta', async () => {
+    const usuario = userEvent.setup()
+    listarUnidades.mockResolvedValue(tarjetaMixta())
+    vi.mocked(accionDeUnidad).mockResolvedValue({ name: 'db-0.service', active_state: 'active' })
 
     montar()
 
-    expect(await screen.findByRole('button', { name: 'Parar todo en el stack db' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Arrancar todo en el stack db' })).toBeEnabled()
+    await usuario.click(await screen.findByRole('button', { name: 'Arrancar db-0.container' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(accionDeUnidad)).toHaveBeenCalledWith('db-0.service', 'start'),
+    )
   })
 
-  it('actualiza el contador del stack de (0/0) a (1/1) con un evento SSE', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([])
+  it('actualiza el contador de la tarjeta de (0/0) a (1/1) con un evento del modelo', async () => {
+    listarUnidades.mockResolvedValue([])
 
     montar()
 
     expect(await screen.findByText('No hay quadlets')).toBeInTheDocument()
 
     act(() => {
-      EventSourceFalso.instancias[0]!.emitir('units', {
-        data: [unidad({ name: 'db.service', stack: 'db', active_state: 'active' })],
+      EventSourceFalso.instancias[0]!.emitir('model', {
+        data: modeloDesdeUnidades([
+          unidad({ name: 'db.service', stack: 'db', active_state: 'active' }),
+        ]),
       })
     })
 
     expect(await screen.findByText('(1/1)')).toBeInTheDocument()
-    expect(screen.getByRole('status')).toHaveAttribute(
-      'aria-label',
-      'Stack db: 1 de 1 elementos en marcha, estado correcto',
-    )
+    expect(
+      screen.getByRole('status', { name: /Tarjeta db: 1 de 1 servicios en marcha/ }),
+    ).toBeInTheDocument()
   })
+})
 
+describe('reautenticación delicada en el panel', () => {
   it('guardar con reauth_required guarda el borrador y salta a reautenticarse', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({
@@ -923,7 +878,7 @@ describe('acciones masivas por stack', () => {
       image: 'nginx:borrador',
     })
     window.history.replaceState(null, '', '/?editar=web.container')
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({
@@ -949,7 +904,7 @@ describe('acciones masivas por stack', () => {
 
   it('borrar con reauth_required salta a reautenticarse y no reejecuta el borrado', async () => {
     const usuario = userEvent.setup()
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
@@ -970,7 +925,7 @@ describe('acciones masivas por stack', () => {
 
   it('al volver reautenticado avisa de confirmar de nuevo y no borra solo', async () => {
     window.history.replaceState(null, '', '/?reautenticado=1')
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
 

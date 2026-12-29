@@ -1,0 +1,167 @@
+/**
+ * Espejo de la instantánea del modelo (`backend/src/modelo/mod.rs`),
+ * servida por `GET /api/v1/model` y su canal en vivo.
+ *
+ * Tres verdades por entidad: el archivo es la intención, systemd el
+ * estado de la unidad y Podman la realidad. Cuando discrepan, la
+ * discrepancia viaja explicada; cuando una capa no responde, viaja
+ * degradada y sus estados son `null`, nunca inventados.
+ */
+
+/** Salud de una capa: `ok` o `degraded`, con explicación si degradó. */
+export interface SaludDeCapa {
+  status: string
+  message?: string
+}
+
+/** Salud de las tres capas de la instantánea. */
+export interface CapasDelModelo {
+  files: SaludDeCapa
+  systemd: SaludDeCapa
+  podman: SaludDeCapa
+}
+
+/** Una discrepancia entre capas, explicada en lenguaje llano. */
+export interface Discrepancia {
+  code: string
+  message: string
+  action?: string
+  subject: string
+}
+
+/** Una referencia ya resuelta contra el modelo. */
+export interface ReferenciaDelModelo {
+  key: string
+  value: string
+  kind: string
+  resolution: string
+  target_id?: string
+  target_name?: string
+  by_name: boolean
+}
+
+/** La capa de archivo de un servicio o recurso. */
+export interface CapaArchivo {
+  file_name: string
+  path: string
+  kind: string
+  valid: boolean
+  errors: string[]
+  size?: number
+  modified_at?: number
+}
+
+/** La capa systemd: `loaded` es `null` cuando la capa no respondió. */
+export interface CapaSystemd {
+  expected_unit: string
+  loaded: boolean | null
+  active_state?: string
+  sub_state?: string
+  unit_file_state?: string
+  load_state?: string
+  origin_matches: boolean | null
+}
+
+/** La capa Podman: `present` es `null` cuando la capa no respondió. */
+export interface CapaPodman {
+  expected_name?: string
+  present: boolean | null
+  id?: string
+  name?: string
+  state?: string
+  image?: string
+  image_digest?: string
+}
+
+/** Un servicio: un `.container` con sus tres verdades. */
+export interface ServicioDelModelo {
+  /** Identidad: el nombre de archivo. */
+  id: string
+  name: string
+  card_id: string
+  card_name: string
+  protected: boolean
+  state: string
+  blocked: boolean
+  image?: string
+  auto_update?: string
+  log_driver?: string
+  file: CapaArchivo
+  systemd: CapaSystemd
+  podman: CapaPodman
+  references: ReferenciaDelModelo[]
+  dependencies: string[]
+  discrepancies: Discrepancia[]
+}
+
+/** Quién usa un recurso. */
+export interface UsoDeRecurso {
+  service_id: string
+  card_id: string
+  card_name: string
+}
+
+/** Un recurso sin tarjeta dueña: volumen, red, imagen o build. */
+export interface RecursoDelModelo {
+  /** Identidad: el nombre de archivo. */
+  id: string
+  name: string
+  kind: string
+  state: string
+  blocked: boolean
+  shared: boolean
+  shared_with: string[]
+  used_by: UsoDeRecurso[]
+  image?: string
+  file: CapaArchivo
+  systemd: CapaSystemd
+  podman: CapaPodman
+  references: ReferenciaDelModelo[]
+  discrepancies: Discrepancia[]
+}
+
+/** Una tarjeta: servicios por etiqueta, o uno solo sin ella. */
+export interface TarjetaDelModelo {
+  id: string
+  name: string
+  own_card: boolean
+  protected: boolean
+  state: string
+  service_ids: string[]
+  resource_ids: string[]
+  shared_resource_ids: string[]
+  discrepancies: Discrepancia[]
+}
+
+/** Un objeto de Podman sin archivo descubierto: solo lectura. */
+export interface ExternoDelModelo {
+  id: string
+  kind: string
+  name: string
+  object_id?: string
+  state?: string
+  image?: string
+  used_by: string[]
+  discrepancies: Discrepancia[]
+}
+
+/** Un archivo de la raíz que podpot no gobierna, visible con motivo. */
+export interface NoGobernadoDelModelo {
+  file_name: string
+  path: string
+  reason: string
+  message: string
+}
+
+/** La instantánea completa del modelo. */
+export interface InstantaneaDelModelo {
+  generated_at: number
+  root: string
+  layers: CapasDelModelo
+  cards: TarjetaDelModelo[]
+  services: ServicioDelModelo[]
+  resources: RecursoDelModelo[]
+  externals: ExternoDelModelo[]
+  unsupported_files: NoGobernadoDelModelo[]
+  discrepancies: Discrepancia[]
+}

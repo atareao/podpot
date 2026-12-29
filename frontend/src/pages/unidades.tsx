@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, App, Button, Card, Space, Spin, Typography } from 'antd'
-import { TablaDeUnidades } from '../components/TablaDeUnidades/TablaDeUnidades'
+import { PanelDelModelo } from '../components/PanelDelModelo/PanelDelModelo'
 import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPanel'
-import { BarraDeBusqueda } from '../components/BarraDeBusqueda/BarraDeBusqueda'
 import { ModalDeRegistros } from '../components/ModalDeRegistros/ModalDeRegistros'
 import { ModalDeDetalles } from '../components/ModalDeDetalles/ModalDeDetalles'
 import { identidadDe } from '../identidad'
@@ -14,9 +13,10 @@ import {
   useCrearQuadlet,
   useDetalleDeQuadlet,
   useEditarQuadlet,
-  useUnits,
   useVerificarQuadlet,
 } from '../hooks/useUnits'
+import { useModelo } from '../hooks/useModelo'
+import { unidadDeServicio, unidadesDelModelo } from '../lib/unidadDelModelo'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
 import type { TrabajosEnCurso } from '../hooks/useTrabajosEnVivo'
 import { mensajeDeError } from '../api/errores'
@@ -24,10 +24,6 @@ import { esErrorDeReautenticacion } from '../api/envelope'
 import { irAReautenticar } from '../api/sesion'
 import { borrarBorrador, guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
 import { VERBOS } from '../acciones'
-import {
-  ACCIONABLES_PARA_START,
-  ACCIONABLES_PARA_STOP,
-} from '../lib/estadoDelStack'
 import type {
   AccionDeUnidad,
   PeticionDeCreacion,
@@ -75,8 +71,8 @@ function completarConDefinicion(
 }
 
 /**
- * Pantalla principal: el listado de quadlets, sus acciones de control y el
- * formulario de creación —que se reutiliza, precargado, para editar—.
+ * Pantalla principal: tarjetas, recursos y externos del modelo de tres
+ * verdades, sus acciones individuales y el formulario de creación —que se reutiliza, precargado, para editar—.
  *
  * Una acción avisa por `notification` con su desenlace y deja que la mutación
  * refresque el listado (el estado lo manda systemd). Mientras corre, los
@@ -115,10 +111,18 @@ export default function Unidades() {
   const avisar = (tipo: TipoDeAviso, texto: string): void => {
     notification[tipo]({ message: texto, duration: DURACION_DE_AVISO_S })
   }
-  const unidades = useUnits()
+  const modelo = useModelo()
+  const unidades = useMemo(
+    () => (modelo.data === undefined ? SIN_UNIDADES : unidadesDelModelo(modelo.data)),
+    [modelo.data],
+  )
+  const serviciosComoUnidades = useMemo(
+    () => (modelo.data?.services ?? []).map(unidadDeServicio),
+    [modelo.data],
+  )
   // Canal de trabajos: alimenta el indicador «en curso» por unidad. Es aditivo;
   // la acción sigue por su cauce (API + notificación) y el estado, por el canal
-  // de unidades. Se declara tras `useUnits` para no alterar el orden del resto.
+  // del modelo.
   const trabajosEnCurso = useTrabajosEnVivo()
   const accion = useAccionDeUnidad()
   const creacion = useCrearQuadlet()
@@ -135,21 +139,12 @@ export default function Unidades() {
   // El retorno de la reautenticación se procesa una sola vez, cuando el
   // listado ya cargó: los refrescos en vivo no deben reabrir la edición.
   const [retornoProcesado, setRetornoProcesado] = useState(false)
-  // Unidades y acción de una operación masiva en vuelo: bloquea los controles
-  // del stack y añade el aviso de progreso mientras llegan las peticiones.
-  const [enLote, setEnLote] = useState<{
-    unidades: string[]
-    accion: 'start' | 'stop'
-  } | null>(null)
   // Unidad cuyos logs se están viendo en el visor, si hay alguno abierto. El
   // nombre de unidad es lo que alimenta el canal SSE (no el de fichero).
   const [enRegistros, setEnRegistros] = useState<QuadletUnit | null>(null)
   // Unidad con un borrado en vuelo (verificación o `DELETE`): la operación va por
   // nombre de fichero, pero la fila a deshabilitar se identifica por unidad.
   const [enBorrado, setEnBorrado] = useState<QuadletUnit | null>(null)
-  // Resultado de la búsqueda: `BarraDeBusqueda` lo publica y el listado lo
-  // consume. Es estado porque el cuadro de texto vive en ese componente.
-  const [unidadesFiltradas, setUnidadesFiltradas] = useState<QuadletUnit[]>([])
   // Unidad que se inspecciona sin entrar en edición: sus campos se leen con el
   // mismo endpoint, pero el formulario sigue siendo el de `enEdicion`.
   const [enInspeccion, setEnInspeccion] = useState<QuadletUnit | null>(null)
@@ -168,11 +163,11 @@ export default function Unidades() {
   // ajusta durante el render —el patrón de React para «ajustar estado
   // cuando cambia una prop», como en `useRegistrosDeUnidad`— en vez de en
   // un efecto, que provocaría renders en cascada.
-  if (!retornoProcesado && unidades.data !== undefined) {
+  if (!retornoProcesado && modelo.data !== undefined) {
     setRetornoProcesado(true)
     const editar = new URLSearchParams(window.location.search).get('editar')
     if (editar !== null) {
-      const unidad = unidades.data.find((candidata) => candidata.file_name === editar)
+      const unidad = unidades.find((candidata) => candidata.file_name === editar)
       if (unidad !== undefined) {
         const valores = leerBorrador(editar)
         if (valores !== null) setBorrador({ file_name: editar, valores })
@@ -184,14 +179,14 @@ export default function Unidades() {
   // El aviso y la limpieza de la URL sí son efectos: corren una vez al
   // cargar el listado y la URL limpia impide repetirlos en refrescos.
   useEffect(() => {
-    if (unidades.data === undefined) return
+    if (modelo.data === undefined) return
     const parametros = new URLSearchParams(window.location.search)
     const editar = parametros.get('editar')
     if (editar === null && parametros.get('reautenticado') === null) return
     window.history.replaceState(null, '', window.location.pathname)
     const reabreEdicion =
       editar !== null &&
-      unidades.data.some((candidata) => candidata.file_name === editar)
+      unidades.some((candidata) => candidata.file_name === editar)
     avisar(
       'success',
       reabreEdicion
@@ -201,7 +196,7 @@ export default function Unidades() {
     // `avisar` se recrea en cada render; el efecto solo debe correr al
     // cargar el listado, y la URL limpia impide repetirlo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unidades.data])
+  }, [modelo.data, unidades])
 
   /**
    * Unidad con alguna operación en vuelo, si la hay. Se deriva —nunca se
@@ -215,7 +210,6 @@ export default function Unidades() {
    */
   const enCurso: string | null = (() => {
     if (accion.isPending) return accion.variables?.name ?? null
-    if (enLote !== null) return enLote.unidades[0] ?? null
     if (verificacion.isPending || borrado.isPending) return enBorrado?.name ?? null
     if (enEdicion !== null && (lectura.isPending || edicion.isPending)) {
       return enEdicion.name
@@ -223,15 +217,7 @@ export default function Unidades() {
     return null
   })()
 
-  /** Progreso del canal SSE más el de las acciones masivas en vuelo. */
-  const progresoPorUnidad = useMemo<TrabajosEnCurso>(() => {
-    if (enLote === null) return trabajosEnCurso
-    const resultado: TrabajosEnCurso = { ...trabajosEnCurso }
-    for (const nombre of enLote.unidades) {
-      resultado[nombre] = [...(resultado[nombre] ?? []), enLote.accion]
-    }
-    return resultado
-  }, [trabajosEnCurso, enLote])
+  const progresoPorUnidad: TrabajosEnCurso = trabajosEnCurso
 
   const alAccionar = async (unidad: QuadletUnit, tipo: AccionDeUnidad) => {
     try {
@@ -245,39 +231,6 @@ export default function Unidades() {
         return
       }
       avisar('error', mensajeDeError(error))
-    }
-  }
-
-  /**
-   * Acción masiva de un stack: se envía solo a las unidades que no están ya en
-   * el estado destino. `allSettled` garantiza que un fallo no cancele las demás
-   * peticiones; al terminar se emite una única notificación agregada.
-   */
-  const alAccionarEnLote = async (
-    unidades: QuadletUnit[],
-    tipo: 'start' | 'stop',
-  ): Promise<void> => {
-    const destino = tipo === 'start' ? ACCIONABLES_PARA_START : ACCIONABLES_PARA_STOP
-    const objetivo = unidades.filter(
-      (unidad) =>
-        destino.has(unidad.active_state) && !(tipo === 'stop' && unidad.protected),
-    )
-    if (objetivo.length === 0) return
-
-    setEnLote({ unidades: objetivo.map((unidad) => unidad.name), accion: tipo })
-    try {
-      const resultados = await Promise.allSettled(
-        objetivo.map((unidad) => accion.mutateAsync({ name: unidad.name, accion: tipo })),
-      )
-      const exitosos = resultados.filter((resultado) => resultado.status === 'fulfilled').length
-      const fallidos = resultados.length - exitosos
-      const participio = `${VERBOS[tipo]}s`
-      avisar(
-        fallidos === 0 ? 'success' : 'error',
-        `Stack ${unidades[0]?.stack ?? ''}: ${exitosos} ${participio}, ${fallidos} fallo${fallidos === 1 ? '' : 's'}`,
-      )
-    } finally {
-      setEnLote(null)
     }
   }
 
@@ -366,21 +319,17 @@ export default function Unidades() {
       </Typography.Title>
 
       <div className="podpot-resumen">
-        <MetricasDelPanel unidades={unidades.data ?? SIN_UNIDADES} />
-        <BarraDeBusqueda
-          unidades={unidades.data ?? SIN_UNIDADES}
-          onResultados={setUnidadesFiltradas}
-        />
+        <MetricasDelPanel unidades={serviciosComoUnidades} />
       </div>
 
-      {unidades.error !== null && (
+      {modelo.error !== null && (
         <Alert
           type="error"
           showIcon
           message="No se pudieron cargar las quadlets"
-          description={mensajeDeError(unidades.error)}
+          description={mensajeDeError(modelo.error)}
           action={
-            <Button size="small" onClick={() => void unidades.refetch()}>
+            <Button size="small" onClick={() => void modelo.refetch()}>
               Reintentar
             </Button>
           }
@@ -450,14 +399,12 @@ export default function Unidades() {
         </Card>
       )}
 
-      <TablaDeUnidades
-        unidades={unidadesFiltradas}
-        instantanea={unidades.data ?? SIN_UNIDADES}
-        cargando={unidades.isPending}
+      <PanelDelModelo
+        modelo={modelo.data}
+        cargando={modelo.isPending}
         enCurso={enCurso}
         progresoPorUnidad={progresoPorUnidad}
         onAccion={(unidad, tipo) => void alAccionar(unidad, tipo)}
-        onAccionEnLote={(unidades, tipo) => void alAccionarEnLote(unidades, tipo)}
         onEditar={alEditar}
         onVerRegistros={alVerRegistros}
         onBorrar={(unidad) => void alBorrar(unidad)}
