@@ -15,6 +15,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::auth::AuthState;
 use crate::config::Config;
+use crate::editor::generador::ValidadorQuadlet;
 use crate::podman::FuenteInventario;
 use crate::registros::FuenteDeRegistros;
 use crate::systemd::{ProgresoDeTrabajos, SystemdClient};
@@ -58,6 +59,14 @@ pub struct AppState {
     /// cliente por socket y en pruebas el doble, para que el modelo
     /// se construya entero sin un Podman en pie.
     pub inventario: Arc<dyn FuenteInventario>,
+    /// El puerto de validación con el generador Quadlet.
+    ///
+    /// Detrás de un `Arc<dyn …>` como los demás puertos: en
+    /// producción el binario generador por CLI y en pruebas el doble,
+    /// para que guardar se mida sin un Podman en la máquina que
+    /// compila. Sin generador alcanzable es un estado declarado del
+    /// puerto, no un arranque imposible.
+    pub generador: Arc<dyn ValidadorQuadlet>,
     /// Avisos de que el modelo debe reconstruirse.
     ///
     /// Lo disparan el fan-out al oír a systemd y las mutaciones
@@ -107,6 +116,7 @@ impl AppState {
         trabajos: Arc<dyn ProgresoDeTrabajos>,
         registros: Arc<dyn FuenteDeRegistros>,
         inventario: Arc<dyn FuenteInventario>,
+        generador: Arc<dyn ValidadorQuadlet>,
         avisos_modelo: broadcast::Sender<()>,
         apagado: watch::Receiver<bool>,
     ) -> Self {
@@ -118,6 +128,7 @@ impl AppState {
             trabajos,
             registros,
             inventario,
+            generador,
             avisos_modelo,
             apagado,
             auth,

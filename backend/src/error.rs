@@ -15,6 +15,7 @@ use thiserror::Error;
 
 use crate::api::response::ErrorResponse;
 use crate::config::ConfigError;
+use crate::editor::EditorError;
 use crate::quadlet::QuadletError;
 use crate::registros::RegistrosError;
 use crate::systemd::SystemdError;
@@ -127,6 +128,39 @@ const CODE_PROTECTED_UNIT: &str = "protected_unit";
 /// El código de una edición bloqueada porque el fichero actual lleva
 /// contenido que el formulario no modela y se perdería al reescribir.
 const CODE_UNMODELLED_CONTENT: &str = "unmodelled_content";
+
+/// El código del conflicto en disco al guardar: el archivo cambió
+/// desde que se abrió y el detalle trae lo que hay ahora.
+const CODE_CONTENT_CONFLICT: &str = "content_conflict";
+
+/// El código de un candidato que el generador Quadlet rechazó; el
+/// detalle trae su salida recortada.
+const CODE_GENERATOR_REJECTED: &str = "generator_rejected";
+
+/// El código de un generador no alcanzable: no se guarda sin validar.
+const CODE_GENERATOR_UNAVAILABLE: &str = "generator_unavailable";
+
+/// El código de una copia previa imposible: sin copia no hay guardado.
+const CODE_BACKUP_UNAVAILABLE: &str = "backup_unavailable";
+
+/// El código de una recarga fallida con el archivo ya guardado; el
+/// detalle trae la copia para restaurar.
+const CODE_RELOAD_FAILED_AFTER_SAVE: &str = "reload_failed_after_save";
+
+/// El código de un contenido por encima del límite de edición.
+const CODE_CONTENT_TOO_LARGE: &str = "content_too_large";
+
+/// El código de lo que en la raíz no es un archivo regular gobernable.
+const CODE_NOT_A_REGULAR_FILE: &str = "not_a_regular_file";
+
+/// El código de un archivo que no es texto UTF-8.
+const CODE_NOT_UTF8: &str = "not_utf8";
+
+/// El código de una copia previa que no existe para este archivo.
+const CODE_BACKUP_NOT_FOUND: &str = "backup_not_found";
+
+/// El código de una copia previa que existe pero no se puede restaurar.
+const CODE_BACKUP_INVALID: &str = "backup_invalid";
 
 /// El mensaje con el que el cliente recibe que su identidad no tiene acceso.
 ///
@@ -242,6 +276,11 @@ pub enum AppError {
     #[error(transparent)]
     Quadlet(#[from] QuadletError),
 
+    /// El guardado seguro falló. Cada variante tiene su traducción,
+    /// con detalle estructurado cuando el desenlace lo necesita.
+    #[error(transparent)]
+    Editor(#[from] EditorError),
+
     /// La lectura de los registros del contenedor falló.
     #[error(transparent)]
     Registros(#[from] RegistrosError),
@@ -262,7 +301,16 @@ pub enum AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let (status, code, message) = match self {
+        // El editor tiene desenlaces con detalle estructurado —el
+        // contenido actual en conflicto, la salida del generador, la
+        // copia tras una recarga fallida— y su traducción compone la
+        // envoltura entera.
+        let resto = match self {
+            Self::Editor(causa) => return traducir_editor(causa).into_response(),
+            resto => resto,
+        };
+
+        let (status, code, message) = match resto {
             // El cliente necesita saber qué traía mal la petición: el motivo se
             // explica, y se repite a `debug` para que quede la traza del rechazo.
             Self::BadRequest(motivo) => {
@@ -320,6 +368,15 @@ impl IntoResponse for AppError {
                     BAD_GATEWAY_MESSAGE.to_owned(),
                 )
             }
+            // El editor se tradujo arriba con su detalle; aquí no llega.
+            Self::Editor(causa) => {
+                tracing::error!(error = %causa, "error del editor sin traducir");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    CODE_INTERNAL,
+                    INTERNAL_MESSAGE.to_owned(),
+                )
+            }
             Self::Systemd(causa) => traducir_systemd(causa),
             Self::Quadlet(causa) => traducir_quadlet(causa),
             Self::Registros(causa) => traducir_registros(causa),
@@ -342,6 +399,118 @@ impl IntoResponse for AppError {
         };
 
         ErrorResponse::new(status, code, message).into_response()
+    }
+}
+
+/// Traduce un fallo del guardado seguro a su envoltura, con detalle.
+///
+/// La frontera es la de siempre con una excepción dicha: el detalle
+/// publica lo que quien guarda ya podía ver —el contenido actual del
+/// archivo que abrió, la salida del generador sobre su candidato, la
+/// copia de su guardado— porque sin eso el desenlace no se puede
+/// resolver desde el panel. Nunca viaja contenido al registro.
+fn traducir_editor(causa: EditorError) -> ErrorResponse {
+    match causa {
+        EditorError::Quadlet(causa) => {
+            let (status, code, message) = traducir_quadlet(causa);
+            ErrorResponse::new(status, code, message)
+        }
+        EditorError::Conflicto { actual, huella } => ErrorResponse::con_detalle(
+            StatusCode::CONFLICT,
+            CODE_CONTENT_CONFLICT,
+            "el archivo cambió en disco desde que se abrió: revisa la diferencia              y vuelve a guardar sobre lo que hay",
+            serde_json::json!({
+                "current_content": actual,
+                "current_fingerprint": huella,
+            }),
+        ),
+        EditorError::NoValida { salida } => ErrorResponse::con_detalle(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            CODE_GENERATOR_REJECTED,
+            "el generador Quadlet rechazó el contenido y el archivo quedó intacto",
+            serde_json::json!({ "generator_output": salida }),
+        ),
+        EditorError::GeneradorNoAlcanzable {
+            motivo,
+            ruta,
+            buscadas,
+        } => {
+            tracing::warn!(motivo = %motivo, "guardado bloqueado sin generador alcanzable");
+            ErrorResponse::con_detalle(
+                StatusCode::SERVICE_UNAVAILABLE,
+                CODE_GENERATOR_UNAVAILABLE,
+                motivo,
+                serde_json::json!({
+                    "configured_path": ruta.map(|ruta| ruta.display().to_string()),
+                    "searched_paths": buscadas
+                        .iter()
+                        .map(|ruta| ruta.display().to_string())
+                        .collect::<Vec<_>>(),
+                }),
+            )
+        }
+        EditorError::CopiaImposible { motivo } => {
+            tracing::error!(motivo = %motivo, "guardado bloqueado sin copia previa posible");
+            ErrorResponse::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                CODE_BACKUP_UNAVAILABLE,
+                motivo,
+            )
+        }
+        EditorError::RecargaFallida {
+            copia,
+            huella,
+            causa,
+        } => {
+            tracing::error!(
+                error = %causa,
+                "la recarga falló con el archivo ya guardado"
+            );
+            ErrorResponse::con_detalle(
+                StatusCode::BAD_GATEWAY,
+                CODE_RELOAD_FAILED_AFTER_SAVE,
+                "el archivo quedó guardado pero la recarga de systemd falló:                  la copia previa quedó listada para restaurar",
+                serde_json::json!({
+                    "backup_id": copia,
+                    "fingerprint": huella,
+                }),
+            )
+        }
+        EditorError::ContenidoDemasiadoGrande { tamano, limite } => ErrorResponse::con_detalle(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            CODE_CONTENT_TOO_LARGE,
+            format!("el contenido ocupa {tamano} bytes y el límite de edición es {limite}"),
+            serde_json::json!({ "size": tamano, "limit": limite }),
+        ),
+        EditorError::NoEsArchivoRegular { file_name } => {
+            tracing::debug!(fichero = %file_name, "lo pedido no es un archivo regular");
+            ErrorResponse::new(
+                StatusCode::CONFLICT,
+                CODE_NOT_A_REGULAR_FILE,
+                "en la raíz de Quadlets eso no es un archivo regular: no se abre                  ni se guarda por el editor",
+            )
+        }
+        EditorError::NoUtf8 { file_name } => {
+            tracing::debug!(fichero = %file_name, "el archivo no es texto UTF-8");
+            ErrorResponse::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                CODE_NOT_UTF8,
+                "el archivo no es texto UTF-8 y no se abre en el editor",
+            )
+        }
+        EditorError::CopiaNoEncontrada => ErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            CODE_BACKUP_NOT_FOUND,
+            "la copia previa no existe para este archivo",
+        ),
+        EditorError::CopiaInvalida { motivo } => {
+            tracing::error!(motivo = %motivo, "la copia previa no se puede restaurar");
+            ErrorResponse::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                CODE_BACKUP_INVALID,
+                motivo,
+            )
+        }
     }
 }
 

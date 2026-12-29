@@ -152,6 +152,31 @@ pub const SELF_UNIT_VAR: &str = "PODPOT_SELF_UNIT";
 /// `podpot.container`. Borrarlo o editarlo desde el panel se bloquea.
 pub const SELF_QUADLET_VAR: &str = "PODPOT_SELF_QUADLET";
 
+/// La ruta declarada del binario generador Quadlet que valida al guardar.
+///
+/// Sin declarar, el generador se busca en las rutas conocidas del
+/// sistema visible. Declarada, manda ella: si no existe, el generador
+/// se declara no alcanzable y guardar un Quadlet se bloquea con el
+/// motivo, sin impedir arrancar ni abrir. Tiene que ser absoluta: una
+/// ruta relativa dependería del directorio de trabajo del proceso.
+pub const QUADLET_GENERATOR_VAR: &str = "PODPOT_QUADLET_GENERATOR";
+
+/// El directorio de copias previas restaurables del editor.
+///
+/// Sin declarar cuelga del estado del usuario
+/// (`$XDG_STATE_HOME/podpot/backups` o `~/.local/state/podpot/backups`).
+/// Declarado tiene que ser absoluto y quedar fuera de la raíz
+/// descubierta: una copia dentro se descubriría como archivo suelto.
+/// Sin variable, sin `XDG_STATE_HOME` y sin `HOME` queda sin resolver
+/// y guardar se bloquea con motivo, sin impedir arrancar.
+pub const BACKUP_DIR_VAR: &str = "PODPOT_BACKUP_DIR";
+
+/// El directorio de estado del usuario, del que cuelgan las copias.
+///
+/// **No** es una variable de podpot: es la del sistema y solo se lee
+/// para resolver el defecto de [`BACKUP_DIR_VAR`].
+pub const XDG_STATE_HOME_VAR: &str = "XDG_STATE_HOME";
+
 /// Longitud mínima, en bytes, del secreto de firma de la sesión.
 ///
 /// El secreto es la **única** credencial que sostiene la sesión: quien lo
@@ -526,6 +551,32 @@ pub struct Config {
     /// `None` sin `PODPOT_SELF_UNIT`/`PODPOT_SELF_QUADLET`: no hay unidad
     /// protegida y no se adivina ninguna por nombre.
     pub identidad_propia: Option<IdentidadPropia>,
+    /// La ruta declarada del generador Quadlet, si se declaró.
+    ///
+    /// `None` sin [`QUADLET_GENERATOR_VAR`]: la implementación real
+    /// busca entonces las rutas conocidas y declara el generador no
+    /// alcanzable si ninguna existe. La búsqueda no vive aquí: leer la
+    /// configuración solo lee el entorno y no debe depender del disco
+    /// de la máquina que compila.
+    pub quadlet_generator: Option<PathBuf>,
+    /// El directorio de copias previas, si se pudo resolver.
+    ///
+    /// `None` sin [`BACKUP_DIR_VAR`], sin `XDG_STATE_HOME` y sin
+    /// `HOME`: guardar se bloquea con motivo y el proceso arranca
+    /// igual, porque un despliegue que hoy arranca sin `HOME` no puede
+    /// dejar de arrancar por el editor.
+    pub backup_dir: Option<PathBuf>,
+    /// El `$HOME` del despliegue, si el entorno lo da.
+    ///
+    /// Viaja al entorno del generador al validar: el generador
+    /// resuelve rutas del usuario contra él.
+    pub home_dir: Option<PathBuf>,
+    /// El directorio de ejecución del despliegue, si se conoce.
+    ///
+    /// El de `XDG_RUNTIME_DIR` o el derivado del socket de Podman
+    /// cuando este cuelga de `/run/user/<uid>`. Viaja al entorno del
+    /// generador al validar.
+    pub runtime_dir: Option<PathBuf>,
 }
 
 impl Config {
@@ -554,6 +605,9 @@ impl Config {
         // exposición.
         let bind_address = bind_address(&leer)?;
         let (auth, secret) = autenticacion(&leer, bind_address.ip().is_loopback())?;
+        let quadlet_dir = quadlet_dir(&leer)?;
+        let podman_socket = podman_socket(&leer)?;
+        let backup_dir = backup_dir(&leer, &quadlet_dir)?;
 
         Ok(Self {
             bind_address,
@@ -561,11 +615,15 @@ impl Config {
                 .unwrap_or_else(|| DEFAULT_LOG_FILTER.to_owned()),
             systemd_backend: backend(&leer)?,
             static_dir: static_dir(&leer),
-            quadlet_dir: quadlet_dir(&leer)?,
-            podman_socket: podman_socket(&leer)?,
+            quadlet_dir,
+            runtime_dir: runtime_dir(&leer, &podman_socket),
+            podman_socket,
             auth,
             secret,
             identidad_propia: identidad_propia(&leer)?,
+            quadlet_generator: quadlet_generator(&leer)?,
+            backup_dir,
+            home_dir: opcional(&leer, HOME_VAR).map(PathBuf::from),
         })
     }
 
@@ -666,7 +724,7 @@ impl Config {
 
         format!(
             "bind_address={} systemd={} log_filter={} panel={} quadlets={} podman_socket={} \
-             auth_mode={}{cerradura}{propia}",
+             generador={} copias={} auth_mode={}{cerradura}{propia}",
             self.bind_address,
             self.systemd_backend,
             self.log_filter,
@@ -676,6 +734,14 @@ impl Config {
             },
             self.quadlet_dir.display(),
             self.podman_socket.display(),
+            match &self.quadlet_generator {
+                Some(ruta) => ruta.display().to_string(),
+                None => "busqueda-en-rutas-conocidas".to_owned(),
+            },
+            match &self.backup_dir {
+                Some(dir) => dir.display().to_string(),
+                None => "sin-resolver".to_owned(),
+            },
             self.auth.as_str()
         )
     }
@@ -1474,6 +1540,101 @@ fn podman_socket(leer: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, Conf
     })
 }
 
+/// La ruta declarada del generador: absoluta o error que nombra la
+/// variable sin publicar el valor.
+///
+/// No se comprueba contra el disco: una ruta declarada que no existe
+/// es generador no alcanzable al guardar, no un arranque imposible,
+/// porque abrir y leer tiene que seguir funcionando.
+fn quadlet_generator(
+    leer: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<PathBuf>, ConfigError> {
+    match presencia(leer, QUADLET_GENERATOR_VAR) {
+        Presencia::Ausente => Ok(None),
+        Presencia::Vacia => Err(ConfigError::Empty {
+            var: QUADLET_GENERATOR_VAR,
+        }),
+        Presencia::Valor(valor) => {
+            let ruta = PathBuf::from(valor);
+            if !ruta.is_absolute() {
+                return Err(ConfigError::Invalid {
+                    var: QUADLET_GENERATOR_VAR,
+                    causa: "se esperaba la ruta absoluta del binario generador Quadlet".to_owned(),
+                });
+            }
+            Ok(Some(ruta))
+        }
+    }
+}
+
+/// El directorio de copias previas: el declarado, el del estado del
+/// usuario o ninguno.
+///
+/// Declarado vacío o relativo es error que nombra la variable, y
+/// dentro de la raíz descubierta también: la copia se descubriría
+/// como archivo suelto. La comprobación es léxica —el directorio
+/// puede no existir todavía— y el pipeline la repite contra el disco
+/// por si un enlace lo mete dentro. Sin variable se compone desde
+/// `XDG_STATE_HOME` o desde `HOME`; sin ninguno queda sin resolver.
+fn backup_dir(
+    leer: &impl Fn(&str) -> Option<String>,
+    quadlet_dir: &Path,
+) -> Result<Option<PathBuf>, ConfigError> {
+    let dir = match presencia(leer, BACKUP_DIR_VAR) {
+        Presencia::Vacia => {
+            return Err(ConfigError::Empty {
+                var: BACKUP_DIR_VAR,
+            });
+        }
+        Presencia::Valor(valor) => {
+            let ruta = PathBuf::from(valor);
+            if !ruta.is_absolute() {
+                return Err(ConfigError::Invalid {
+                    var: BACKUP_DIR_VAR,
+                    causa: "se esperaba la ruta absoluta del directorio de copias".to_owned(),
+                });
+            }
+            Some(ruta)
+        }
+        Presencia::Ausente => {
+            if let Some(estado) = opcional(leer, XDG_STATE_HOME_VAR) {
+                Some(PathBuf::from(estado).join("podpot/backups"))
+            } else {
+                opcional(leer, HOME_VAR)
+                    .map(|home| PathBuf::from(home).join(".local/state/podpot/backups"))
+            }
+        }
+    };
+
+    if let Some(dir) = &dir
+        && (dir == quadlet_dir || dir.starts_with(quadlet_dir))
+    {
+        return Err(ConfigError::Invalid {
+            var: BACKUP_DIR_VAR,
+            causa: "el directorio de copias tiene que quedar fuera de la raíz de Quadlets"
+                .to_owned(),
+        });
+    }
+
+    Ok(dir)
+}
+
+/// El directorio de ejecución del despliegue, si se conoce.
+///
+/// El declarado en `XDG_RUNTIME_DIR` o el que se deriva del socket de
+/// Podman cuando este cuelga de `/run/user/<uid>/podman/`.
+fn runtime_dir(leer: &impl Fn(&str) -> Option<String>, podman_socket: &Path) -> Option<PathBuf> {
+    if let Some(runtime) = opcional(leer, XDG_RUNTIME_DIR_VAR) {
+        return Some(PathBuf::from(runtime));
+    }
+
+    let podman = podman_socket.parent()?;
+    if podman.file_name().is_some_and(|nombre| nombre == "podman") {
+        return podman.parent().map(Path::to_path_buf);
+    }
+    None
+}
+
 /// El `uid` del dueño de una ruta, si se puede leer.
 ///
 /// Es la derivación de `/run/user/<uid>` sin `libc`: el `$HOME` de un usuario es
@@ -1798,6 +1959,83 @@ mod tests {
             descrito.contains("panel=ausente"),
             "el volcado tiene que decir si hay panel: {descrito}"
         );
+    }
+
+    /// Escenario «Generador sin declarar»: sin variable no hay ruta
+    /// declarada y el volcado dice que se busca en las conocidas.
+    #[test]
+    fn sin_generador_declarado_se_busca_en_las_rutas_conocidas() {
+        let config = Config::from_source(minimo()).expect("la configuración mínima debe leerse");
+
+        assert_eq!(config.quadlet_generator, None);
+        assert!(
+            config
+                .describe()
+                .contains("generador=busqueda-en-rutas-conocidas"),
+            "{}",
+            config.describe()
+        );
+    }
+
+    /// Escenario «Generador declarado»: la ruta absoluta manda aunque
+    /// no exista todavía; vacía o relativa no arranca.
+    #[test]
+    fn el_generador_declarado_tiene_que_ser_absoluto() {
+        let config = Config::from_source(fuente(&[(
+            super::QUADLET_GENERATOR_VAR,
+            "/usr/libexec/podman/quadlet",
+        )]))
+        .expect("la configuración se lee");
+        assert_eq!(
+            config.quadlet_generator,
+            Some(std::path::PathBuf::from("/usr/libexec/podman/quadlet"))
+        );
+
+        for valor in ["", "podman/quadlet"] {
+            let error = Config::from_source(fuente(&[(super::QUADLET_GENERATOR_VAR, valor)]))
+                .expect_err("vacío o relativo no arranca");
+            assert!(
+                error.to_string().contains(super::QUADLET_GENERATOR_VAR),
+                "{error}"
+            );
+        }
+    }
+
+    /// Escenario «Copias por defecto»: sin variable cuelgan del
+    /// estado del usuario, fuera de la raíz.
+    #[test]
+    fn las_copias_cuelgan_del_estado_del_usuario() {
+        let config = Config::from_source(minimo()).expect("la configuración mínima debe leerse");
+        assert_eq!(
+            config.backup_dir,
+            Some(std::path::PathBuf::from(
+                "/home/tester/.local/state/podpot/backups"
+            ))
+        );
+
+        let config = Config::from_source(fuente(&[(
+            super::XDG_STATE_HOME_VAR,
+            "/home/tester/estado",
+        )]))
+        .expect("la configuración se lee");
+        assert_eq!(
+            config.backup_dir,
+            Some(std::path::PathBuf::from(
+                "/home/tester/estado/podpot/backups"
+            ))
+        );
+    }
+
+    /// Escenario «Copias dentro de la raíz»: declararlas dentro del
+    /// directorio descubierto no arranca.
+    #[test]
+    fn las_copias_dentro_de_la_raiz_no_arrancan() {
+        let error = Config::from_source(fuente(&[(
+            super::BACKUP_DIR_VAR,
+            "/home/tester/.config/containers/systemd/copias",
+        )]))
+        .expect_err("dentro de la raíz no arranca");
+        assert!(error.to_string().contains(super::BACKUP_DIR_VAR), "{error}");
     }
 
     /// Escenario «Valor por defecto»: sin `PODPOT_QUADLET_DIR` el destino es

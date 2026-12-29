@@ -16,6 +16,7 @@
 //! * [`modelo`] — el modelo de tres verdades: tarjetas, recursos y externos.
 //! * [`podman`] — el inventario de Podman: la capa de realidad.
 //! * [`quadlet`] — la creación de quadlets nuevas: dominio y escritura.
+//! * [`editor`] — el guardado seguro de Quadlets como texto entero.
 //! * [`state`] — el estado compartido que se inyecta en los manejadores.
 //! * [`server`] — la escucha y el apagado ordenado.
 
@@ -24,6 +25,7 @@
 pub mod api;
 pub mod auth;
 pub mod config;
+pub mod editor;
 pub mod error;
 pub mod fanout;
 pub mod modelo;

@@ -8,7 +8,8 @@
 #   systemctl --user daemon-reload
 #   systemctl --user start podpot.service
 #
-# Guía completa: docs/migracion-fase-0.md en el repositorio.
+# Guía completa: docs/migracion-fase-0.md en el repositorio. El
+# guardado seguro y sus montajes mínimos: docs/editor-seguro.md.
 #
 # Ojo, cerradura de exposición: dentro del contenedor podpot escucha en
 # 0.0.0.0:8080, así que OIDC completo es obligatorio aunque el puerto se
@@ -48,6 +49,16 @@ Volume=%h/.config/containers/systemd:%h/.config/containers/systemd
 # actuar como tu usuario rootless; por eso OIDC con lista permitida no
 # es opcional en este despliegue.
 Volume=%t:%t
+# Generador Quadlet del anfitrión, en solo lectura y en la misma ruta:
+# es el juez que valida al guardar. Descomenta el montaje de tu
+# distribución y su variable; sin generador alcanzable el editor de
+# Quadlets queda en solo lectura y guardar se bloquea con el motivo.
+# Volume=/usr/lib/systemd/user-generators/podman-user-generator:/usr/lib/systemd/user-generators/podman-user-generator:ro
+# Volume=/usr/libexec/podman/quadlet:/usr/libexec/podman/quadlet:ro
+# Directorio de copias previas, fuera de la raíz descubierta y en la
+# misma ruta dentro y fuera. Sin él —ni HOME— guardar se bloquea: sin
+# copia previa no hay guardado.
+Volume=%h/.local/state/podpot/backups:%h/.local/state/podpot/backups
 
 # Secretos de Podman montados como archivos. Créalos antes de arrancar,
 # sin escribirlos aquí ni en el historial del shell:
@@ -63,6 +74,10 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
 Environment=BIND_ADDRESS=0.0.0.0:8080
 Environment=PODPOT_SYSTEMD=dbus
 Environment=PODPOT_STATIC_DIR=/app/static
+# La ruta del generador montado arriba, la de tu distribución:
+# Environment=PODPOT_QUADLET_GENERATOR=/usr/lib/systemd/user-generators/podman-user-generator
+# Environment=PODPOT_QUADLET_GENERATOR=/usr/libexec/podman/quadlet
+Environment=PODPOT_BACKUP_DIR=%h/.local/state/podpot/backups
 
 # OIDC genérico completo. Sustituye los valores de ejemplo por los de tu
 # proveedor (PocketID o cualquier otro) y registra en él el redirect

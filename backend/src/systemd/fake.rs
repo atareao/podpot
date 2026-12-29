@@ -51,6 +51,8 @@ pub struct FakeSystemd {
     /// ser estable: un panel que cambia el orden entre dos peticiones idénticas
     /// es un panel que parece roto.
     unidades: Mutex<BTreeMap<String, UnitStatus>>,
+    /// Cuándo entró en activo cada unidad, si la prueba lo fijó.
+    arranques: Mutex<BTreeMap<String, u64>>,
     /// Cuántas recargas se le han pedido.
     ///
     /// Un contador y no un `bool`: lo que las pruebas miden es que la recarga
@@ -69,6 +71,9 @@ pub struct FakeSystemd {
     ejecutadas: Mutex<Vec<(String, UnitAction)>>,
     /// Unidades cuya acción debe fallar, para medir parciales.
     fallos: Mutex<BTreeSet<String>>,
+    /// Si la recarga debe fallar, para medir la recarga fallida tras
+    /// guardar sin tumbar el resto de llamadas.
+    recarga_falla: std::sync::atomic::AtomicBool,
     /// El canal de avisos de cambio ([`UnitWatcher`]).
     ///
     /// El doble no mira systemd, así que no hay ninguna señal que reenviar: los
@@ -97,10 +102,12 @@ impl FakeSystemd {
 
         Self {
             unidades: Mutex::new(BTreeMap::new()),
+            arranques: Mutex::new(BTreeMap::new()),
             recargas: AtomicU32::new(0),
             acciones: AtomicU32::new(0),
             ejecutadas: Mutex::new(Vec::new()),
             fallos: Mutex::new(BTreeSet::new()),
+            recarga_falla: std::sync::atomic::AtomicBool::new(false),
             avisos,
             trabajos,
         }
@@ -144,6 +151,15 @@ impl FakeSystemd {
         ])
     }
 
+    /// Fija cuándo entró en activo una unidad, para la marca de
+    /// cambio pendiente de aplicar.
+    pub fn con_arranque(&self, unidad: &str, started_at: u64) {
+        self.arranques
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .insert(unidad.to_owned(), started_at);
+    }
+
     /// Cuántas recargas se le han pedido.
     pub fn recargas(&self) -> u32 {
         self.recargas.load(Ordering::SeqCst)
@@ -168,6 +184,13 @@ impl FakeSystemd {
             .lock()
             .unwrap_or_else(|envenenado| envenenado.into_inner())
             .insert(unidad.to_owned());
+    }
+
+    /// Hace que la recarga falle, para medir el guardado que queda
+    /// escrito con la recarga fallida.
+    pub fn fallar_recarga(&self) {
+        self.recarga_falla
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Emite un aviso de cambio, como si systemd hubiera señalado algo.
@@ -226,9 +249,18 @@ impl SystemdClient for FakeSystemd {
                         .any(|esperada| esperada.as_str() == unidad.name.as_str())
             })
             .cloned()
-            .map(|estado| UnidadCargada {
-                estado,
-                load_state: "loaded".to_owned(),
+            .map(|estado| {
+                let started_at = self
+                    .arranques
+                    .lock()
+                    .unwrap_or_else(|envenenado| envenenado.into_inner())
+                    .get(estado.name.as_str())
+                    .copied();
+                UnidadCargada {
+                    estado,
+                    load_state: "loaded".to_owned(),
+                    started_at,
+                }
             })
             .collect())
     }
@@ -302,6 +334,12 @@ impl SystemdClient for FakeSystemd {
         // No hay nada que recargar —el doble no lee ficheros—, pero la llamada
         // se apunta: lo que las pruebas miden es que la creación la haga.
         self.recargas.fetch_add(1, Ordering::SeqCst);
+
+        if self.recarga_falla.load(Ordering::SeqCst) {
+            return Err(SystemdError::ReloadFailed {
+                causa: "recarga de prueba".into(),
+            });
+        }
 
         Ok(())
     }

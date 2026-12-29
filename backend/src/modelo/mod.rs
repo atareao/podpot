@@ -97,6 +97,56 @@ impl Discrepancia {
     }
 }
 
+/// La marca de cambio pendiente de aplicar.
+///
+/// Derivada, sin base de datos: la fecha del archivo frente al
+/// arranque de lo que corre. `pending` si el archivo es más nuevo que
+/// el arranque, `unknown` si corre y la fecha no se conoce, `none` en
+/// el resto. Las afectadas solo se listan con pendiente confirmado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CambioPendiente {
+    /// `pending`, `unknown` o `none`.
+    pub status: String,
+    /// Tarjetas afectadas por el cambio pendiente.
+    pub affected_cards: Vec<String>,
+    /// Servicios afectados por el cambio pendiente.
+    pub affected_services: Vec<String>,
+}
+
+impl CambioPendiente {
+    /// Sin cambio pendiente.
+    fn ninguno() -> Self {
+        Self {
+            status: "none".to_owned(),
+            affected_cards: Vec::new(),
+            affected_services: Vec::new(),
+        }
+    }
+
+    /// Corre y la fecha de arranque no se conoce: no se inventa.
+    fn desconocido() -> Self {
+        Self {
+            status: "unknown".to_owned(),
+            affected_cards: Vec::new(),
+            affected_services: Vec::new(),
+        }
+    }
+
+    /// Pendiente confirmado con sus afectadas.
+    fn pendiente(tarjetas: Vec<String>, servicios: Vec<String>) -> Self {
+        Self {
+            status: "pending".to_owned(),
+            affected_cards: tarjetas,
+            affected_services: servicios,
+        }
+    }
+
+    /// ¿Hay pendiente confirmado?
+    fn es_pendiente(&self) -> bool {
+        self.status == "pending"
+    }
+}
+
 /// Una referencia ya resuelta contra el modelo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Referencia {
@@ -163,6 +213,9 @@ pub struct CapaSystemd {
     pub load_state: Option<String>,
     /// Si la procedencia casa con el archivo descubierto.
     pub origin_matches: Option<bool>,
+    /// Cuándo entró en activo la unidad, en segundos, si se conoce.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
 }
 
 /// La capa Podman de un servicio o recurso.
@@ -226,6 +279,8 @@ pub struct Servicio {
     pub references: Vec<Referencia>,
     /// Dependencias declaradas en `[Unit]`, en crudo.
     pub dependencies: Vec<String>,
+    /// Cambio guardado aún no aplicado a lo que corre.
+    pub pending_change: CambioPendiente,
     /// Discrepancias del servicio.
     pub discrepancies: Vec<Discrepancia>,
 }
@@ -271,6 +326,8 @@ pub struct Recurso {
     pub podman: CapaPodman,
     /// Referencias resueltas desde su archivo.
     pub references: Vec<Referencia>,
+    /// Cambio guardado aún no aplicado a los servicios que lo usan.
+    pub pending_change: CambioPendiente,
     /// Discrepancias del recurso.
     pub discrepancies: Vec<Discrepancia>,
 }
@@ -294,6 +351,8 @@ pub struct Tarjeta {
     pub resource_ids: Vec<String>,
     /// De esos, los compartidos con otras tarjetas.
     pub shared_resource_ids: Vec<String>,
+    /// Cambio guardado aún no aplicado en la tarjeta.
+    pub pending_change: CambioPendiente,
     /// Discrepancias de sus servicios, agregadas.
     pub discrepancies: Vec<Discrepancia>,
 }
@@ -631,6 +690,7 @@ pub fn construir_desde(
         }
     }
 
+    marcar_pendientes_de_recursos(&servicios, &mut recursos);
     let tarjetas = construir_tarjetas(&servicios, &recursos);
     let externos = construir_externos(&inventario, podman_ok, &reclamados, &servicios, &recursos);
 
@@ -1579,6 +1639,7 @@ fn capa_systemd(
                 unit_file_state: None,
                 load_state: None,
                 origin_matches: None,
+                started_at: None,
             },
             None,
         );
@@ -1642,6 +1703,7 @@ fn capa_systemd(
             .map(|unidad| unidad.estado.unit_file_state.as_str().to_owned()),
         load_state: encontrada.as_ref().map(|unidad| unidad.load_state.clone()),
         origin_matches: Some(origin_matches),
+        started_at: encontrada.as_ref().and_then(|unidad| unidad.started_at),
     };
 
     (capa, encontrada)
@@ -1810,6 +1872,36 @@ fn construir_servicio(
         corriendo,
     );
 
+    // La marca pendiente: archivo más nuevo que el arranque de lo que
+    // corre. Parado no marca —el próximo arranque aplicará el
+    // archivo— y sin fecha de arranque se declara desconocido.
+    let en_marcha = corriendo
+        || matches!(
+            estado_unidad,
+            Some(ActiveState::Active | ActiveState::Activating | ActiveState::Reloading)
+        );
+    let modificado = capa_archivo(&preparado).modified_at;
+    let pendiente = if !en_marcha {
+        CambioPendiente::ninguno()
+    } else {
+        match (modificado, systemd.started_at) {
+            (Some(modificado), Some(arranque)) if modificado > arranque => {
+                preparado.marcar(
+                    "pending_apply",
+                    format!(
+                        "el archivo {} se guardó después de arrancar {}: el cambio aún no se ha aplicado",
+                        preparado.id(),
+                        preparado.unidad
+                    ),
+                    Some("reiniciar el servicio para aplicar el cambio guardado"),
+                );
+                CambioPendiente::pendiente(vec![card_name.clone()], vec![preparado.id().to_owned()])
+            }
+            (Some(_), Some(_)) => CambioPendiente::ninguno(),
+            _ => CambioPendiente::desconocido(),
+        }
+    };
+
     Servicio {
         id: preparado.id().to_owned(),
         name: preparado.archivo.stem.clone(),
@@ -1845,6 +1937,7 @@ fn construir_servicio(
             .iter()
             .map(|dependencia| format!("{}={}", dependencia.clave, dependencia.valor))
             .collect(),
+        pending_change: pendiente,
         discrepancies: preparado.discrepancias.clone(),
     }
 }
@@ -2025,7 +2118,72 @@ fn construir_recurso(
             image_digest: digest,
         },
         references: preparado.referencias.clone(),
+        // Se rellena en la segunda pasada, cuando los servicios que
+        // lo usan ya tienen su arranque y su estado.
+        pending_change: CambioPendiente::ninguno(),
         discrepancies: preparado.discrepancias.clone(),
+    }
+}
+
+/// La marca pendiente de cada recurso, según quien lo usa en marcha.
+///
+/// Un recurso no corre por sí mismo a efectos de aplicar: manda el
+/// arranque de los servicios que lo usan. Pendiente si alguno arrancó
+/// antes de la modificación del recurso, listando todas las tarjetas
+/// afectadas; desconocido si alguno corre sin fecha y ninguno
+/// confirma pendiente; sin uso en marcha, ninguno.
+fn marcar_pendientes_de_recursos(servicios: &[Servicio], recursos: &mut [Recurso]) {
+    for recurso in recursos.iter_mut() {
+        let Some(modificado) = recurso.file.modified_at else {
+            continue;
+        };
+
+        let mut tarjetas: Vec<String> = Vec::new();
+        let mut afectados: Vec<String> = Vec::new();
+        let mut desconocido = false;
+
+        for uso in &recurso.used_by {
+            let Some(servicio) = servicios.iter().find(|s| s.id == uso.service_id) else {
+                continue;
+            };
+            let en_marcha = matches!(
+                servicio.state.as_str(),
+                "running" | "starting" | "restarting"
+            );
+            if !en_marcha {
+                continue;
+            }
+            match servicio.systemd.started_at {
+                Some(arranque) if modificado > arranque => {
+                    if !tarjetas.contains(&uso.card_name) {
+                        tarjetas.push(uso.card_name.clone());
+                    }
+                    if !afectados.contains(&uso.service_id) {
+                        afectados.push(uso.service_id.clone());
+                    }
+                }
+                Some(_) => {}
+                None => desconocido = true,
+            }
+        }
+
+        if !afectados.is_empty() {
+            tarjetas.sort();
+            afectados.sort();
+            recurso.discrepancies.push(Discrepancia::nueva(
+                "pending_apply",
+                format!(
+                    "el archivo {} se guardó después de arrancar los servicios que lo usan ({}): el cambio aún no se ha aplicado",
+                    recurso.id,
+                    afectados.join(", ")
+                ),
+                Some("reiniciar los servicios afectados para aplicar el cambio guardado"),
+                &recurso.id.clone(),
+            ));
+            recurso.pending_change = CambioPendiente::pendiente(tarjetas, afectados);
+        } else if desconocido {
+            recurso.pending_change = CambioPendiente::desconocido();
+        }
     }
 }
 
@@ -2067,6 +2225,61 @@ fn construir_tarjetas(servicios: &[Servicio], recursos: &[Recurso]) -> Vec<Tarje
                 .cloned()
                 .collect();
 
+            // La marca de la tarjeta agrega la de sus servicios y la
+            // de los recursos que referencia: pendiente gana a
+            // desconocido y las afectadas se unen sin repetir.
+            let mut tarjetas_afectadas: Vec<String> = Vec::new();
+            let mut servicios_afectados: Vec<String> = Vec::new();
+            let mut desconocido = false;
+            let mut discrepancias: Vec<Discrepancia> = grupo
+                .iter()
+                .flat_map(|servicio| servicio.discrepancies.iter().cloned())
+                .collect();
+            for marca in grupo.iter().map(|servicio| &servicio.pending_change).chain(
+                recursos
+                    .iter()
+                    .filter(|recurso| resource_ids.contains(&recurso.id))
+                    .map(|recurso| &recurso.pending_change),
+            ) {
+                if marca.es_pendiente() {
+                    for tarjeta in &marca.affected_cards {
+                        if !tarjetas_afectadas.contains(tarjeta) {
+                            tarjetas_afectadas.push(tarjeta.clone());
+                        }
+                    }
+                    for servicio in &marca.affected_services {
+                        if !servicios_afectados.contains(servicio) {
+                            servicios_afectados.push(servicio.clone());
+                        }
+                    }
+                } else if marca.status == "unknown" {
+                    desconocido = true;
+                }
+            }
+            for recurso in recursos
+                .iter()
+                .filter(|recurso| resource_ids.contains(&recurso.id))
+            {
+                for discrepancia in &recurso.discrepancies {
+                    if discrepancia.code == "pending_apply"
+                        && !discrepancias.iter().any(|d| {
+                            d.code == discrepancia.code && d.subject == discrepancia.subject
+                        })
+                    {
+                        discrepancias.push(discrepancia.clone());
+                    }
+                }
+            }
+            tarjetas_afectadas.sort();
+            servicios_afectados.sort();
+            let pendiente = if !servicios_afectados.is_empty() {
+                CambioPendiente::pendiente(tarjetas_afectadas, servicios_afectados)
+            } else if desconocido {
+                CambioPendiente::desconocido()
+            } else {
+                CambioPendiente::ninguno()
+            };
+
             Tarjeta {
                 id: primero.card_id.clone(),
                 name: primero.card_name.clone(),
@@ -2076,10 +2289,8 @@ fn construir_tarjetas(servicios: &[Servicio], recursos: &[Recurso]) -> Vec<Tarje
                 service_ids: grupo.iter().map(|servicio| servicio.id.clone()).collect(),
                 resource_ids,
                 shared_resource_ids,
-                discrepancies: grupo
-                    .iter()
-                    .flat_map(|servicio| servicio.discrepancies.iter().cloned())
-                    .collect(),
+                pending_change: pendiente,
+                discrepancies: discrepancias,
             }
         })
         .collect();
@@ -2315,7 +2526,21 @@ mod tests {
                 origin: UnitOrigin::desde(&raiz.join(archivo).display().to_string()),
             },
             load_state: "loaded".to_owned(),
+            started_at: None,
         }
+    }
+
+    /// Una unidad con fecha de arranque fijada.
+    fn unidad_con_arranque(
+        raiz: &Path,
+        nombre: &str,
+        archivo: &str,
+        estado: ActiveState,
+        started_at: Option<u64>,
+    ) -> UnidadCargada {
+        let mut unidad = unidad(raiz, nombre, archivo, estado);
+        unidad.started_at = started_at;
+        unidad
     }
 
     /// Unidades para cada archivo con el nombre por defecto.
@@ -2769,5 +2994,158 @@ mod tests {
         assert_eq!(build.state, "created");
         assert_eq!(build.used_by.len(), 1);
         assert!(foto.externals.is_empty(), "{:?}", foto.externals);
+    }
+
+    /// La marca pendiente: archivo más nuevo que el arranque marca
+    /// servicio y tarjeta con la discrepancia; sin fecha, desconocido;
+    /// arrancado después del archivo, ninguno.
+    #[test]
+    fn marca_pendiente_por_fecha_de_arranque() {
+        let dir = tempfile::tempdir().expect("temporal");
+        let raiz = dir.path().to_path_buf();
+        std::fs::write(
+            raiz.join("web.container"),
+            "[Container]\nImage=nginx\nLabel=podpot.stack=atareao\n",
+        )
+        .expect("fixture");
+        let inventario = || Inventario {
+            contenedores: vec![contenedor("c1", "systemd-web", "running")],
+            ..Inventario::default()
+        };
+
+        // Arrancó en la época: el archivo es más nuevo.
+        let foto = construir_desde(
+            descubrir(&raiz),
+            Ok(vec![unidad_con_arranque(
+                &raiz,
+                "web.service",
+                "web.container",
+                ActiveState::Active,
+                Some(1),
+            )]),
+            Ok(inventario()),
+            None,
+        );
+        let web = &foto.services[0];
+        assert_eq!(web.pending_change.status, "pending");
+        assert_eq!(
+            web.pending_change.affected_cards,
+            vec!["atareao".to_owned()]
+        );
+        assert!(codigos(&web.discrepancies).contains(&"pending_apply"));
+        assert_eq!(foto.cards[0].pending_change.status, "pending");
+        assert_eq!(web.systemd.started_at, Some(1));
+
+        // Sin fecha de arranque: desconocido honesto, sin discrepancia.
+        let foto = construir_desde(
+            descubrir(&raiz),
+            Ok(vec![unidad(
+                &raiz,
+                "web.service",
+                "web.container",
+                ActiveState::Active,
+            )]),
+            Ok(inventario()),
+            None,
+        );
+        assert_eq!(foto.services[0].pending_change.status, "unknown");
+        assert!(!codigos(&foto.services[0].discrepancies).contains(&"pending_apply"));
+
+        // Arrancó después de guardar el archivo: nada pendiente.
+        let futuro = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("reloj")
+            .as_secs()
+            + 3600;
+        let foto = construir_desde(
+            descubrir(&raiz),
+            Ok(vec![unidad_con_arranque(
+                &raiz,
+                "web.service",
+                "web.container",
+                ActiveState::Active,
+                Some(futuro),
+            )]),
+            Ok(inventario()),
+            None,
+        );
+        assert_eq!(foto.services[0].pending_change.status, "none");
+    }
+
+    /// Un recurso compartido cambiado lista todas las tarjetas
+    /// afectadas, y cada tarjeta hereda la marca.
+    #[test]
+    fn recurso_compartido_lista_tarjetas_afectadas() {
+        let dir = tempfile::tempdir().expect("temporal");
+        let raiz = dir.path().to_path_buf();
+        for (nombre, contenido) in [
+            (
+                "web.container",
+                "[Container]\nImage=nginx\nLabel=podpot.stack=atareao\nVolume=datos.volume:/data\n",
+            ),
+            (
+                "api.container",
+                "[Container]\nImage=api\nLabel=podpot.stack=otra\nVolume=datos.volume:/data\n",
+            ),
+            ("datos.volume", "[Volume]\n"),
+        ] {
+            std::fs::write(raiz.join(nombre), contenido).expect("fixture");
+        }
+        let unidades = vec![
+            unidad_con_arranque(
+                &raiz,
+                "web.service",
+                "web.container",
+                ActiveState::Active,
+                Some(1),
+            ),
+            unidad_con_arranque(
+                &raiz,
+                "api.service",
+                "api.container",
+                ActiveState::Active,
+                Some(1),
+            ),
+            unidad_con_arranque(
+                &raiz,
+                "datos-volume.service",
+                "datos.volume",
+                ActiveState::Active,
+                Some(1),
+            ),
+        ];
+        let inventario = Inventario {
+            contenedores: vec![
+                contenedor("c1", "systemd-web", "running"),
+                contenedor("c2", "systemd-api", "running"),
+            ],
+            volumenes: vec![VolumenReal {
+                nombre: "systemd-datos".to_owned(),
+                ..VolumenReal::default()
+            }],
+            ..Inventario::default()
+        };
+
+        let foto = construir_desde(descubrir(&raiz), Ok(unidades), Ok(inventario), None);
+
+        let datos = foto
+            .resources
+            .iter()
+            .find(|r| r.id == "datos.volume")
+            .expect("recurso");
+        assert!(datos.shared);
+        assert_eq!(datos.pending_change.status, "pending");
+        assert_eq!(
+            datos.pending_change.affected_cards,
+            vec!["atareao".to_owned(), "otra".to_owned()]
+        );
+        assert_eq!(
+            datos.pending_change.affected_services,
+            vec!["api.container".to_owned(), "web.container".to_owned()]
+        );
+        assert!(codigos(&datos.discrepancies).contains(&"pending_apply"));
+        for tarjeta in &foto.cards {
+            assert_eq!(tarjeta.pending_change.status, "pending", "{}", tarjeta.name);
+        }
     }
 }
