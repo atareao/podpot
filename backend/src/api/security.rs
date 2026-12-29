@@ -45,6 +45,15 @@ pub const VALOR_CSRF: &str = "1";
 /// acota lo que una petición puede hacer leer al proceso.
 pub const LIMITE_CUERPO: usize = 1024 * 1024;
 
+/// El cuerpo máximo de una ruta del editor: 6 MiB más 64 KiB.
+///
+/// Es el sobre exacto de un contenido de 1 MiB en JSON en el peor caso
+/// de escape —cada carácter de control viaja como seis bytes— para
+/// que ningún archivo dentro del límite de edición se quede fuera por
+/// la codificación. El límite de contenido de 1 MiB se comprueba tras
+/// deserializar; este solo acota lo que la petición hace leer.
+pub const LIMITE_CUERPO_EDITOR: usize = 6 * 1024 * 1024 + 64 * 1024;
+
 /// La CSP del panel y de la API.
 ///
 /// Ant Design inyecta estilos inline —de ahí `unsafe-inline` solo en
@@ -175,39 +184,51 @@ fn con_cabeceras(mut respuesta: Response, hsts: bool) -> Response {
     respuesta
 }
 
-/// Acota el cuerpo de las peticiones a la API a [`LIMITE_CUERPO`].
+/// Acota el cuerpo de las peticiones a la API.
 ///
 /// Se lee en la capa —y no se deja al extractor— para que el `413`
 /// lleve la envoltura también cuando el cuerpo viene troceado sin
 /// `Content-Length`. Fuera de `/api/v1` no se toca el cuerpo: el panel
-/// no recibe mutaciones.
+/// no recibe mutaciones. Las rutas del editor llevan su límite propio
+/// —[`LIMITE_CUERPO_EDITOR`]— porque un contenido de 1 MiB en JSON no
+/// cabe en el general; el resto sigue en [`LIMITE_CUERPO`]. La
+/// coincidencia es por el prefijo exacto de las rutas del editor, sin
+/// ensanchar el límite a rutas vecinas.
 async fn limitar_cuerpo(request: Request) -> Result<Request, AppError> {
     let ruta = request.uri().path();
     if ruta != "/api/v1" && !ruta.starts_with("/api/v1/") {
         return Ok(request);
     }
 
+    let limite = if ruta == "/api/v1/editor" || ruta.starts_with("/api/v1/editor/") {
+        LIMITE_CUERPO_EDITOR
+    } else {
+        LIMITE_CUERPO
+    };
+
     if let Some(longitud) = request
         .headers()
         .get(header::CONTENT_LENGTH)
         .and_then(|valor| valor.to_str().ok())
         .and_then(|valor| valor.trim().parse::<usize>().ok())
-        && longitud > LIMITE_CUERPO
+        && longitud > limite
     {
-        return Err(cuerpo_demasiado_grande());
+        return Err(cuerpo_demasiado_grande(limite));
     }
 
     let (partes, cuerpo) = request.into_parts();
-    let bytes = axum::body::to_bytes(cuerpo, LIMITE_CUERPO)
+    let bytes = axum::body::to_bytes(cuerpo, limite)
         .await
-        .map_err(|_| cuerpo_demasiado_grande())?;
+        .map_err(|_| cuerpo_demasiado_grande(limite))?;
 
     Ok(Request::from_parts(partes, Body::from(bytes)))
 }
 
-/// El `413` de la casa, con su envoltura.
-fn cuerpo_demasiado_grande() -> AppError {
-    AppError::PayloadTooLarge("el cuerpo de la petición supera 1 MiB".to_owned())
+/// El `413` de la casa, con su envoltura y el límite que se pasó.
+fn cuerpo_demasiado_grande(limite: usize) -> AppError {
+    AppError::PayloadTooLarge(format!(
+        "el cuerpo de la petición supera el límite de {limite} bytes"
+    ))
 }
 
 /// Si el `Host` de la petición está permitido.

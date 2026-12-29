@@ -3,7 +3,8 @@
 //! Dos formas y ninguna más:
 //!
 //! * éxito — `{ "data": <payload> }`
-//! * error — `{ "error": { "code": "<snake_case>", "message": "<texto>" } }`
+//! * error — `{ "error": { "code": "<snake_case>", "message": "<texto>" } }`,
+//!   con un `details` solo cuando el desenlace lo necesita
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -53,6 +54,12 @@ struct ErrorBody {
     /// El texto para una persona. Nunca lleva detalles internos: el `code` es lo
     /// que se interpreta y el mensaje lo que se enseña.
     message: String,
+    /// El detalle estructurado del desenlace, solo cuando lo necesita:
+    /// el contenido actual en un conflicto, la salida del generador
+    /// cuando no valida, la copia cuando la recarga falla tras
+    /// guardar. Sin detalle, la envoltura es código y mensaje.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<serde_json::Value>,
 }
 
 impl ErrorResponse {
@@ -63,6 +70,24 @@ impl ErrorResponse {
             error: ErrorBody {
                 code,
                 message: message.into(),
+                details: None,
+            },
+        }
+    }
+
+    /// Compone la envoltura con detalle estructurado del desenlace.
+    pub fn con_detalle(
+        status: StatusCode,
+        code: &'static str,
+        message: impl Into<String>,
+        details: serde_json::Value,
+    ) -> Self {
+        Self {
+            status,
+            error: ErrorBody {
+                code,
+                message: message.into(),
+                details: Some(details),
             },
         }
     }
@@ -143,6 +168,27 @@ mod tests {
             cuerpo.as_object().expect("el cuerpo es un objeto").len(),
             1,
             "el cuerpo de un error tiene exactamente el campo error: {cuerpo}"
+        );
+    }
+
+    /// Con detalle, el error lleva `details` además de código y
+    /// mensaje; sin detalle no aparece.
+    #[tokio::test]
+    async fn el_error_con_detalle_lleva_details() {
+        let respuesta = ErrorResponse::con_detalle(
+            StatusCode::CONFLICT,
+            "content_conflict",
+            "el archivo cambió en disco",
+            serde_json::json!({"current_content": "lo que hay"}),
+        )
+        .into_response();
+
+        let cuerpo = body_json(respuesta).await;
+        assert_eq!(cuerpo["error"]["details"]["current_content"], "lo que hay");
+        assert_eq!(
+            cuerpo["error"].as_object().expect("objeto").len(),
+            3,
+            "{cuerpo}"
         );
     }
 }

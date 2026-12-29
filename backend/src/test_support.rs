@@ -16,6 +16,8 @@ use tokio::sync::{broadcast, watch};
 use tower::ServiceExt;
 
 use crate::config::Config;
+use crate::editor::generador::ValidadorQuadlet;
+use crate::editor::generador::fake::FakeGenerador;
 use crate::podman::FuenteInventario;
 use crate::podman::fake::FakeInventario;
 use crate::registros::fake::FakeRegistros;
@@ -62,6 +64,12 @@ pub struct Entorno {
     /// donde otra mira. Vive aquí porque soltarlo lo borraría antes de que la
     /// prueba termine.
     _quadlets: tempfile::TempDir,
+    /// El directorio de copias previas de la prueba.
+    ///
+    /// Temporal y propio como el de quadlets: sin él, el defecto de
+    /// copias resolvería contra el estado real del usuario que compila
+    /// y las pruebas escribirían allí.
+    _copias: tempfile::TempDir,
 }
 
 impl Entorno {
@@ -78,6 +86,15 @@ impl Entorno {
     /// El directorio en el que la creación escribe las quadlets.
     pub fn quadlet_dir(&self) -> &std::path::Path {
         &self.state.config.quadlet_dir
+    }
+
+    /// El directorio de copias previas del entorno.
+    pub fn backup_dir(&self) -> &std::path::Path {
+        self.state
+            .config
+            .backup_dir
+            .as_deref()
+            .expect("el entorno de prueba declara copias")
     }
 
     /// El doble del progreso de los trabajos, para que la prueba emita eventos.
@@ -163,6 +180,7 @@ pub async fn entorno_con_modelo(
         &[],
         Arc::new(FakeRegistros::new()),
         inventario,
+        Arc::new(FakeGenerador::valida()),
     )
     .await
 }
@@ -316,6 +334,49 @@ pub async fn entorno_oidc_con_extra(
     montar_con_vars(systemd, None, &vars, Arc::new(FakeRegistros::new())).await
 }
 
+/// Un entorno con el doble del generador que se le inyecte.
+///
+/// Es la puerta del editor: la prueba programa si el generador valida,
+/// rechaza o no está alcanzable, y se queda el doble concreto para
+/// afirmar las llamadas.
+pub async fn entorno_con_editor(generador: Arc<FakeGenerador>) -> Entorno {
+    montar_con_todo(
+        Arc::new(FakeSystemd::demo()),
+        None,
+        &[],
+        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeInventario::new()),
+        generador,
+    )
+    .await
+}
+
+/// Un entorno en modo `oidc` con el doble del generador y variables
+/// extra: la puerta de reauth y de la Quadlet propia en el editor.
+pub async fn entorno_oidc_con_editor(
+    generador: Arc<FakeGenerador>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    let mut vars: Vec<(&str, &str)> = extra.to_vec();
+    vars.extend([
+        ("PODPOT_OIDC_ISSUER_URL", EMISOR_CAIDO),
+        ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+        ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+        ("PODPOT_SECRET", SECRETO),
+        ("PODPOT_ALLOWED_USERS", SUB),
+    ]);
+
+    montar_con_todo(
+        Arc::new(FakeSystemd::demo()),
+        None,
+        &vars,
+        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeInventario::new()),
+        generador,
+    )
+    .await
+}
+
 /// Compone el entorno: configuración, canales y estado, sin base de datos.
 async fn montar(systemd: Arc<dyn SystemdClient>, panel: Option<&std::path::Path>) -> Entorno {
     montar_con_vars(systemd, panel, &[], Arc::new(FakeRegistros::new())).await
@@ -334,6 +395,7 @@ async fn montar_con_vars(
         extra,
         registros,
         Arc::new(FakeInventario::new()),
+        Arc::new(FakeGenerador::valida()),
     )
     .await
 }
@@ -345,10 +407,12 @@ async fn montar_con_todo(
     extra: &[(&str, &str)],
     registros: Arc<FakeRegistros>,
     inventario: Arc<dyn FuenteInventario>,
+    generador: Arc<dyn ValidadorQuadlet>,
 ) -> Entorno {
     // El directorio de quadlets es temporal: la creación **escribe** en
     // él, así que no puede apuntar al del usuario que compila.
     let quadlets = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
+    let copias = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
 
     // Los canales del canal en vivo. El extremo «de escritura» de cada uno se
     // queda aquí: el de avisos no hace falta —el fan-out publica con el que
@@ -362,17 +426,19 @@ async fn montar_con_todo(
 
     Entorno {
         state: AppState::new(
-            config_de_prueba_con_vars(panel, quadlets.path(), extra),
+            config_de_prueba_con_vars(panel, quadlets.path(), copias.path(), extra),
             systemd,
             trabajos.clone(),
             registros.clone(),
             inventario,
+            generador,
             avisos_modelo,
             apagado,
         ),
         trabajos,
         cierre,
         _quadlets: quadlets,
+        _copias: copias,
     }
 }
 
@@ -381,6 +447,7 @@ async fn montar_con_todo(
 pub fn config_de_prueba_con_vars(
     panel: Option<&std::path::Path>,
     quadlets: &std::path::Path,
+    copias: &std::path::Path,
     extra: &[(&str, &str)],
 ) -> Config {
     let panel = panel.map(|ruta| {
@@ -392,12 +459,19 @@ pub fn config_de_prueba_con_vars(
         .to_str()
         .expect("la ruta de quadlets de prueba es UTF-8")
         .to_owned();
+    let copias = copias
+        .to_str()
+        .expect("la ruta de copias de prueba es UTF-8")
+        .to_owned();
 
     Config::from_source(|clave| match clave {
         "BIND_ADDRESS" => Some("127.0.0.1:8080".to_owned()),
         "PODPOT_SYSTEMD" => Some("fake".to_owned()),
         "PODPOT_STATIC_DIR" => panel.clone(),
         "PODPOT_QUADLET_DIR" => Some(quadlets.clone()),
+        // Las copias se declaran al temporal del entorno: sin esto el
+        // defecto resolvería contra el estado real de quien compila.
+        "PODPOT_BACKUP_DIR" => Some(copias.clone()),
         // El socket se declara y no se deja al defecto: una prueba no puede
         // depender de que la máquina que compila tenga `XDG_RUNTIME_DIR`. Nada se
         // conecta a él —la fuente de registros es el doble—, así que la ruta sólo

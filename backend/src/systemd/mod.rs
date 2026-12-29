@@ -610,6 +610,14 @@ pub struct UnidadCargada {
     pub estado: UnitStatus,
     /// El `LoadState` que informa el gestor (`loaded`, `not-found`, …).
     pub load_state: String,
+    /// Cuándo entró en activo, en segundos desde la época, si se conoce.
+    ///
+    /// Sale de `ExecMainStartTimestamp` del gestor, con caída a
+    /// `ActiveEnterTimestamp`. Es lo que permite
+    /// derivar el cambio pendiente de aplicar: archivo más nuevo que
+    /// el arranque de lo que corre. Sin fecha no se inventa: la marca
+    /// se declara desconocida.
+    pub started_at: Option<u64>,
 }
 
 impl UnidadCargada {

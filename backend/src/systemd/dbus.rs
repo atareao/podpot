@@ -45,6 +45,10 @@ const IFACE_MANAGER: &str = "org.freedesktop.systemd1.Manager";
 /// La interfaz de una unidad.
 const IFACE_UNIT: &str = "org.freedesktop.systemd1.Unit";
 
+/// La interfaz de servicio de una unidad: ahí vive cuándo arrancó su
+/// proceso principal.
+const IFACE_SERVICE: &str = "org.freedesktop.systemd1.Service";
+
 /// La interfaz del objeto de un **job**.
 ///
 /// Es donde vive la propiedad [`PROPIEDAD_JOB_TYPE`], que es el único sitio del que
@@ -379,6 +383,31 @@ impl DbusSystemdClient {
             Err(error) => Err(transporte(error)),
         }
     }
+    /// Cuándo arrancó el proceso de la unidad, en segundos, si se
+    /// conoce.
+    ///
+    /// `ExecMainStartTimestamp` es cuándo arrancó el proceso que
+    /// aplica la definición; con `Type=notify` la entrada en activo
+    /// es posterior y un archivo tocado entre ambos instantes
+    /// parecería aplicado sin estarlo. Si vale cero o no se puede
+    /// leer, se cae a `ActiveEnterTimestamp`. Las dos viajan en
+    /// microsegundos desde la época. Leerlas es de mejor esfuerzo: si
+    /// el gestor no las da, la fecha queda desconocida y la marca de
+    /// cambio pendiente se declara desconocida, sin tumbar la capa
+    /// entera por una propiedad.
+    async fn arranque(&self, unit: &UnitName) -> Option<u64> {
+        if let Ok(proxy) =
+            Proxy::new(&self.conexion, DESTINO, unit.object_path(), IFACE_SERVICE).await
+            && let Ok(microsegundos) = proxy.get_property::<u64>("ExecMainStartTimestamp").await
+            && microsegundos > 0
+        {
+            return Some(microsegundos / 1_000_000);
+        }
+
+        let proxy = self.unidad(unit).await.ok()?;
+        let microsegundos: u64 = proxy.get_property("ActiveEnterTimestamp").await.ok()?;
+        (microsegundos > 0).then_some(microsegundos / 1_000_000)
+    }
 }
 
 #[async_trait]
@@ -436,7 +465,12 @@ impl SystemdClient for DbusSystemdClient {
                 continue;
             }
 
-            unidades.push(UnidadCargada { estado, load_state });
+            let started_at = self.arranque(&name).await;
+            unidades.push(UnidadCargada {
+                estado,
+                load_state,
+                started_at,
+            });
         }
 
         unidades.sort_by(|izquierda, derecha| izquierda.estado.name.cmp(&derecha.estado.name));

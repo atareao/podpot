@@ -11,6 +11,7 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, watch};
 
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
+use podpot::editor::generador::GeneradorQuadlet;
 use podpot::podman::cliente::PodmanInventario;
 use podpot::registros::podman::PodmanRegistros;
 use podpot::state::{AppState, CAPACIDAD_DE_EVENTOS};
@@ -73,6 +74,15 @@ async fn main() -> ExitCode {
     // son dos puertos con ciclos de vida distintos —stream frente a
     // foto— y un socket ausente degrada la capa, no el arranque.
     let inventario = Arc::new(PodmanInventario::new(config.podman_socket.clone()));
+    // El generador que valida al guardar: la ruta declarada o la
+    // búsqueda de rutas conocidas. Sin generador alcanzable no hay
+    // rama de error de arranque —abrir y leer sigue funcionando—:
+    // guardar se bloquea con el motivo cuando se intente.
+    let generador = Arc::new(GeneradorQuadlet::new(
+        config.quadlet_generator.clone(),
+        config.home_dir.clone(),
+        config.runtime_dir.clone(),
+    ));
 
     // 6. Los canales del canal en vivo. Sus extremos «de escritura» se quedan
     //    aquí: el de avisos lo comparte el estado —el fan-out publica por él—
@@ -87,6 +97,7 @@ async fn main() -> ExitCode {
         trabajos,
         registros,
         inventario,
+        generador,
         avisos_modelo,
         apagado,
     );

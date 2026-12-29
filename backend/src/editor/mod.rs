@@ -1,0 +1,903 @@
+//! El guardado seguro de Quadlets como texto entero.
+//!
+//! El pipeline que la fase 2 pone debajo del editor: abrir devuelve
+//! el texto con su huella, guardar valida con el generador en
+//! contexto antes de tocar el archivo, copia la versión anterior
+//! fuera de la raíz, bloquea el conflicto en disco enseñando lo que
+//! hay, escribe atómicamente y recarga sin reiniciar. Restaurar una
+//! copia pasa por el mismo camino.
+//!
+//! La API tipada con su guarda canónica convive un PR más hasta que
+//! el panel tenga editor; ningún cliente nuevo nace sobre ella.
+
+pub mod copias;
+pub mod generador;
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+use crate::quadlet::{Quadlet, QuadletError, store};
+use crate::systemd::{SystemdClient, SystemdError};
+use copias::CopiaInfo;
+use generador::{EstadoGenerador, ValidadorQuadlet};
+
+/// El límite de edición: 1 MiB de contenido.
+pub const LIMITE_EDICION: u64 = 1024 * 1024;
+
+/// La huella de un contenido en disco: tamaño, fecha y resumen.
+///
+/// El conflicto se juzga por tamaño y resumen: el mismo contenido
+/// reescrito no es conflicto y un cambio con la misma fecha sí lo es.
+/// La fecha viaja para enseñarla, no para juzgar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Huella {
+    /// El tamaño en bytes.
+    pub size: u64,
+    /// La fecha de modificación en segundos, si se conoce.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub modified_at: Option<u64>,
+    /// El resumen del contenido en hexadecimal.
+    pub digest: String,
+}
+
+impl Huella {
+    /// La huella de un contenido con su fecha si se conoce.
+    pub fn de(contenido: &str, modificado: Option<SystemTime>) -> Self {
+        Self {
+            size: contenido.len() as u64,
+            modified_at: modificado
+                .and_then(|fecha| fecha.duration_since(SystemTime::UNIX_EPOCH).ok())
+                .map(|duracion| duracion.as_secs()),
+            digest: resumen(contenido.as_bytes()),
+        }
+    }
+
+    /// Si dos huellas dicen el mismo contenido.
+    pub fn coincide_con(&self, otra: &Huella) -> bool {
+        self.size == otra.size && self.digest == otra.digest
+    }
+}
+
+/// El resumen de un contenido: FNV-1a de 128 bits en hexadecimal.
+///
+/// Determinista entre arranques y suficiente para detectar el cambio
+/// ajeno accidental, que es el conflicto que se caza. No es una firma
+/// y no se presenta como tal.
+pub fn resumen(bytes: &[u8]) -> String {
+    const BASE: u128 = 144_066_263_297_769_815_596_495_629_667_062_367_629;
+    const PRIMO: u128 = 309_485_009_821_345_068_724_781_371;
+
+    let mut valor = BASE;
+    for byte in bytes {
+        valor ^= u128::from(*byte);
+        valor = valor.wrapping_mul(PRIMO);
+    }
+    format!("{valor:032x}")
+}
+
+/// Todo lo que puede pasar en el pipeline de guardado seguro.
+#[derive(Debug, thiserror::Error)]
+pub enum EditorError {
+    /// La identidad gobernada o la escritura de la casa falló.
+    #[error(transparent)]
+    Quadlet(#[from] QuadletError),
+
+    /// El archivo cambió en disco desde que se abrió.
+    #[error("el archivo cambió en disco desde que se abrió")]
+    Conflicto {
+        /// El contenido actual en disco, para enseñar la diferencia.
+        actual: String,
+        /// La huella actual, para reintentar sobre ella.
+        huella: Box<Huella>,
+    },
+
+    /// El generador rechazó el candidato.
+    #[error("el generador Quadlet rechazó el contenido")]
+    NoValida {
+        /// La salida recortada del generador.
+        salida: String,
+    },
+
+    /// No hay generador que juzgue: no se guarda.
+    #[error("{motivo}")]
+    GeneradorNoAlcanzable {
+        /// Por qué no está alcanzable y qué montar.
+        motivo: String,
+        /// La ruta declarada que falta, si se declaró.
+        ruta: Option<PathBuf>,
+        /// Las rutas buscadas.
+        buscadas: Vec<PathBuf>,
+    },
+
+    /// Sin copia previa posible no hay guardado.
+    #[error("{motivo}")]
+    CopiaImposible {
+        /// Por qué no se pudo copiar.
+        motivo: String,
+    },
+
+    /// La recarga falló con el archivo ya guardado.
+    #[error("el archivo quedó guardado pero la recarga de systemd falló: {causa}")]
+    RecargaFallida {
+        /// La copia previa para restaurar, si la hubo.
+        copia: Option<String>,
+        /// La huella del contenido ya guardado.
+        huella: Box<Huella>,
+        /// El fallo de systemd.
+        #[source]
+        causa: Box<SystemdError>,
+    },
+
+    /// El contenido no cabe en el límite de edición.
+    #[error("el contenido ocupa {tamano} bytes y el límite de edición es {limite}")]
+    ContenidoDemasiadoGrande {
+        /// El tamaño que no cabe.
+        tamano: u64,
+        /// El límite de edición.
+        limite: u64,
+    },
+
+    /// Lo que hay en la raíz no es un archivo regular gobernable.
+    #[error("{file_name} no es un archivo regular en la raíz de Quadlets")]
+    NoEsArchivoRegular {
+        /// El nombre pedido.
+        file_name: String,
+    },
+
+    /// El archivo no es texto UTF-8.
+    #[error("{file_name} no es texto UTF-8")]
+    NoUtf8 {
+        /// El nombre pedido.
+        file_name: String,
+    },
+
+    /// La copia pedida no existe o no es de este archivo.
+    #[error("la copia previa no existe para este archivo")]
+    CopiaNoEncontrada,
+
+    /// La copia existe pero no se puede restaurar como texto.
+    #[error("{motivo}")]
+    CopiaInvalida {
+        /// Por qué la copia no vale.
+        motivo: String,
+    },
+}
+
+/// Un Quadlet abierto para editar.
+#[derive(Debug, Clone, Serialize)]
+pub struct Abierto {
+    /// El nombre del archivo.
+    pub file_name: String,
+    /// El tipo gobernado.
+    pub kind: String,
+    /// El texto entero del archivo.
+    pub content: String,
+    /// Su huella en disco.
+    pub fingerprint: Huella,
+    /// Sus copias previas, la más nueva primero.
+    pub backups: Vec<CopiaInfo>,
+    /// El estado del generador.
+    pub generator: EstadoGenerador,
+}
+
+/// El resultado de un guardado que llegó a término.
+#[derive(Debug, Clone, Serialize)]
+pub struct Guardado {
+    /// El nombre del archivo.
+    pub file_name: String,
+    /// La huella del contenido guardado.
+    pub fingerprint: Huella,
+    /// La copia previa creada, si hubo cambio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_id: Option<String>,
+    /// Si se pidió la recarga de systemd.
+    pub reloaded: bool,
+    /// Si el contenido ya era el que había: ni copia ni recarga.
+    pub unchanged: bool,
+}
+
+/// El pipeline con sus piezas: raíz, copias, generador y systemd.
+pub struct GuardadoSeguro<'a> {
+    raiz: &'a Path,
+    copias: Option<&'a Path>,
+    generador: &'a dyn ValidadorQuadlet,
+    systemd: &'a dyn SystemdClient,
+}
+
+impl<'a> GuardadoSeguro<'a> {
+    /// Compone el pipeline desde el estado de la aplicación.
+    pub fn new(
+        raiz: &'a Path,
+        copias: Option<&'a Path>,
+        generador: &'a dyn ValidadorQuadlet,
+        systemd: &'a dyn SystemdClient,
+    ) -> Self {
+        Self {
+            raiz,
+            copias,
+            generador,
+            systemd,
+        }
+    }
+
+    /// Abre un Quadlet descubierto: texto, huella, copias y estado
+    /// del generador.
+    ///
+    /// Un archivo con contenido inválido para el modelo se abre
+    /// igual, que es el que más necesita arreglo. Lo que no se abre
+    /// es lo que no es identidad gobernada, enlace, directorio, no
+    /// UTF-8 o mayor que el límite de edición, cada uno con su
+    /// código.
+    pub async fn abrir(&self, file_name: &str) -> Result<Abierto, EditorError> {
+        let quadlet = Quadlet::from_file_name(file_name)?;
+        let (contenido, huella) = self.leer_actual(file_name).await?;
+        let copias = match self.copias {
+            Some(dir) => copias::listar(dir, &self.raiz.join(file_name))
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(
+                        error = %error,
+                        "no se pudieron listar las copias previas al abrir"
+                    );
+                    Vec::new()
+                }),
+            None => Vec::new(),
+        };
+
+        Ok(Abierto {
+            file_name: file_name.to_owned(),
+            kind: quadlet.kind.extension().to_owned(),
+            content: contenido,
+            fingerprint: huella,
+            backups: copias,
+            generator: self.generador.estado(),
+        })
+    }
+
+    /// Las copias previas de un archivo, la más nueva primero.
+    pub async fn listar_copias(&self, file_name: &str) -> Result<Vec<CopiaInfo>, EditorError> {
+        Quadlet::from_file_name(file_name)?;
+        match self.copias {
+            Some(dir) => copias::listar(dir, &self.raiz.join(file_name)).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Guarda un contenido sobre un archivo que existe.
+    ///
+    /// El orden es el contrato: huella contra disco, validación en
+    /// contexto, huella otra vez, copia previa, huella antes del
+    /// rename, atómico con permisos conservados, recarga sin
+    /// reiniciar y poda. Guardar el mismo contenido es un
+    /// sin-cambios dicho como tal.
+    pub async fn guardar(
+        &self,
+        file_name: &str,
+        contenido: &str,
+        base: &Huella,
+        actor: &str,
+    ) -> Result<Guardado, EditorError> {
+        Quadlet::from_file_name(file_name)?;
+        comprobar_tamano(contenido.len() as u64)?;
+
+        let (actual, huella_actual) = self.leer_actual(file_name).await?;
+        if !base.coincide_con(&huella_actual) {
+            return Err(EditorError::Conflicto {
+                actual,
+                huella: Box::new(huella_actual),
+            });
+        }
+        if contenido == actual {
+            return Ok(Guardado {
+                file_name: file_name.to_owned(),
+                fingerprint: huella_actual,
+                backup_id: None,
+                reloaded: false,
+                unchanged: true,
+            });
+        }
+
+        self.generador
+            .validar(self.raiz, file_name, contenido)
+            .await?;
+
+        let (actual, huella_actual) = self.leer_actual(file_name).await?;
+        if !base.coincide_con(&huella_actual) {
+            return Err(EditorError::Conflicto {
+                actual,
+                huella: Box::new(huella_actual),
+            });
+        }
+
+        let dir_copias = self.dir_copias()?;
+        let copia = copias::crear(
+            dir_copias,
+            &self.raiz.join(file_name),
+            file_name,
+            &actual,
+            &huella_actual,
+            actor,
+        )
+        .await?;
+
+        let (actual, huella_actual) = self.leer_actual(file_name).await?;
+        if !base.coincide_con(&huella_actual) {
+            return Err(EditorError::Conflicto {
+                actual,
+                huella: Box::new(huella_actual),
+            });
+        }
+
+        store::reescribir(self.raiz, file_name, contenido).await?;
+        let huella = self.huella_tras_guardar(file_name, contenido).await;
+
+        if let Err(error) = copias::podar(dir_copias, &self.raiz.join(file_name), &copia.id).await {
+            tracing::warn!(
+                error = %error,
+                "no se pudieron podar las copias previas tras guardar"
+            );
+        }
+
+        self.recargar(file_name, huella, Some(copia.id)).await
+    }
+
+    /// Crea un archivo nuevo por el pipeline, sin pisar.
+    ///
+    /// Valida en contexto y escribe con nacimiento cerrado; no hay
+    /// versión anterior que copiar, así que no exige directorio de
+    /// copias. Sin generador alcanzable también se bloquea. En este
+    /// PR no tiene ruta HTTP: llega con la creación que termina en
+    /// editor.
+    pub async fn crear(&self, file_name: &str, contenido: &str) -> Result<Guardado, EditorError> {
+        Quadlet::from_file_name(file_name)?;
+        comprobar_tamano(contenido.len() as u64)?;
+
+        if store::existe(self.raiz, file_name).await? {
+            return Err(QuadletError::Duplicate {
+                file_name: file_name.to_owned(),
+            }
+            .into());
+        }
+
+        self.generador
+            .validar(self.raiz, file_name, contenido)
+            .await?;
+
+        store::escribir(self.raiz, file_name, contenido).await?;
+        let huella = self.huella_tras_guardar(file_name, contenido).await;
+
+        self.recargar(file_name, huella, None).await
+    }
+
+    /// Restaura una copia previa por el mismo pipeline que guardar.
+    pub async fn restaurar(
+        &self,
+        file_name: &str,
+        copia_id: &str,
+        base: &Huella,
+        actor: &str,
+    ) -> Result<Guardado, EditorError> {
+        Quadlet::from_file_name(file_name)?;
+        let dir_copias = self.dir_copias()?;
+        let (contenido, _copia) =
+            copias::leer(dir_copias, copia_id, &self.raiz.join(file_name)).await?;
+
+        self.guardar(file_name, &contenido, base, actor).await
+    }
+
+    /// El directorio de copias utilizable, o el bloqueo con motivo.
+    ///
+    /// Sin resolver no hay guardado, y dentro de la raíz tampoco: la
+    /// copia se descubriría como Quadlet o como archivo suelto. La
+    /// configuración ya lo comprueba léxicamente; aquí se vuelve a
+    /// comprobar contra el disco por si un enlace lo mete dentro.
+    fn dir_copias(&self) -> Result<&Path, EditorError> {
+        let Some(dir) = self.copias else {
+            return Err(EditorError::CopiaImposible {
+                motivo: "sin directorio de copias resuelto no se guarda: declarar \
+                         PODPOT_BACKUP_DIR o dar un HOME al despliegue"
+                    .to_owned(),
+            });
+        };
+
+        if dentro_de(dir, self.raiz) {
+            return Err(EditorError::CopiaImposible {
+                motivo: "el directorio de copias está dentro de la raíz de Quadlets: \
+                         las copias tienen que vivir fuera"
+                    .to_owned(),
+            });
+        }
+
+        Ok(dir)
+    }
+
+    /// Pide la recarga y compone el resultado, o el error que dice
+    /// que el archivo quedó guardado.
+    async fn recargar(
+        &self,
+        file_name: &str,
+        huella: Huella,
+        copia: Option<String>,
+    ) -> Result<Guardado, EditorError> {
+        match self.systemd.reload().await {
+            Ok(()) => Ok(Guardado {
+                file_name: file_name.to_owned(),
+                fingerprint: huella,
+                backup_id: copia,
+                reloaded: true,
+                unchanged: false,
+            }),
+            Err(causa) => Err(EditorError::RecargaFallida {
+                copia,
+                huella: Box::new(huella),
+                causa: Box::new(causa),
+            }),
+        }
+    }
+
+    /// La huella tras guardar, releyendo la fecha del disco.
+    async fn huella_tras_guardar(&self, file_name: &str, contenido: &str) -> Huella {
+        let modificado = tokio::fs::symlink_metadata(self.raiz.join(file_name))
+            .await
+            .ok()
+            .and_then(|metadatos| metadatos.modified().ok());
+        Huella::de(contenido, modificado)
+    }
+
+    /// Lee el archivo actual con su huella, sin seguir enlaces.
+    async fn leer_actual(&self, file_name: &str) -> Result<(String, Huella), EditorError> {
+        let ruta = self.raiz.join(file_name);
+        let metadatos = tokio::fs::symlink_metadata(&ruta).await.map_err(|causa| {
+            if causa.kind() == std::io::ErrorKind::NotFound {
+                EditorError::from(QuadletError::NotFound {
+                    file_name: file_name.to_owned(),
+                })
+            } else {
+                EditorError::from(QuadletError::ReadFailed {
+                    file_name: file_name.to_owned(),
+                    causa,
+                })
+            }
+        })?;
+
+        if !metadatos.is_file() {
+            return Err(EditorError::NoEsArchivoRegular {
+                file_name: file_name.to_owned(),
+            });
+        }
+        comprobar_tamano(metadatos.len())?;
+
+        let bytes = tokio::fs::read(&ruta).await.map_err(|causa| {
+            EditorError::from(QuadletError::ReadFailed {
+                file_name: file_name.to_owned(),
+                causa,
+            })
+        })?;
+        comprobar_tamano(bytes.len() as u64)?;
+
+        let contenido = String::from_utf8(bytes).map_err(|_| EditorError::NoUtf8 {
+            file_name: file_name.to_owned(),
+        })?;
+        let huella = Huella::de(&contenido, metadatos.modified().ok());
+
+        Ok((contenido, huella))
+    }
+}
+
+/// El contenido cabe en el límite de edición, o su error con cifras.
+fn comprobar_tamano(tamano: u64) -> Result<(), EditorError> {
+    if tamano > LIMITE_EDICION {
+        return Err(EditorError::ContenidoDemasiadoGrande {
+            tamano,
+            limite: LIMITE_EDICION,
+        });
+    }
+    Ok(())
+}
+
+/// Si una ruta está dentro de otra, léxicamente y contra el disco.
+///
+/// Las dos rutas son absolutas por configuración; cuando las dos
+/// existen se comparan canonicalizadas, que es lo que caza el enlace
+/// que mete las copias dentro de la raíz.
+fn dentro_de(ruta: &Path, raiz: &Path) -> bool {
+    if ruta == raiz || ruta.starts_with(raiz) {
+        return true;
+    }
+    match (ruta.canonicalize(), raiz.canonicalize()) {
+        (Ok(ruta), Ok(raiz)) => ruta == raiz || ruta.starts_with(&raiz),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use super::generador::fake::FakeGenerador;
+    use super::{EditorError, GuardadoSeguro, Huella, resumen};
+    use crate::systemd::fake::FakeSystemd;
+
+    const WEB: &str = "[Container]\nImage=docker.io/library/nginx:1.27\nLabel=podpot.stack=web\n";
+    const WEB_NUEVA: &str =
+        "[Container]\nImage=docker.io/library/nginx:1.28\nLabel=podpot.stack=web\n";
+
+    /// Un entorno de pipeline con raíz, copias y dobles.
+    struct Entorno {
+        _dir: tempfile::TempDir,
+        raiz: PathBuf,
+        copias: PathBuf,
+        generador: Arc<FakeGenerador>,
+        systemd: Arc<FakeSystemd>,
+    }
+
+    impl Entorno {
+        fn con_generador(generador: FakeGenerador) -> Self {
+            let dir = tempfile::tempdir().expect("temporal");
+            let raiz = dir.path().join("quadlets");
+            std::fs::create_dir(&raiz).expect("raíz");
+            std::fs::write(raiz.join("web.container"), WEB).expect("web");
+            std::fs::write(raiz.join("web-data.volume"), "[Volume]\n").expect("volumen vecino");
+
+            Self {
+                copias: dir.path().join("copias"),
+                raiz,
+                _dir: dir,
+                generador: Arc::new(generador),
+                systemd: Arc::new(FakeSystemd::demo()),
+            }
+        }
+
+        fn pipeline(&self) -> GuardadoSeguro<'_> {
+            GuardadoSeguro::new(
+                &self.raiz,
+                Some(&self.copias),
+                self.generador.as_ref(),
+                self.systemd.as_ref(),
+            )
+        }
+
+        fn contenido(&self, file_name: &str) -> String {
+            std::fs::read_to_string(self.raiz.join(file_name)).expect("leer")
+        }
+    }
+
+    /// El resumen es determinista y distingue contenidos.
+    #[test]
+    fn el_resumen_es_determinista() {
+        assert_eq!(resumen(b""), "6c62272e07bb014262b821756295c58d");
+        assert_eq!(resumen(WEB.as_bytes()), resumen(WEB.as_bytes()));
+        assert_ne!(resumen(WEB.as_bytes()), resumen(WEB_NUEVA.as_bytes()));
+    }
+
+    /// Candidato válido: guarda, copia, recarga y no reinicia.
+    #[tokio::test]
+    async fn valido_guarda_copia_recarga_y_no_reinicia() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        let abierto = entorno
+            .pipeline()
+            .abrir("web.container")
+            .await
+            .expect("abrir");
+        assert_eq!(abierto.content, WEB);
+        assert!(abierto.generator.available);
+
+        let guardado = entorno
+            .pipeline()
+            .guardar(
+                "web.container",
+                WEB_NUEVA,
+                &abierto.fingerprint,
+                "usuario-1",
+            )
+            .await
+            .expect("guardar");
+
+        assert!(guardado.reloaded);
+        assert!(!guardado.unchanged);
+        assert!(guardado.backup_id.is_some());
+        assert_eq!(entorno.contenido("web.container"), WEB_NUEVA);
+        assert_eq!(entorno.systemd.recargas(), 1);
+        assert!(
+            entorno.systemd.acciones_ejecutadas().is_empty(),
+            "guardar no reinicia nada"
+        );
+        assert_eq!(entorno.generador.llamadas(), 1);
+        // La validación es en contexto: el vecino estaba en la raíz.
+        assert_eq!(
+            entorno.generador.contextos()[0],
+            vec!["web-data.volume", "web.container"]
+        );
+
+        let copias = entorno
+            .pipeline()
+            .listar_copias("web.container")
+            .await
+            .expect("copias");
+        assert_eq!(copias.len(), 1);
+        assert_eq!(copias[0].actor, "usuario-1");
+    }
+
+    /// Candidato rechazado: ni archivo, ni copia, ni recarga, y la
+    /// salida del generador viaja.
+    #[tokio::test]
+    async fn rechazado_no_toca_nada_y_ensena_la_salida() {
+        let entorno = Entorno::con_generador(FakeGenerador::rechaza("error: clave inventada"));
+        let abierto = entorno
+            .pipeline()
+            .abrir("web.container")
+            .await
+            .expect("abrir");
+
+        let error = entorno
+            .pipeline()
+            .guardar(
+                "web.container",
+                WEB_NUEVA,
+                &abierto.fingerprint,
+                "usuario-1",
+            )
+            .await
+            .expect_err("el generador rechaza");
+
+        match error {
+            EditorError::NoValida { salida } => assert_eq!(salida, "error: clave inventada"),
+            otro => panic!("error inesperado: {otro}"),
+        }
+        assert_eq!(entorno.contenido("web.container"), WEB);
+        assert_eq!(entorno.systemd.recargas(), 0);
+        assert!(
+            entorno
+                .pipeline()
+                .listar_copias("web.container")
+                .await
+                .expect("copias")
+                .is_empty()
+        );
+    }
+
+    /// Sin generador: abrir sí; guardar, crear y restaurar no, sin
+    /// tocar el disco.
+    #[tokio::test]
+    async fn sin_generador_abrir_si_y_guardar_no() {
+        let entorno = Entorno::con_generador(FakeGenerador::no_alcanzable());
+        let abierto = entorno
+            .pipeline()
+            .abrir("web.container")
+            .await
+            .expect("abrir");
+        assert!(!abierto.generator.available);
+        assert!(!abierto.generator.searched_paths.is_empty());
+
+        let error = entorno
+            .pipeline()
+            .guardar(
+                "web.container",
+                WEB_NUEVA,
+                &abierto.fingerprint,
+                "usuario-1",
+            )
+            .await
+            .expect_err("sin generador no se guarda");
+        assert!(matches!(error, EditorError::GeneradorNoAlcanzable { .. }));
+        assert_eq!(entorno.contenido("web.container"), WEB);
+
+        let error = entorno
+            .pipeline()
+            .crear("nuevo.container", WEB)
+            .await
+            .expect_err("sin generador no se crea");
+        assert!(matches!(error, EditorError::GeneradorNoAlcanzable { .. }));
+        assert!(!entorno.raiz.join("nuevo.container").exists());
+        assert_eq!(entorno.systemd.recargas(), 0);
+    }
+
+    /// Huella vieja: conflicto con el contenido actual y sin tocar.
+    #[tokio::test]
+    async fn conflicto_con_huella_vieja() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        let abierto = entorno
+            .pipeline()
+            .abrir("web.container")
+            .await
+            .expect("abrir");
+        // Alguien guarda por fuera mientras el editor estaba abierto.
+        std::fs::write(entorno.raiz.join("web.container"), WEB_NUEVA).expect("cambio ajeno");
+
+        let error = entorno
+            .pipeline()
+            .guardar("web.container", WEB, &abierto.fingerprint, "usuario-1")
+            .await
+            .expect_err("conflicto");
+
+        match error {
+            EditorError::Conflicto { actual, huella } => {
+                assert_eq!(actual, WEB_NUEVA);
+                assert!(huella.coincide_con(&Huella::de(WEB_NUEVA, None)));
+            }
+            otro => panic!("error inesperado: {otro}"),
+        }
+        assert_eq!(entorno.contenido("web.container"), WEB_NUEVA);
+        assert_eq!(entorno.generador.llamadas(), 0);
+    }
+
+    /// El mismo contenido reescrito no es conflicto, y guardar lo
+    /// mismo se dice sin-cambios sin copia ni recarga.
+    #[tokio::test]
+    async fn mismo_contenido_no_es_conflicto_ni_cambio() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        let abierto = entorno
+            .pipeline()
+            .abrir("web.container")
+            .await
+            .expect("abrir");
+        std::fs::write(entorno.raiz.join("web.container"), WEB).expect("reescritura");
+
+        let guardado = entorno
+            .pipeline()
+            .guardar("web.container", WEB, &abierto.fingerprint, "usuario-1")
+            .await
+            .expect("sin cambios");
+
+        assert!(guardado.unchanged);
+        assert!(!guardado.reloaded);
+        assert_eq!(entorno.systemd.recargas(), 0);
+        assert_eq!(entorno.generador.llamadas(), 0);
+    }
+
+    /// Restaurar vuelve el contenido, copia lo sustituido, valida y
+    /// recarga; con huella vieja es conflicto.
+    #[tokio::test]
+    async fn restaurar_pasa_por_el_pipeline() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        let abierto = entorno
+            .pipeline()
+            .abrir("web.container")
+            .await
+            .expect("abrir");
+        let guardado = entorno
+            .pipeline()
+            .guardar(
+                "web.container",
+                WEB_NUEVA,
+                &abierto.fingerprint,
+                "usuario-1",
+            )
+            .await
+            .expect("guardar");
+        let copia = guardado.backup_id.expect("copia");
+
+        // Con la huella de antes del guardado, restaurar es conflicto.
+        let error = entorno
+            .pipeline()
+            .restaurar("web.container", &copia, &abierto.fingerprint, "usuario-1")
+            .await
+            .expect_err("conflicto al restaurar");
+        assert!(matches!(error, EditorError::Conflicto { .. }));
+
+        let restaurado = entorno
+            .pipeline()
+            .restaurar("web.container", &copia, &guardado.fingerprint, "usuario-1")
+            .await
+            .expect("restaurar");
+
+        assert!(restaurado.reloaded);
+        assert_eq!(entorno.contenido("web.container"), WEB);
+        assert_eq!(entorno.systemd.recargas(), 2);
+        // Lo sustituido también quedó copiado: hay dos copias.
+        assert_eq!(
+            entorno
+                .pipeline()
+                .listar_copias("web.container")
+                .await
+                .expect("copias")
+                .len(),
+            2
+        );
+    }
+
+    /// Sin directorio de copias escribible, guardar se bloquea.
+    #[tokio::test]
+    async fn sin_copia_posible_no_se_guarda() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        let abierto = entorno
+            .pipeline()
+            .abrir("web.container")
+            .await
+            .expect("abrir");
+
+        // Un archivo donde debería ir el directorio de copias.
+        let bloqueo = entorno.raiz.parent().expect("padre").join("bloqueo");
+        std::fs::write(&bloqueo, "no soy un directorio").expect("bloqueo");
+        let pipeline = GuardadoSeguro::new(
+            &entorno.raiz,
+            Some(&bloqueo),
+            entorno.generador.as_ref(),
+            entorno.systemd.as_ref(),
+        );
+
+        let error = pipeline
+            .guardar(
+                "web.container",
+                WEB_NUEVA,
+                &abierto.fingerprint,
+                "usuario-1",
+            )
+            .await
+            .expect_err("sin copia no hay guardado");
+        assert!(matches!(error, EditorError::CopiaImposible { .. }));
+        assert_eq!(entorno.contenido("web.container"), WEB);
+        assert_eq!(entorno.systemd.recargas(), 0);
+    }
+
+    /// Recarga fallida tras guardar: el archivo se queda, el error lo
+    /// dice y la copia queda listada.
+    #[tokio::test]
+    async fn recarga_fallida_deja_archivo_y_copia() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        entorno.systemd.fallar_recarga();
+        let abierto = entorno
+            .pipeline()
+            .abrir("web.container")
+            .await
+            .expect("abrir");
+
+        let error = entorno
+            .pipeline()
+            .guardar(
+                "web.container",
+                WEB_NUEVA,
+                &abierto.fingerprint,
+                "usuario-1",
+            )
+            .await
+            .expect_err("la recarga falla");
+
+        match error {
+            EditorError::RecargaFallida { copia, huella, .. } => {
+                assert!(copia.is_some());
+                assert!(huella.coincide_con(&Huella::de(WEB_NUEVA, None)));
+            }
+            otro => panic!("error inesperado: {otro}"),
+        }
+        assert_eq!(entorno.contenido("web.container"), WEB_NUEVA);
+        assert_eq!(
+            entorno
+                .pipeline()
+                .listar_copias("web.container")
+                .await
+                .expect("copias")
+                .len(),
+            1
+        );
+    }
+
+    /// Crear por el pipeline valida, no pisa y recarga.
+    #[tokio::test]
+    async fn crear_valida_y_no_pisa() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+
+        let creado = entorno
+            .pipeline()
+            .crear("nuevo.container", WEB)
+            .await
+            .expect("crear");
+        assert!(creado.reloaded);
+        assert_eq!(entorno.contenido("nuevo.container"), WEB);
+
+        let error = entorno
+            .pipeline()
+            .crear("nuevo.container", WEB_NUEVA)
+            .await
+            .expect_err("no se pisa");
+        assert!(matches!(
+            error,
+            EditorError::Quadlet(crate::quadlet::QuadletError::Duplicate { .. })
+        ));
+        assert_eq!(entorno.contenido("nuevo.container"), WEB);
+    }
+}

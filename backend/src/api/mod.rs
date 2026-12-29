@@ -9,6 +9,7 @@
 //! cliente—. Sin panel, lo que no es de la API es un `404` con la envoltura.
 
 pub mod auth;
+pub mod editor;
 pub mod health;
 pub mod jobs;
 pub mod logs;
@@ -102,7 +103,9 @@ pub fn router(state: AppState) -> Router {
     // acordarse.
     let lecturas = Router::new()
         .route("/model", get(modelo::instantanea))
-        .route("/quadlets/{name}", get(quadlets::leer));
+        .route("/quadlets/{name}", get(quadlets::leer))
+        .route("/editor/quadlets/{file}/content", get(editor::abrir))
+        .route("/editor/quadlets/{file}/backups", get(editor::copias));
 
     // Los canales en vivo: el del modelo, el de trabajos y el de logs
     // por archivo. El SSE queda protegido por el mismo *gate* que el
@@ -127,6 +130,11 @@ pub fn router(state: AppState) -> Router {
             "/quadlets/{name}",
             axum::routing::patch(quadlets::editar).delete(quadlets::borrar),
         )
+        .route(
+            "/editor/quadlets/{file}/content",
+            axum::routing::put(editor::guardar),
+        )
+        .route("/editor/quadlets/{file}/restore", post(editor::restaurar))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             security::mutacion_o_sse,
