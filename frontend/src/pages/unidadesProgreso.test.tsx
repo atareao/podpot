@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { modeloDesdeUnidades, progresoDeJob, unidad } from '../../tests/fixtures'
 import { obtenerModelo } from '../api/modelo'
+import type { QuadletUnit } from '../types/api'
 import Unidades from './unidades'
 
 // La capa de red se dobla entera: esta prueba solo ejercita el canal de trabajos.
