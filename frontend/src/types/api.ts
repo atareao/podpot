@@ -63,7 +63,7 @@ export type TipoDeQuadlet = 'container' | 'volume' | 'network' | 'image' | 'buil
 
 /**
  * Definición leída de una quadlet (`GET /api/v1/quadlets/{name}`),
- * espejo **plano** de `QuadletDraft` (`backend/src/quadlet/mod.rs`)
+ * espejo **plano** de `DefinicionLeida` (`backend/src/quadlet/mod.rs`)
  * para la ficha de inspección.
  *
  * Es solo lectura: crear y editar son texto entero por la API de

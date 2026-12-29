@@ -66,15 +66,20 @@ What podpot is today:
   step-up reauthentication. Logs come from the Podman API, by file
   name, and live state over SSE.
 
-What podpot is **not** yet: Down, Build or Update per card,
-journald logs, usage graphs, terminal, reference-safe cleanup
-—externals have no exit until then— or governed native auto-update
-(`AutoUpdate=` is shown, not governed). Phase 0 (security and
-publishing) and phase 1 (the new model) are closed in `development`
-and phase 2 is in progress; see `plans/PLAN-033-ARCHIVED.md` and
-`plans/PLAN-034.md`. None of this authorises a release: the example
-Quadlet still has to be proven on a real machine, lightness measured
-there, and a release approved expressly.
+What podpot is **not** yet, each with its phase: Down, Build or
+Update per card and journald logs (phase 3), usage graphs,
+terminal and reference-safe cleanup —externals have no exit until
+then— (phase 4), governed native auto-update and settings
+(`AutoUpdate=` is shown, not governed) (phase 5), and the full
+specified deployment with the whole HOME mounted plus bilingual
+interface (phase 6). Phases 0 (security and publishing), 1 (the
+new model) and 2 (safe editor and layered lifecycle) are closed in
+`development`; see `plans/PLAN-033-ARCHIVED.md`,
+`plans/PLAN-034-ARCHIVED.md` and the editor guide
+[`docs/editor-seguro.md`](docs/editor-seguro.md) (Spanish). None of
+this authorises a release: the example Quadlet still has to be
+proven on a real machine —mounted generator included—, lightness
+measured there, and a release approved expressly.
 
 Coming from prefix grouping or `groups.toml`? The migration guide is
 [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md) (Spanish): label

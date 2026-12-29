@@ -12,7 +12,7 @@ use axum::http::StatusCode;
 
 use crate::api::response::ApiResponse;
 use crate::error::AppError;
-use crate::quadlet::{QuadletDraft, service};
+use crate::quadlet::{DefinicionLeida, service};
 use crate::state::AppState;
 
 /// `GET /api/v1/quadlets/{name}` — lee una quadlet existente.
@@ -25,7 +25,7 @@ use crate::state::AppState;
 pub async fn leer(
     State(state): State<AppState>,
     Path(nombre): Path<String>,
-) -> Result<(StatusCode, ApiResponse<QuadletDraft>), AppError> {
+) -> Result<(StatusCode, ApiResponse<DefinicionLeida>), AppError> {
     let draft = service::leer(&state.config.quadlet_dir, &nombre).await?;
 
     Ok((StatusCode::OK, ApiResponse::new(draft)))

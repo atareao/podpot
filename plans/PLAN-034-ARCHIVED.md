@@ -1,5 +1,14 @@
 # PLAN-034 — Fase 2: editor seguro y ciclo de vida por capas
 
+> **Archivado al cerrar la fase 2** con el PR 6 de cierre: los seis
+> PR entraron en `development` (#91 a #95 y el cierre), los
+> criterios de salida de abajo están comprobados contra el código
+> y la puerta de release sigue abierta —ejemplo probado en la
+> máquina de Lorenzo con el generador montado validando contra su
+> Podman real, ligereza medida allí y aprobación expresa antes de
+> `main` o release—. Documento de cierre:
+> `docs/FEATURE-005-phase2-editor.md`.
+
 Plan de la fase 2 de podpot: convertir el panel que ya enseña la
 casa en el panel que puede tocarla sin romperla. Editor de texto de
 Quadlets y de cualquier ruta referenciada accesible, guardado que
@@ -22,7 +31,7 @@ expresa).
 | 3 | Archivos referenciados editables | `feature/referenced-files-editor` | hecho en este PR: cualquier ruta referenciada accesible editable resuelta contra el modelo, secretos incluidos, con reauth al abrir, copia/conflicto/atómico sin generador ni recarga, enlace al destino y montaje que falta enseñado |
 | 4 | Mover servicio y renombrar tarjeta | `feature/move-and-rename-card` | hecho en este PR: plan exacto por huellas con unión sabida, reescritura solo de la etiqueta byte a byte en el resto, validación del conjunto en un contexto, copias de todos, una recarga sin reiniciar y parcial restaurado y dicho; tarjeta propia de podpot protegida también aquí |
 | 5 | Borrado por capas | `feature/layered-deletion` | hecho en este PR: plan exacto y preflight entero, servicio y tarjeta paran y borran solo sus `.container` conservando recursos, recurso referenciado bloqueado diciendo quién lo usa, casilla de objeto real sin marcar con nombre de volumen escrito, copias previas de bytes, puerto de borrado de Podman separado sin forzado y parcial por capas dicho parcial; fuera el `DELETE` genérico |
-| 6 | Cierre de la fase 2 | `chore/phase2-closeout` | pendiente: documentación en estado hecho, restos retirados y plan archivado |
+| 6 | Cierre de la fase 2 | `chore/phase2-closeout` | hecho en este PR: la definición leída pierde la cara de escritura tipada, documentación en estado hecho con trampas nuevas en `AGENTS.md`, guardas de publicación de la fase, documento de cierre y este plan archivado |
 
 ## Decisiones que aplica la fase
 
@@ -54,7 +63,7 @@ expresa).
   actualizaciones y ajustes (fase 5), despliegue especificado
   completo y bilingüismo (fase 6).
 
-## Criterios de salida
+## Criterios de salida — comprobados al cerrar
 
 - Todo Quadlet descubierto se edita como texto entero validando con
   el generador antes de tocar el archivo; sin validación o sin

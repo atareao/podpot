@@ -1,10 +1,11 @@
 # Editor seguro: generador y copias previas
 
-Estado: editor en el panel con archivos referenciados y mover o
-renombrar por etiqueta (fase 2, PR 4). La ruta diferida del editor
-edita el texto entero, la creación por los tres caminos termina en
-él con plantilla y el formulario tipado con su guarda canónica
-murió.
+Estado: editor seguro completo y ciclo de vida por capas, con la
+fase 2 cerrada en `development`. La ruta diferida del editor edita
+el texto entero, la creación por los tres caminos termina en él
+con plantilla, y no queda vía de escritura por campos modelados:
+crear, editar, mover, renombrar y borrar pasan por el pipeline
+seguro y sus planes exactos.
 
 ## Qué hace guardar
 
@@ -144,6 +145,13 @@ copia previa no hay guardado.
 - `GET /api/v1/editor/references/{entity}/backups?key=…&value=…` y
   `POST /api/v1/editor/references/{entity}/restore`: copias y
   restauración del referenciado, delicados igual.
+- `POST /api/v1/editor/services/{file}/move/plan` y
+  `POST /api/v1/editor/services/{file}/move`: plan exacto y
+  ejecución de mover un servicio de tarjeta por etiqueta.
+- `POST /api/v1/editor/cards/{id}/rename/plan` y
+  `POST /api/v1/editor/cards/{id}/rename`: plan exacto y ejecución
+  de renombrar la tarjeta entera por etiqueta. Plan y ejecución
+  son delicados igual que guardar.
 
 Los desenlaces que necesitan detalle lo llevan en `details` dentro
 de la envoltura de error: contenido y huella actuales en conflicto

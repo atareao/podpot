@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use super::{Quadlet, QuadletDraft, QuadletError, store};
+use super::{DefinicionLeida, Quadlet, QuadletError, store};
 
 /// Lee una quadlet existente: devuelve su tipo y sus campos.
 ///
@@ -15,13 +15,13 @@ use super::{Quadlet, QuadletDraft, QuadletError, store};
 /// identidad se resuelve como en la edición ([`Quadlet::from_file_name`]) —con su
 /// misma validación de nombre y tipo—, el fichero se lee del directorio canónico y
 /// el contenido se parsea de vuelta al struct tipado
-/// ([`QuadletDraft::parse`]). Que el fichero exista lo decide la lectura: si no
+/// ([`DefinicionLeida::parse`]). Que el fichero exista lo decide la lectura: si no
 /// está, es [`QuadletError::NotFound`].
-pub async fn leer(dir: &Path, recurso: &str) -> Result<QuadletDraft, QuadletError> {
+pub async fn leer(dir: &Path, recurso: &str) -> Result<DefinicionLeida, QuadletError> {
     let objetivo = Quadlet::from_file_name(recurso)?;
     let contenido = store::leer(dir, &objetivo.file_name).await?;
 
-    Ok(QuadletDraft::parse(&objetivo, &contenido))
+    Ok(DefinicionLeida::parse(&objetivo, &contenido))
 }
 
 #[cfg(test)]

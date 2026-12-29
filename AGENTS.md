@@ -12,14 +12,19 @@ Quadlets, tarjetas por etiqueta `podpot.stack`, recursos sin dueña, tres
 verdades con discrepancias visibles, OIDC obligatorio fuera de loopback y
 despliegue como contenedor con su propio Quadlet.
 
-**Estado: fases 0 y 1 cerradas en `development`; fase 2 en curso; sin release.**
+**Estado: fases 0, 1 y 2 cerradas en `development`; sin release.**
 Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
 archivada en `plans/PLAN-032-ARCHIVED.md` y la fase 1 (modelo nuevo:
 descubrimiento, tres verdades, tarjetas y recursos, acciones adaptadas
 al grafo, creación con tres caminos y retirada del modelo anterior) en
-`plans/PLAN-033-ARCHIVED.md`. La puerta de release sigue abierta:
-ejemplo Quadlet probado en la máquina de Lorenzo —incluido que `%h` y
-`%t` expanden—, ligereza medida allí y aprobación expresa antes de
+`plans/PLAN-033-ARCHIVED.md` y la fase 2 (editor seguro y ciclo de
+vida por capas: guardado validado con el generador, referenciados
+editables, mover y renombrar por etiqueta, borrado por capas y
+retirada de la vía tipada) en `plans/PLAN-034-ARCHIVED.md`. La
+puerta de release sigue abierta: ejemplo Quadlet probado en la
+máquina de Lorenzo —incluido que `%h` y `%t` expanden y que el
+generador montado valida contra su Podman real—, ligereza medida
+allí y aprobación expresa antes de
 `main` o release. No presentes el objetivo como si ya existiera, ni el
 estado actual como si fuera el objetivo.
 
@@ -31,7 +36,7 @@ estado actual como si fuera el objetivo.
 | Descubrimiento | Raíz de `~/.config/containers/systemd`, sin recursión ni drop-ins; accionar y logs solo sobre lo descubierto en la raíz, por nombre de archivo | Igual | Hecho en fase 1 |
 | Tipos | Cinco tipos gobernados creables y editables como texto en el editor; `.pod`, `.kube` y `.artifact` no soportados | Igual | Hecho en fase 2 PR 2 |
 | Recursos | Ficha propia sin dueña, referencias desde tarjetas, compartido con quién; la tarjeta solo acciona sus `.container` | Igual | Hecho en fase 1 |
-| Editor | Editor de texto en ruta diferida con resaltado propio y guardado seguro: generador `--dryrun` en contexto, conflicto por huella con diferencia, copia previa restaurable desde la ficha y marca de cambio pendiente con botón; creación que termina en editor; sin generador alcanzable no se guarda ningún Quadlet y su editor es de solo lectura; sin formulario tipado ni guarda canónica; archivos referenciados editables resueltos contra el modelo —secretos incluidos, reauth al abrir, copia/conflicto/atómico sin generador ni recarga, enlace editado en su destino y montaje que falta enseñado—; mover servicio y renombrar tarjeta reescribiendo solo la etiqueta con plan exacto por huellas, validación del conjunto, una recarga sin reiniciar y parcial restaurado y dicho; borrado por capas con plan exacto, preflight entero, copias previas de bytes, casilla de objeto real sin marcar, nombre de volumen escrito y puerto de borrado de Podman separado sin forzado | Cierre de la fase 2 | Fase 2 PR 6 |
+| Editor | Editor de texto en ruta diferida con resaltado propio y guardado seguro: generador `--dryrun` en contexto, conflicto por huella con diferencia, copia previa restaurable desde la ficha y marca de cambio pendiente con botón; creación que termina en editor; sin generador alcanzable no se guarda ningún Quadlet y su editor es de solo lectura; sin formulario tipado ni guarda canónica; archivos referenciados editables resueltos contra el modelo —secretos incluidos, reauth al abrir, copia/conflicto/atómico sin generador ni recarga, enlace editado en su destino y montaje que falta enseñado—; mover servicio y renombrar tarjeta reescribiendo solo la etiqueta con plan exacto por huellas, validación del conjunto, una recarga sin reiniciar y parcial restaurado y dicho; borrado por capas con plan exacto, preflight entero, copias previas de bytes, casilla de objeto real sin marcar, nombre de volumen escrito y puerto de borrado de Podman separado sin forzado | Igual | Hecho en fase 2 |
 | Logs | API de Podman | journald por unidad más salida de acciones | Fase 3 |
 | Acceso a systemd/Podman | D-Bus directo y generador Quadlet por CLI canónica en `--dryrun` para validar al guardar | Híbrido: D-Bus, API de Podman y CLI canónica (generador `--dryrun`, `journalctl`) | `journalctl` en fase 3 |
 | Autenticación | Cerradura de exposición desde el PR 3, lista permitida aplicada desde el PR 4, superficie HTTP endurecida desde el PR 5 y reautenticación delicada con guardas provisionales desde el PR 6: sin OIDC solo loopback; fuera de loopback, hosts, redirect HTTPS y secretos por archivo; autenticarse no basta —`sub`, email verificado o grupo—, revalidación por petición y sesión de 7 días; `Host` permitido, CSRF `x-podpot-request` en mutaciones, Origin en mutaciones/SSE, CSP y cabeceras, cuerpo de API ≤ 1 MiB y salud mínima; guardar, crear y restaurar en el editor, abrir/guardar/restaurar referenciados, mover y renombrar por etiqueta, borrar y reiniciar la unidad propia exigen `auth_time` ≤ 15 min (`reauth_required`), la identidad propia declarada (`PODPOT_SELF_UNIT`/`PODPOT_SELF_QUADLET`) no se para, no se borra, no se mueve ni se renombra ni recibe uniones (`protected_unit`) y su Quadlet se edita validada sin aplicar hasta el reinicio, acciones y logs solo sobre Quadlets reconocidas (`unit_not_found`) y el fake no existe en release | Identidad propia automática | Fase 6 |
@@ -126,6 +131,37 @@ podman run --rm --userns=keep-id \
   nombre de archivo del modelo, sin *fallback* al nombre de unidad. El
   canal de trabajos sí publica el nombre de unidad, porque un job de
   systemd se identifica por su unidad.
+- **Generador por puerto, falla cerrado sin él**: guardar, crear,
+  restaurar, mover, renombrar y borrar archivos Quadlet validan con
+  el generador del anfitrión en `--dryrun` y en contexto —la raíz
+  entera en un temporal con el candidato sustituido, exigiendo el
+  bloque de la unidad esperada porque el generador sale con cero
+  también cuando no parsea nada—. Sin generador alcanzable no se
+  guarda ningún Quadlet y el editor es de solo lectura con el
+  motivo; los referenciados sí se guardan, con copia, huella y
+  atomicidad pero sin generador ni recarga. Nunca una segunda
+  verdad de validación propia.
+- **Conflicto por huella y copias previas**: guardar comprueba la
+  huella de contenido contra el disco justo antes de escribir; si
+  cambió, bloquea enseñando la diferencia y ninguna salida pisa el
+  cambio ajeno sin decisión explícita. Antes de guardar, mover,
+  renombrar o borrar se copia la versión anterior fuera de la raíz
+  —permisos cerrados, manifiesto sin contenido, retención de 20 por
+  archivo y 90 días— y restaurar pasa por el mismo pipeline
+  copiando lo sustituido. Sin copia posible no hay guardado.
+- **Referenciado resuelto contra el modelo**: cualquier ruta
+  referenciada accesible se edita, secretos incluidos, pero la
+  identidad es entidad más clave y valor declarados, nunca una ruta
+  libre del cliente; lo no declarado no se abre, lo no accesible
+  dice el montaje exacto que falta y un enlace se edita en su
+  destino diciéndolo. Abrir también pide reautenticación reciente.
+- **Borrado por capas con preflight**: plan exacto con huellas
+  antes de confirmar y preflight entero; servicio y tarjeta paran
+  y borran solo sus `.container` conservando recursos, el recurso
+  referenciado bloquea diciendo quién lo usa, el objeto real exige
+  casilla aparte sin marcar y el volumen real su nombre escrito, y
+  el parcial se dice por capas. El puerto de borrado de Podman va
+  separado del inventario de solo lectura y nunca fuerza.
 - Sin base de datos: no reintroduzcas SQLite ni otra persistencia sin
   justificarla; el estado sale de archivos, systemd y Podman, y el registro
   de acciones va al journal con actor `sub`, nunca con contenido ni secretos.

@@ -66,16 +66,20 @@ Lo que podpot es hoy:
   delicada. Los logs vienen de la API de Podman, por nombre de archivo,
   y el estado en vivo por SSE.
 
-Lo que podpot **todavía no es**: Down, Build
-ni Update de tarjeta, logs de journald, gráficas de consumo, terminal,
-limpieza protegida por referencias —los externos no tienen salida hasta
-entonces— ni auto-update nativo gobernado: `AutoUpdate=` se enseña, no
-se gobierna. La fase 0 (seguridad y publicación) y la fase 1 (el modelo
-nuevo) están cerradas en `development` y la fase 2 va en curso; ver
-`plans/PLAN-033-ARCHIVED.md` y `plans/PLAN-034.md`. Nada de esto
-autoriza release: el ejemplo Quadlet aún tiene que probarse en una
-máquina real, la ligereza medirse allí y la release aprobarse
-expresamente.
+Lo que podpot **todavía no es**, cada cosa con su fase: Down, Build
+ni Update de tarjeta y logs de journald (fase 3), gráficas de
+consumo, terminal y limpieza protegida por referencias —los
+externos no tienen salida hasta entonces— (fase 4), auto-update
+nativo gobernado y ajustes —`AutoUpdate=` se enseña, no se
+gobierna— (fase 5), y el despliegue especificado completo con el
+HOME entero montado e interfaz bilingüe (fase 6). Las fases 0
+(seguridad y publicación), 1 (el modelo nuevo) y 2 (editor seguro
+y ciclo de vida por capas) están cerradas en `development`; ver
+`plans/PLAN-033-ARCHIVED.md`, `plans/PLAN-034-ARCHIVED.md` y la
+guía del editor [`docs/editor-seguro.md`](docs/editor-seguro.md).
+Nada de esto autoriza release: el ejemplo Quadlet aún tiene que
+probarse en una máquina real —generador montado incluido—, la
+ligereza medirse allí y la release aprobarse expresamente.
 
 ¿Vienes de la agrupación por prefijo o de `groups.toml`? La guía de
 migración es [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md):
