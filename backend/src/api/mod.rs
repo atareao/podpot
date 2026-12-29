@@ -12,6 +12,7 @@ pub mod auth;
 pub mod health;
 pub mod jobs;
 pub mod logs;
+pub mod modelo;
 pub mod quadlets;
 pub mod response;
 pub mod security;
@@ -48,6 +49,15 @@ pub(crate) fn registrar_accion(
         resultado,
         "acción registrada"
     );
+}
+
+/// Avisa al canal del modelo de que debe reconstruir la instantánea.
+///
+/// Tras acciones y escrituras conocidas de podpot: el aviso no lleva
+/// datos y quien escucha reconstruye entero, así la foto nueva sale
+/// de las tres capas y no de un delta que pueda divergir.
+pub(crate) fn avisar_modelo(state: &AppState) {
+    let _ = state.avisos_modelo.send(());
 }
 
 /// El prefijo bajo el que vive toda la API.
@@ -93,6 +103,7 @@ pub fn router(state: AppState) -> Router {
     // construcción: el *gate* la alcanza sin que nadie tenga que
     // acordarse.
     let lecturas = Router::new()
+        .route("/model", get(modelo::instantanea))
         .route("/units", get(units::listar))
         .route("/quadlets/{name}", get(quadlets::leer));
 
@@ -101,6 +112,7 @@ pub fn router(state: AppState) -> Router {
     // tres. El SSE queda protegido por el mismo *gate* que el resto:
     // no hay ninguna excepción en el router.
     let canales = Router::new()
+        .route("/model/stream", get(modelo::stream))
         .route("/units/stream", get(stream::stream))
         .route("/jobs/stream", get(jobs::stream))
         .route("/units/{name}/logs/stream", get(logs::stream))

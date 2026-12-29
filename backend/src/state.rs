@@ -15,6 +15,7 @@ use tokio::sync::{broadcast, watch};
 
 use crate::auth::AuthState;
 use crate::config::Config;
+use crate::podman::FuenteInventario;
 use crate::registros::FuenteDeRegistros;
 use crate::systemd::{ProgresoDeTrabajos, SystemdClient, UnitStatus};
 
@@ -50,6 +51,19 @@ pub struct AppState {
     /// así que la capa API sólo conoce el puerto —[`FuenteDeRegistros`]— y la
     /// implementación real o el doble entran por aquí.
     pub registros: Arc<dyn FuenteDeRegistros>,
+    /// El inventario de Podman: la capa de realidad del modelo.
+    ///
+    /// Detrás de un `Arc<dyn …>` como los registros: en producción el
+    /// cliente por socket y en pruebas el doble, para que el modelo
+    /// se construya entero sin un Podman en pie.
+    pub inventario: Arc<dyn FuenteInventario>,
+    /// Avisos de que el modelo debe reconstruirse.
+    ///
+    /// Lo disparan el fan-out al oír a systemd y las mutaciones
+    /// conocidas de podpot tras actuar o escribir. No lleva datos:
+    /// quien escucha reconstruye la instantánea entera, así ningún
+    /// estado incremental puede divergir de las tres capas.
+    pub avisos_modelo: broadcast::Sender<()>,
     /// Las instantáneas que publica el fan-out, para el canal en vivo.
     ///
     /// Lleva **instantáneas del dominio** y no JSON: así el dominio no conoce HTTP
@@ -94,11 +108,14 @@ impl AppState {
     /// La autenticación **no** entra por parámetro: se deriva de la configuración
     /// —es lo que hace que el modo se lea en un solo sitio— y sólo existe en modo
     /// `Oidc`.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         config: Config,
         systemd: Arc<dyn SystemdClient>,
         trabajos: Arc<dyn ProgresoDeTrabajos>,
         registros: Arc<dyn FuenteDeRegistros>,
+        inventario: Arc<dyn FuenteInventario>,
+        avisos_modelo: broadcast::Sender<()>,
         eventos: broadcast::Sender<Vec<UnitStatus>>,
         apagado: watch::Receiver<bool>,
     ) -> Self {
@@ -109,6 +126,8 @@ impl AppState {
             systemd,
             trabajos,
             registros,
+            inventario,
+            avisos_modelo,
             eventos,
             apagado,
             auth,

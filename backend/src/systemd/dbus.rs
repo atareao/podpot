@@ -29,7 +29,8 @@ use zbus::{Connection, MatchRule, MessageStream, Proxy};
 
 use super::{
     ActiveState, ProgresoDeJob, ProgresoDeTrabajos, ResultadoDeJob, SystemdClient, SystemdError,
-    UnitAction, UnitFileState, UnitName, UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
+    UnidadCargada, UnitAction, UnitFileState, UnitName, UnitOrigin, UnitStatus, UnitWatcher,
+    exigir_quadlet,
 };
 
 /// El servicio del gestor de systemd.
@@ -437,6 +438,67 @@ impl SystemdClient for DbusSystemdClient {
         quadlets.sort_by(|izquierda, derecha| izquierda.name.cmp(&derecha.name));
 
         Ok(quadlets)
+    }
+
+    async fn unidades_para_modelo(
+        &self,
+        esperadas: &[UnitName],
+    ) -> Result<Vec<UnidadCargada>, SystemdError> {
+        let manager = self.manager().await?;
+
+        let listado: Vec<Entrada> = manager.call("ListUnits", &()).await.map_err(transporte)?;
+
+        let mut unidades = Vec::new();
+
+        for entrada in listado {
+            let (nombre, _, load_state, active_state, sub_state, _, _, _, _, _) = entrada;
+            let es_esperada = esperadas.iter().any(|esperada| esperada.as_str() == nombre);
+
+            let unit_file_state = match manager
+                .call::<_, _, String>("GetUnitFileState", &(nombre.as_str(),))
+                .await
+            {
+                Ok(estado) => UnitFileState::from_dbus(&estado),
+                // Descargada entre el listado y esta llamada: no está
+                // cargada, y el modelo lo verá como ausente.
+                Err(error) if es_ausencia(&error) => continue,
+                Err(error) => return Err(transporte(error)),
+            };
+
+            // Solo interesan las esperadas —aunque no sean Quadlets,
+            // para ver el choque de nombre— y las generadas, entre
+            // las que se filtra la Quadlet de verdad como en el
+            // listado viejo.
+            if !es_esperada && !unit_file_state.is_generated() {
+                continue;
+            }
+
+            let Ok(name) = UnitName::parse(&nombre) else {
+                tracing::warn!(
+                    unidad = %nombre,
+                    "systemd informó de una unidad con un nombre que podpot no reconoce"
+                );
+                continue;
+            };
+
+            let estado = UnitStatus {
+                name: name.clone(),
+                active_state: ActiveState::from_dbus(&active_state),
+                sub_state,
+                unit_file_state,
+                origin: self.origen(&name).await?,
+            };
+
+            if !es_esperada && !estado.is_quadlet() {
+                continue;
+            }
+
+            unidades.push(UnidadCargada { estado, load_state });
+        }
+
+        unidades.sort_by(|izquierda, derecha| izquierda.estado.name.cmp(&derecha.estado.name));
+
+        Ok(unidades)
     }
 
     async fn status(&self, unit: &UnitName) -> Result<UnitStatus, SystemdError> {

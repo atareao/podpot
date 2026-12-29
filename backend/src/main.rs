@@ -11,6 +11,7 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, watch};
 
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
+use podpot::podman::cliente::PodmanInventario;
 use podpot::registros::podman::PodmanRegistros;
 use podpot::state::{AppState, CAPACIDAD_DE_EVENTOS};
 use podpot::systemd::dbus::DbusSystemdClient;
@@ -68,15 +69,29 @@ async fn main() -> ExitCode {
     //    el fallo se explica al pedir los registros—, así que aquí no hay rama de
     //    error: la ruta la resolvió la configuración.
     let registros = Arc::new(PodmanRegistros::new(config.podman_socket.clone()));
+    // El inventario comparte socket con los registros pero no cliente:
+    // son dos puertos con ciclos de vida distintos —stream frente a
+    // foto— y un socket ausente degrada la capa, no el arranque.
+    let inventario = Arc::new(PodmanInventario::new(config.podman_socket.clone()));
 
     // 6. Los dos canales del canal en vivo. Sus extremos «de escritura» se quedan
     //    aquí: el de los eventos lo comparte el estado —el fan-out publica por él—
     //    y el del cierre lo dispara la señal de terminación.
     let (eventos, _) = broadcast::channel(CAPACIDAD_DE_EVENTOS);
+    let (avisos_modelo, _) = broadcast::channel(CAPACIDAD_DE_EVENTOS);
     let (disparador, apagado) = watch::channel(false);
 
     // 7. Escucha y apagado: el estado se compone con las piezas ya resueltas.
-    let estado = AppState::new(config, systemd, trabajos, registros, eventos, apagado);
+    let estado = AppState::new(
+        config,
+        systemd,
+        trabajos,
+        registros,
+        inventario,
+        avisos_modelo,
+        eventos,
+        apagado,
+    );
     let direccion = estado.bind_address();
 
     let listener = match tokio::net::TcpListener::bind(direccion).await {
