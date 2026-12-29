@@ -16,7 +16,9 @@
 //! generador sin ser una quadlet. La extensión que llega se lee con
 //! [`QuadletKind::from_extension`], que es la única puerta a un [`QuadletKind`].
 
+pub mod discovery;
 pub mod groups;
+pub mod parse;
 pub mod service;
 pub mod stack;
 pub mod store;
@@ -634,7 +636,7 @@ fn valor_de_campo<'a>(campo: &'static str, valor: &'a str) -> Result<&'a str, Qu
 /// los ficheros ocultos (un stem que empieza por `.`). No se admiten acentos: el
 /// nombre de fichero viaja a una ruta de unidad de systemd y ahí no pinta bien
 /// nada que no sea ASCII.
-fn stem_valido(stem: &str) -> bool {
+pub(crate) fn stem_valido(stem: &str) -> bool {
     if stem.is_empty() || stem.len() > MAX_STEM {
         return false;
     }

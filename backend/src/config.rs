@@ -50,13 +50,16 @@ pub const SYSTEMD_VAR: &str = "PODPOT_SYSTEMD";
 /// arranca sólo como API.
 pub const STATIC_DIR_VAR: &str = "PODPOT_STATIC_DIR";
 
-/// El directorio canónico en el que se escriben las quadlets nuevas.
+/// La raíz de descubrimiento y el directorio canónico de escritura.
 ///
-/// Es el **destino** de la creación, y no el origen: podpot escribe la definición
-/// donde el generador de systemd la busca, sin factoría de symlinks (ver
-/// `docs/creacion-quadlets`). Se valida contra el disco al leer la configuración:
-/// un destino que no es un directorio impide arrancar, porque arrancar con un
-/// destino imposible sólo serviría para fallar en la primera creación.
+/// Es el directorio que podpot escanea buscando Quadlets —solo su raíz,
+/// sin recursión ni drop-ins— y donde escribe las nuevas, sin factoría
+/// de symlinks. Definida expresamente se valida contra el disco al leer
+/// la configuración: un valor que no es un directorio impide arrancar,
+/// porque quien la puso creía que se iba a usar. Sin definir, la raíz
+/// es `$HOME/.config/containers/systemd` y su ausencia no impide
+/// arrancar: el descubrimiento será vacío con error visible, porque un
+/// usuario sin Quadlets todavía no es un error de despliegue.
 pub const QUADLET_DIR_VAR: &str = "PODPOT_QUADLET_DIR";
 
 /// El `$HOME` con el que se compone el directorio de quadlets por defecto.
@@ -493,10 +496,12 @@ pub struct Config {
     /// para saber si hay panel que servir hay que preguntarle al disco, y eso lo
     /// hace [`Config::confirmar_panel`] —con el registro ya levantado—.
     pub static_dir: Option<PathBuf>,
-    /// El directorio canónico en el que se escriben las quadlets nuevas.
+    /// La raíz de descubrimiento y destino de escritura de Quadlets.
     ///
-    /// A diferencia del panel, **sí** se valida contra el disco al leerlo: es el
-    /// destino de la creación, y un destino que no existe no se puede crear.
+    /// Definida expresamente con [`QUADLET_DIR_VAR`] se valida contra
+    /// el disco al leerla; por defecto puede no existir todavía y el
+    /// descubrimiento lo enseñará como error visible sin impedir el
+    /// arranque.
     pub quadlet_dir: PathBuf,
     /// El socket de la API de Podman del usuario.
     ///
@@ -1400,11 +1405,11 @@ fn static_dir(leer: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
 
 /// El directorio de quadlets: el que pida la variable, o el del `$HOME`.
 ///
-/// A diferencia del panel estático, aquí sí se pregunta al disco —y se falla—:
-/// el destino de la creación tiene que ser un directorio de verdad, y arrancar
-/// con uno imposible sólo serviría para fallar en la primera creación con un
-/// mensaje peor. Un `PODPOT_QUADLET_DIR` mal puesto es un error de quien
-/// despliega, y el error lo nombra a él y nunca el valor.
+/// Definida expresamente sí se pregunta al disco —y se falla—: un
+/// `PODPOT_QUADLET_DIR` mal puesto es un error de quien despliega, y el
+/// error lo nombra a él y nunca el valor. Por defecto no se exige que
+/// exista: sin Quadlets todavía, el panel arranca y el descubrimiento
+/// enseña el directorio ausente como error visible.
 fn quadlet_dir(leer: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, ConfigError> {
     // Una variable definida manda: se valida contra el disco y, si no es un
     // directorio, el arranque falla. No se cae en silencio al defecto —quien la
@@ -1423,9 +1428,10 @@ fn quadlet_dir(leer: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, Config
         });
     }
 
-    // Sin variable, el destino cuelga del home del usuario. Sin `$HOME` no hay
-    // defecto que componer: se falla nombrando la variable en vez de inventarse
-    // un directorio.
+    // Sin variable, la raíz cuelga del home del usuario y puede no
+    // existir todavía: eso lo enseña el descubrimiento, no el arranque.
+    // Sin `$HOME` no hay defecto que componer: se falla nombrando la
+    // variable en vez de inventarse un directorio.
     let home = obligatoria(leer, HOME_VAR)?;
 
     Ok(PathBuf::from(home).join(".config/containers/systemd"))
@@ -1876,6 +1882,28 @@ mod tests {
                 }
             ),
             "se esperaba un error nombrando la variable: {error}"
+        );
+    }
+
+    /// Escenario «Directorio por defecto ausente»: sin variable y sin
+    /// directorio, la configuración es válida y el descubrimiento será
+    /// vacío con error visible. Un usuario sin Quadlets todavía no es
+    /// un error de despliegue.
+    #[test]
+    fn sin_variable_y_sin_directorio_por_defecto_se_arranca() {
+        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
+        let home = dir.path().to_str().expect("la ruta de prueba es UTF-8");
+
+        let config = Config::from_source(fuente(&[("HOME", home)]))
+            .expect("sin directorio por defecto la configuración es válida");
+
+        assert_eq!(
+            config.quadlet_dir,
+            dir.path().join(".config/containers/systemd")
+        );
+        assert!(
+            !config.quadlet_dir.exists(),
+            "el directorio de la prueba no existe de verdad"
         );
     }
 
