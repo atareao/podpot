@@ -787,7 +787,11 @@ export function PanelDelModelo({
                           ))}
                         </Space>
                       )}
-                      <div className="podpot-grupo__tarjetas">
+                      <div
+                        role="list"
+                        aria-label={`Servicios de la tarjeta ${tarjeta.name}`}
+                        className="podpot-grupo__tarjetas"
+                      >
                         {servicios.map((servicio) => (
                           <article
                             key={servicio.id}

@@ -95,12 +95,18 @@ describe('panel del modelo', () => {
   it('enseña la tarjeta etiquetada con sus servicios y la propia sin etiqueta', () => {
     montar()
 
-    const atareao = screen.getByRole('article', { name: 'Tarjeta atareao' })
+    // Como en el panel anterior, cada zona es una lista y cada ficha un
+    // listitem con nombre: el role explícito manda sobre el article
+    // implícito del elemento.
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    expect(
+      within(atareao).getByRole('list', { name: 'Servicios de la tarjeta atareao' }),
+    ).toBeInTheDocument()
     expect(within(atareao).getByText('web.container')).toBeInTheDocument()
     expect(within(atareao).getByText('db.container')).toBeInTheDocument()
     expect(within(atareao).getByText('(1/2)')).toBeInTheDocument()
 
-    const solo = screen.getByRole('article', { name: 'Tarjeta solo' })
+    const solo = screen.getByRole('listitem', { name: 'Tarjeta solo' })
     expect(within(solo).getByText(/Tarjeta propia/)).toBeInTheDocument()
     expect(within(solo).getByText('solo.container')).toBeInTheDocument()
   })
@@ -108,7 +114,7 @@ describe('panel del modelo', () => {
   it('el recurso compartido dice con quién y quién lo usa', () => {
     montar()
 
-    const datos = screen.getByRole('article', { name: 'Recurso datos.volume' })
+    const datos = screen.getByRole('listitem', { name: 'Recurso datos.volume' })
     expect(within(datos).getByText(/Compartido con atareao/)).toBeInTheDocument()
     expect(within(datos).getByText(/Lo usan: web\.container \(atareao\), db\.container/)).toBeInTheDocument()
   })
@@ -116,7 +122,7 @@ describe('panel del modelo', () => {
   it('los externos van en su zona, sin acciones', () => {
     montar()
 
-    const ajeno = screen.getByRole('article', { name: 'Externo ajeno' })
+    const ajeno = screen.getByRole('listitem', { name: 'Externo ajeno' })
     expect(within(ajeno).getByText('Sin Quadlet')).toBeInTheDocument()
     expect(within(ajeno).queryAllByRole('button')).toHaveLength(0)
     expect(screen.getByText(/solo lectura/i)).toBeInTheDocument()
@@ -129,7 +135,7 @@ describe('panel del modelo', () => {
 
   it('los no gobernados se enseñan con su motivo y sin acciones', () => {
     montar()
-    const viejo = screen.getByRole('article', { name: 'Archivo no gobernado viejo.pod' })
+    const viejo = screen.getByRole('listitem', { name: 'Archivo no gobernado viejo.pod' })
     expect(within(viejo).getByText('los .pod no se gobiernan')).toBeInTheDocument()
     expect(within(viejo).queryAllByRole('button')).toHaveLength(0)
   })
@@ -185,14 +191,14 @@ describe('panel del modelo', () => {
     ).toBeInTheDocument()
 
     await usuario.type(screen.getByLabelText('Buscar en el panel'), 'solo')
-    expect(screen.getByRole('article', { name: 'Tarjeta solo' })).toBeInTheDocument()
-    expect(screen.queryByRole('article', { name: 'Tarjeta atareao' })).not.toBeInTheDocument()
+    expect(screen.getByRole('listitem', { name: 'Tarjeta solo' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: 'Tarjeta atareao' })).not.toBeInTheDocument()
 
     await usuario.clear(screen.getByLabelText('Buscar en el panel'))
     await usuario.click(screen.getByRole('combobox', { name: 'Filtrar por tipo' }))
     await usuario.click(await screen.findByTitle('Volúmenes'))
-    expect(screen.getByRole('article', { name: 'Recurso datos.volume' })).toBeInTheDocument()
-    expect(screen.queryByRole('article', { name: 'Tarjeta atareao' })).not.toBeInTheDocument()
+    expect(screen.getByRole('listitem', { name: 'Recurso datos.volume' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem', { name: 'Tarjeta atareao' })).not.toBeInTheDocument()
   })
 
   it('una capa degradada se enseña sin romper el panel', () => {
@@ -202,7 +208,7 @@ describe('panel del modelo', () => {
 
     expect(screen.getByText(/Capa Podman degradada/)).toBeInTheDocument()
     expect(screen.getByText(/socket no disponible/)).toBeInTheDocument()
-    expect(screen.getByRole('article', { name: 'Tarjeta atareao' })).toBeInTheDocument()
+    expect(screen.getByRole('listitem', { name: 'Tarjeta atareao' })).toBeInTheDocument()
   })
 
   it('sin modelo enseña carga y vacío según toque', () => {
