@@ -16,8 +16,6 @@ pub mod modelo;
 pub mod quadlets;
 pub mod response;
 pub mod security;
-pub mod stream;
-pub mod units;
 
 use std::path::Path;
 
@@ -85,7 +83,7 @@ const PANEL_INDEX: &str = "index.html";
 /// dos se sustituyen por manejadores propios —y por eso la API va anidada: así su
 /// `404` no se confunde con la reserva del panel—.
 ///
-/// La acción de una unidad va en la ruta —`…/{name}/{action}`— porque es lo que
+/// La acción va en la ruta —`…/{file}/{action}`— porque es lo que
 /// la identifica: `start` sobre una unidad y `stop` sobre la misma unidad son dos
 /// recursos distintos, y con la acción en el cuerpo cada petición tendría que
 /// llevar uno para decir qué quiere.
@@ -104,25 +102,21 @@ pub fn router(state: AppState) -> Router {
     // acordarse.
     let lecturas = Router::new()
         .route("/model", get(modelo::instantanea))
-        .route("/units", get(units::listar))
         .route("/quadlets/{name}", get(quadlets::leer));
 
-    // Los canales en vivo: dos segmentos los de unidades y trabajos,
-    // cuatro el de logs, así que ninguno se confunde con la acción de
-    // tres. El SSE queda protegido por el mismo *gate* que el resto:
-    // no hay ninguna excepción en el router.
+    // Los canales en vivo: el del modelo, el de trabajos y el de logs
+    // por archivo. El SSE queda protegido por el mismo *gate* que el
+    // resto: no hay ninguna excepción en el router.
     let canales = Router::new()
         .route("/model/stream", get(modelo::stream))
-        .route("/units/stream", get(stream::stream))
         .route("/jobs/stream", get(jobs::stream))
-        .route("/units/{name}/logs/stream", get(logs::stream))
+        .route("/model/entities/{file}/logs/stream", get(logs::stream))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             security::mutacion_o_sse,
         ));
 
     let mutaciones = Router::new()
-        .route("/units/{name}/{action}", post(units::accionar))
         .route("/model/cards/{id}/{action}", post(modelo::accionar_tarjeta))
         .route(
             "/model/entities/{file}/{action}",
@@ -398,7 +392,7 @@ mod tests {
     async fn sin_sesion_una_ruta_de_negocio_da_401_envuelto() {
         let entorno = entorno_oidc().await;
 
-        let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/units").await;
+        let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/model").await;
 
         assert_eq!(respuesta.status(), StatusCode::UNAUTHORIZED);
         assert!(
@@ -460,15 +454,15 @@ mod tests {
         let (status, cuerpo) = peticion_con_cookie(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units",
+            "/api/v1/model",
             &cookie_de_sesion(),
         )
         .await;
 
         assert_eq!(status, StatusCode::OK);
         assert!(
-            cuerpo["data"].is_array(),
-            "el listado de unidades va dentro de data: {cuerpo}"
+            cuerpo["data"].is_object(),
+            "la instantánea del modelo va dentro de data: {cuerpo}"
         );
     }
 
@@ -480,7 +474,7 @@ mod tests {
     async fn el_405_se_preserva_sin_sesion() {
         let entorno = entorno_oidc().await;
 
-        let (status, cuerpo) = peticion(&entorno.app(), Method::POST, "/api/v1/units").await;
+        let (status, cuerpo) = peticion(&entorno.app(), Method::POST, "/api/v1/model").await;
 
         assert_eq!(
             status,
@@ -508,10 +502,10 @@ mod tests {
     async fn en_disabled_la_superficie_sigue_accesible() {
         let entorno = entorno().await;
 
-        let (status, cuerpo) = peticion(&entorno.app(), Method::GET, "/api/v1/units").await;
+        let (status, cuerpo) = peticion(&entorno.app(), Method::GET, "/api/v1/model").await;
 
         assert_eq!(status, StatusCode::OK);
-        assert!(cuerpo["data"].is_array());
+        assert!(cuerpo["data"].is_object());
     }
 
     /// Y en `disabled` las rutas de sesión **no se declaran**: contestan el `404`
@@ -563,7 +557,7 @@ mod tests {
     async fn el_stream_sin_sesion_da_401_y_no_abre_el_flujo() {
         let entorno = entorno_oidc().await;
 
-        let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/units/stream").await;
+        let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/model/stream").await;
 
         assert_eq!(respuesta.status(), StatusCode::UNAUTHORIZED);
 
@@ -585,7 +579,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cookie(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/stream",
+            "/api/v1/model/stream",
             &cookie_de_sesion(),
         )
         .await;
@@ -607,7 +601,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cookie(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/stream",
+            "/api/v1/model/stream",
             &cookie_de_sesion_con_caducidad(ahora_en_segundos() + 3600),
         )
         .await;
@@ -630,7 +624,7 @@ mod tests {
     async fn en_disabled_el_stream_sigue_abierto_sin_sesion() {
         let entorno = entorno().await;
 
-        let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/units/stream").await;
+        let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/model/stream").await;
 
         assert_eq!(respuesta.status(), StatusCode::OK);
         assert!(
@@ -650,7 +644,7 @@ mod tests {
         let cookie = cookie_de_sesion_con_caducidad(exp_original);
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(
             respuesta.status(),
@@ -687,7 +681,7 @@ mod tests {
 
         let cuerpo = body_json(respuesta).await;
         assert!(
-            cuerpo["data"].is_array(),
+            cuerpo["data"].is_object(),
             "la renovación no puede cambiar el cuerpo: sigue siendo la envoltura con data: {cuerpo}"
         );
     }
@@ -707,7 +701,7 @@ mod tests {
         let cookie = format!("{}={token}", crate::auth::session::SESSION_COOKIE_NAME);
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(respuesta.status(), StatusCode::UNAUTHORIZED);
         assert!(
@@ -727,7 +721,7 @@ mod tests {
         let cookie = cookie_de_sesion_con_caducidad(ahora_en_segundos() + 3600);
 
         let primera =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(primera.status(), StatusCode::OK);
 
@@ -740,7 +734,7 @@ mod tests {
         let (status, _) = peticion_con_cookie(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units",
+            "/api/v1/model",
             &cookie_renovada,
         )
         .await;
@@ -759,7 +753,7 @@ mod tests {
         let cookie = cookie_de_sesion_con_caducidad(ahora_en_segundos() + 604_800 - 60);
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(respuesta.status(), StatusCode::OK);
         assert!(
@@ -776,7 +770,7 @@ mod tests {
         let cookie = cookie_de_sesion_con_caducidad(ahora_en_segundos() - 1);
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(respuesta.status(), StatusCode::UNAUTHORIZED);
         assert!(

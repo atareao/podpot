@@ -48,10 +48,13 @@ async fn cliente() -> DbusSystemdClient {
 /// No se falla por no tener quadlets: la prueba mide el bus, no el contenido de
 /// la máquina, y una máquina limpia no prueba nada malo.
 async fn quadlets_o_aviso(cliente: &DbusSystemdClient) -> Vec<UnitStatus> {
-    let quadlets = cliente
-        .quadlets()
+    let quadlets: Vec<UnitStatus> = cliente
+        .unidades_para_modelo(&[])
         .await
-        .expect("ListUnits tiene que contestar contra el bus de usuario");
+        .expect("ListUnits tiene que contestar contra el bus de usuario")
+        .into_iter()
+        .map(|cargada| cargada.estado)
+        .collect();
 
     if quadlets.is_empty() {
         eprintln!(

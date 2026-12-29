@@ -82,7 +82,6 @@ export function useAccionDelModelo() {
     }): Promise<ResultadoDeAccionDelModelo> =>
       tipo === 'tarjeta' ? accionDeTarjeta(id, accion) : accionDeEntidad(id, accion),
     onSuccess: () => {
-      void cliente.invalidateQueries({ queryKey: claves.units })
       return cliente.invalidateQueries({ queryKey: claves.modelo })
     },
   })

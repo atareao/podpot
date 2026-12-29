@@ -30,16 +30,16 @@ describe('useRegistrosDeUnidad', () => {
   })
 
   it('abre el canal de logs de la unidad con la URL correcta', () => {
-    const { unmount } = renderHook(() => useRegistrosDeUnidad('web.service'))
+    const { unmount } = renderHook(() => useRegistrosDeUnidad('web.container'))
 
     expect(EventSourceFalso.instancias).toHaveLength(1)
-    expect(EventSourceFalso.instancias[0]!.url).toBe('/api/v1/units/web.service/logs/stream')
+    expect(EventSourceFalso.instancias[0]!.url).toBe('/api/v1/model/entities/web.container/logs/stream')
 
     unmount()
   })
 
   it('acumula las líneas que llegan por el evento `log`, con su origen', async () => {
-    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.service'))
+    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.container'))
 
     emitir(EventSourceFalso.instancias[0]!, [
       { line: 'una', stream: 'stdout' },
@@ -62,7 +62,7 @@ describe('useRegistrosDeUnidad', () => {
     const renders = { actual: 0 }
     const { result, unmount } = renderHook(() => {
       renders.actual += 1
-      return useRegistrosDeUnidad('web.service')
+      return useRegistrosDeUnidad('web.container')
     })
     const trasMontar = renders.actual
 
@@ -80,7 +80,7 @@ describe('useRegistrosDeUnidad', () => {
   })
 
   it('conserva solo las últimas MAXIMO_DE_LINEAS cuando se supera el tope', async () => {
-    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.service'))
+    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.container'))
     const total = MAXIMO_DE_LINEAS + 5
 
     emitir(
@@ -98,7 +98,7 @@ describe('useRegistrosDeUnidad', () => {
   })
 
   it('ignora un evento sin la envoltura de la API, sin romper el canal', async () => {
-    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.service'))
+    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.container'))
     const fuente = EventSourceFalso.instancias[0]!
 
     act(() => {
@@ -114,7 +114,7 @@ describe('useRegistrosDeUnidad', () => {
   })
 
   it('solo escucha el evento `log`, no el `message` por defecto', async () => {
-    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.service'))
+    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.container'))
 
     act(() => {
       EventSourceFalso.instancias[0]!.emitir('message', {
@@ -130,7 +130,7 @@ describe('useRegistrosDeUnidad', () => {
   })
 
   it('expone un aviso cuando el canal falla y lo limpia al reconectar (`open`)', async () => {
-    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.service'))
+    const { result, unmount } = renderHook(() => useRegistrosDeUnidad('web.container'))
     const fuente = EventSourceFalso.instancias[0]!
 
     act(() => {
@@ -148,7 +148,7 @@ describe('useRegistrosDeUnidad', () => {
   })
 
   it('cierra la suscripción al desmontar', () => {
-    const { unmount } = renderHook(() => useRegistrosDeUnidad('web.service'))
+    const { unmount } = renderHook(() => useRegistrosDeUnidad('web.container'))
     const fuente = EventSourceFalso.instancias[0]!
 
     expect(fuente.cerrado).toBe(false)
@@ -161,7 +161,7 @@ describe('useRegistrosDeUnidad', () => {
   it('al cerrar el visor (nombre a `null`) da de baja el canal y vacía lo mostrado', async () => {
     const { result, rerender } = renderHook(
       ({ nombre }: { nombre: string | null }) => useRegistrosDeUnidad(nombre),
-      { initialProps: { nombre: 'web.service' as string | null } },
+      { initialProps: { nombre: 'web.container' as string | null } },
     )
     const fuente = EventSourceFalso.instancias[0]!
 

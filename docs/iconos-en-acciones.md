@@ -1,5 +1,9 @@
 # Iconos en acciones
 
+
+> **Documento histórico.** Describe la columna de acciones de la tabla anterior; los iconos con nombre accesible siguen en el panel de tarjetas de la fase 1. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Feature frontend (#67) que sustituye las seis etiquetas textuales de la columna «Acciones» de la tabla de unidades (`Arrancar`, `Parar`, `Reiniciar`, `Editar`, `Logs`, `Borrar`) por iconos, manteniendo el nombre accesible y el tooltip de cada control. No cambia qué hace cada acción ni el contrato de la API: es un cambio de presentación y accesibilidad.

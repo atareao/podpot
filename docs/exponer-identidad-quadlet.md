@@ -1,5 +1,9 @@
 # Identidad real de quadlet en el listado
 
+
+> **Documento histórico.** Describe la identidad publicada por el listado viejo `GET /api/v1/units`, retirado al cerrar la fase 1: la identidad vigente es el nombre de archivo que publica el modelo. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Elimina la **deducción inversa** con la que el panel reconstruía el nombre de fichero de una quadlet a partir del nombre de unidad. El backend publica ahora, en `GET /api/v1/units`, la identidad **real** de cada quadlet (`file_name`, el basename del fichero) y su `kind` opcional; el frontend la consume tal cual y deja de adivinar.

@@ -19,7 +19,7 @@ Lorenzo, línea base de ligereza medida y aprobación expresa).
 | 3 | Panel de tarjetas, recursos y externos | `feature/cards-panel` | hecho en este PR: panel sobre `/api/v1/model` con tarjetas por etiqueta y propia, recursos con ficha y compartido, externos sin acciones, discrepancias y capas degradadas visibles, filtros en una línea y lote de tarjeta desactivado con motivo hasta el PR 4 |
 | 4 | Acciones adaptadas al modelo | `feature/model-actions` | hecho en este PR: tarjeta solo sobre `.container` con resultado por servicio y parcial dicho parcial, entidad desde su ficha con confirmación de compartido, bloqueos con motivo sin ejecutar, guarda de raíz en acciones y logs, registro por elemento |
 | 5 | Página de creación con tres caminos (issue #74) | `feature/creation-page` | hecho en este PR: página propia con tarjeta nueva, servicio en tarjeta descubierta y recurso, etiqueta ya puesta, `.pod` fuera y `.image`/`.build` creables y editables en campos mínimos; formulario tipado provisional dicho, editor en fase 2 |
-| 6 | Retirada del modelo anterior y cierre | `chore/phase1-closeout` | pendiente |
+| 6 | Retirada del modelo anterior y cierre | `chore/phase1-closeout` | hecho en este PR: fuera prefijo, `groups.toml`, API vieja y documentación torcida, guía de migración a etiquetas y fase cerrada con la puerta de release anotada como abierta |
 
 ## Decisiones que aplica la fase
 
@@ -40,9 +40,9 @@ Lorenzo, línea base de ligereza medida y aprobación expresa).
   desconocida tolerada, inválido solo por lectura, UTF-8, gramática,
   sección principal ausente, etiqueta repetida distinta o nombre
   inválido.
-- API nueva del modelo conviviendo con la vieja hasta el PR 6, sin
-  subir a `/api/v2`; ruptura documentada y minor mientras la mayor
-  sea 0.
+- API del modelo sin subir a `/api/v2`; la vieja convivió hasta el
+  PR 6 y murió ahí, con ruptura documentada en
+  `docs/migracion-fase-1.md` y minor mientras la mayor sea 0.
 - La creación de esta fase termina en el formulario tipado extendido,
   no en el editor: excepción justificada por el issue #74 y dicha en
   la interfaz y en la guía. El editor seguro es la fase 2.
@@ -61,3 +61,25 @@ Lorenzo, línea base de ligereza medida y aprobación expresa).
 - CI en verde en cada PR: suites, publicación e imagen sin push.
 - Cerrar la fase no autoriza release: la puerta de la fase 0 sigue
   pendiente.
+
+## Cierre
+
+Fase 1 cerrada en `development` al fusionar el PR 6. Criterios de
+salida comprobados en el árbol: descubrimiento solo en la raíz con
+inválidos visibles; cinco tipos gobernados y el resto no soportado o
+excluido sin acciones; tarjetas solo por `podpot.stack` fijo y
+propia sin etiqueta, sin prefijo ni `groups.toml` leído en código,
+API, frontend ni OpenSpec vigente; recursos una sola vez con ficha,
+quién los usa y marca de compartido; externos *sin Quadlet* sin
+acciones; tres capas con salud propia y discrepancias explicadas;
+acciones de tarjeta solo sobre contenedores con resultado por
+servicio; creación con tres caminos e issue #74 cerrado; filtros en
+una línea; cerradura de la fase 0 intacta sobre el modelo nuevo;
+README y `AGENTS.md` describiendo el modelo como estado real.
+
+**Puerta de salida, sigue abierta:** cerrar la fase no autoriza
+fusionar a `main` ni publicar release. Sigue haciendo falta
+aprobación expresa de Lorenzo, ejemplo Quadlet probado en su
+entorno —incluido que `%h` y `%t` expanden—, línea base de ligereza
+medida allí con condiciones, notas con la migración y la ruptura, y
+versión destino sin tag ni imagen previos.

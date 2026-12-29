@@ -1,7 +1,6 @@
-//! El canal de logs de una quadlet: `GET /api/v1/units/{name}/logs/stream`.
+//! El canal de logs de una quadlet: `GET /api/v1/model/entities/{file}/logs/stream`.
 //!
-//! Es el segundo flujo `text/event-stream` de la casa y comparte el patrón del
-//! canal en vivo ([`crate::api::stream`]): no lleva la envoltura JSON de fuera
+//! Comparte el patrón del canal del modelo: no lleva la envoltura JSON de fuera
 //! —una respuesta continua no tiene un `data` único—, pero el **contenido de cada
 //! evento** sí la reutiliza, para que el panel analice el `data` con el mismo
 //! tipo que el resto de la API.
@@ -23,12 +22,12 @@ use axum::response::sse::{Event, KeepAlive};
 use futures_util::stream::{self, Stream};
 use tokio::sync::{mpsc, watch};
 
-use crate::api::modelo::exigir_descubierta;
+use crate::api::modelo::unidad_para_logs;
 use crate::api::response::ApiResponse;
 use crate::error::AppError;
 use crate::registros::{COLA_INICIAL, LineaDeRegistro};
 use crate::state::AppState;
-use crate::systemd::{UnitName, exigir_quadlet};
+use crate::systemd::exigir_quadlet;
 
 /// El nombre del evento que lleva cada línea.
 ///
@@ -58,7 +57,7 @@ const RETRY: Duration = Duration::from_secs(3);
 /// usan la mayoría de los proxies.
 const LATIDO: Duration = Duration::from_secs(15);
 
-/// `GET /api/v1/units/{name}/logs/stream` — los logs del contenedor, en vivo.
+/// `GET /api/v1/model/entities/{file}/logs/stream` — los logs del contenedor, en vivo.
 ///
 /// Empieza a seguir el contenedor de la unidad y sirve su **cola inicial** —las
 /// últimas [`COLA_INICIAL`] líneas— y después cada línea nueva.
@@ -70,14 +69,13 @@ const LATIDO: Duration = Duration::from_secs(15);
 /// con la envoltura de siempre, no un `text/event-stream` que nunca trae nada.
 pub async fn stream(
     State(state): State<AppState>,
-    Path(nombre): Path<String>,
+    Path(archivo): Path<String>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, std::io::Error>> + Send + 'static>, AppError> {
-    let unidad = UnitName::parse(&nombre)?;
-
-    // Solo lo descubierto en la raíz: una unidad generada desde otra
-    // ruta contesta `unit_not_found` sin abrir el flujo ni preguntar a
-    // Podman por un contenedor que no es de podpot gobernar.
-    exigir_descubierta(&state, &unidad).await?;
+    // Solo un servicio descubierto en la raíz, por su nombre de
+    // archivo: un recurso o un archivo fuera de la raíz contesta
+    // `unit_not_found` sin abrir el flujo ni preguntar a Podman por
+    // un contenedor que no es de podpot gobernar.
+    let unidad = unidad_para_logs(&state, &archivo).await?;
     let estado = state.systemd.status(&unidad).await?;
     exigir_quadlet(&estado)?;
 
@@ -277,7 +275,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/podpot-demo-db.service/logs/stream",
+            "/api/v1/model/entities/podpot-demo-db.container/logs/stream",
         )
         .await;
 
@@ -313,7 +311,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/podpot-demo-db.service/logs/stream",
+            "/api/v1/model/entities/podpot-demo-db.container/logs/stream",
         )
         .await;
 
@@ -340,7 +338,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/podpot-demo-db.service/logs/stream",
+            "/api/v1/model/entities/podpot-demo-db.container/logs/stream",
         )
         .await;
         let mut cuerpo = respuesta.into_body().into_data_stream();
@@ -380,7 +378,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/podpot-demo-db.service/logs/stream",
+            "/api/v1/model/entities/podpot-demo-db.container/logs/stream",
         )
         .await;
         let mut cuerpo = respuesta.into_body().into_data_stream();
@@ -440,7 +438,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/podpot-demo-web.service/logs/stream",
+            "/api/v1/model/entities/podpot-demo-web.container/logs/stream",
         )
         .await;
 
@@ -471,7 +469,7 @@ mod tests {
         let (status, cuerpo) = peticion(
             &entorno.app(),
             Method::POST,
-            "/api/v1/units/podpot-demo-db.service/logs/stream",
+            "/api/v1/model/entities/podpot-demo-db.container/logs/stream",
         )
         .await;
 
@@ -488,7 +486,7 @@ mod tests {
         let respuesta = peticion_cruda(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/podpot-demo-db.service/logs/stream",
+            "/api/v1/model/entities/podpot-demo-db.container/logs/stream",
         )
         .await;
 
@@ -513,7 +511,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cookie(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/podpot-demo-db.service/logs/stream",
+            "/api/v1/model/entities/podpot-demo-db.container/logs/stream",
             &cookie_de_sesion(),
         )
         .await;
@@ -566,7 +564,7 @@ mod tests {
         let (status, cuerpo) = peticion(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/cron.service/logs/stream",
+            "/api/v1/model/entities/cron.container/logs/stream",
         )
         .await;
 

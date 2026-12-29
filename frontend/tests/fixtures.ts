@@ -13,7 +13,12 @@ import type {
   TarjetaDelModelo,
 } from '../src/types/modelo'
 
-export function unidad(campos: Partial<QuadletUnit> & { name: string }): QuadletUnit {
+/** Una unidad de prueba con la tarjeta en la que el modelo la pondría. */
+export type UnidadDePrueba = QuadletUnit & { tarjeta: string }
+
+export function unidad(
+  campos: Partial<QuadletUnit> & { name: string; tarjeta?: string },
+): UnidadDePrueba {
   return {
     // Valor por defecto del contrato: la API publica el nombre de fichero real.
     // Aquí solo se rellena con la forma más común (`<stem>.container`) para que
@@ -25,9 +30,9 @@ export function unidad(campos: Partial<QuadletUnit> & { name: string }): Quadlet
     active_state: 'active',
     sub_state: 'running',
     unit_file_state: 'generated',
-    // Valor por defecto solo para las pruebas: cada caso que afirme algo sobre
-    // la agrupación pasa su propio `stack` explícitamente.
-    stack: campos.name.replace(/\.service$/, ''),
+    // Tarjeta por defecto solo para las pruebas: cada caso que afirme algo
+    // sobre la agrupación pasa su propia `tarjeta` explícitamente.
+    tarjeta: campos.name.replace(/\.service$/, ''),
     protected: false,
     ...campos,
   }
@@ -243,12 +248,12 @@ export function modeloDelPanel(
 }
 
 /**
- * Instantánea equivalente a una lista de unidades del modelo viejo:
- * contenedores como servicios en la tarjeta de su `stack` y el resto de
- * tipos gobernados como recursos. Solo para adaptar pruebas de pantalla que
+ * Instantánea equivalente a una lista de unidades de prueba:
+ * contenedores como servicios en su tarjeta y el resto de tipos
+ * gobernados como recursos. Solo para adaptar pruebas de pantalla que
  * afirman comportamiento conservado —edición, borrado, reautenticación—.
  */
-export function modeloDesdeUnidades(unidades: QuadletUnit[]): InstantaneaDelModelo {
+export function modeloDesdeUnidades(unidades: UnidadDePrueba[]): InstantaneaDelModelo {
   const services: ServicioDelModelo[] = []
   const resources: RecursoDelModelo[] = []
   for (const unidad of unidades) {
@@ -274,8 +279,8 @@ export function modeloDesdeUnidades(unidades: QuadletUnit[]): InstantaneaDelMode
       services.push(
         servicioDelModelo({
           id: unidad.file_name,
-          card_id: `label:${unidad.stack}`,
-          card_name: unidad.stack,
+          card_id: `label:${unidad.tarjeta}`,
+          card_name: unidad.tarjeta,
           protected: unidad.protected,
           state: fallida ? 'failed' : enMarcha ? 'running' : 'stopped',
           systemd: {

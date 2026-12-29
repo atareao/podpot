@@ -1,5 +1,9 @@
 # Follow-ups de identidad en la tabla de unidades
 
+
+> **Documento histórico.** Describe deudas de identidad de la tabla anterior, superada por el panel de tarjetas de la fase 1. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Cierre de tres deudas de identidad detectadas al archivar `identidad-file-name-tabla`: el `Popconfirm` de borrado no usaba la misma identidad que la fila y los nombres accesibles, un test simulaba un `file_name` nulo con un cast que contradice el contrato, y el test de orden dependía de `indexOf` sobre `textContent`.

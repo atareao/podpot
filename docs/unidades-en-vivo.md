@@ -1,5 +1,9 @@
 # unidades-en-vivo — panel en vivo con SSE
 
+
+> **Documento histórico.** Describe el canal SSE del listado viejo de unidades, retirado al cerrar la fase 1: el canal vigente es el del modelo, `GET /api/v1/model/stream`. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Un canal **SSE** (`text/event-stream`) que empuja al panel la instantánea de las quadlets cuando cambia su estado en systemd, sin que el usuario actúe. Materializa la decisión arquitectónica de usar **D-Bus directo (`zbus`)** frente al shell-out: el estado autoritativo vive en systemd y se empuja con sus señales.

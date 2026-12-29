@@ -12,11 +12,6 @@ import type { InstantaneaDelModelo } from '../types/modelo'
 import Crear from './crear'
 
 // La capa de red se dobla entera: las pruebas de pantalla no hablan con la API.
-vi.mock('../api/units', () => ({
-  listarUnidades: vi.fn(),
-  accionDeUnidad: vi.fn(),
-}))
-
 vi.mock('../api/modelo', () => ({
   obtenerModelo: vi.fn(),
   accionDeTarjeta: vi.fn(),

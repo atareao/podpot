@@ -13,7 +13,7 @@ import {
   useDetalleDeQuadlet,
   useEditarQuadlet,
   useVerificarQuadlet,
-} from '../hooks/useUnits'
+} from '../hooks/useQuadlets'
 import { useAccionDelModelo, useModelo } from '../hooks/useModelo'
 import { unidadDeServicio, unidadesDelModelo } from '../lib/unidadDelModelo'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'

@@ -4,21 +4,17 @@ import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { modeloDesdeUnidades, unidad } from '../../tests/fixtures'
+import type { UnidadDePrueba } from '../../tests/fixtures'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { ErrorDeApi } from '../api/envelope'
 import { accionDeEntidad, accionDeTarjeta, obtenerModelo } from '../api/modelo'
 import { borrarQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
 import { irAReautenticar } from '../api/sesion'
 import { guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
-import type { QuadletAfectada, QuadletDetalle, QuadletUnit } from '../types/api'
+import type { QuadletAfectada, QuadletDetalle } from '../types/api'
 import Unidades from './unidades'
 
 // La capa de red se dobla entera: las pruebas de pantalla no hablan con la API.
-vi.mock('../api/units', () => ({
-  listarUnidades: vi.fn(),
-  accionDeUnidad: vi.fn(),
-}))
-
 vi.mock('../api/modelo', () => ({
   obtenerModelo: vi.fn(),
   accionDeTarjeta: vi.fn(),
@@ -42,18 +38,18 @@ vi.mock('../api/sesion', () => ({
  * Doble de la carga inicial: las pruebas escriben unidades y aquí se
  * convierten a la instantánea del modelo que la página consume ahora.
  */
-const listarUnidades = {
-  mockResolvedValue(unidades: QuadletUnit[]) {
+const cargarUnidades = {
+  mockResolvedValue(unidades: UnidadDePrueba[]) {
     vi.mocked(obtenerModelo).mockResolvedValue(modeloDesdeUnidades(unidades))
-    return listarUnidades
+    return cargarUnidades
   },
-  mockResolvedValueOnce(unidades: QuadletUnit[]) {
+  mockResolvedValueOnce(unidades: UnidadDePrueba[]) {
     vi.mocked(obtenerModelo).mockResolvedValueOnce(modeloDesdeUnidades(unidades))
-    return listarUnidades
+    return cargarUnidades
   },
   mockRejectedValueOnce(error: unknown) {
     vi.mocked(obtenerModelo).mockRejectedValueOnce(error)
-    return listarUnidades
+    return cargarUnidades
   },
 }
 
@@ -93,7 +89,7 @@ beforeEach(() => {
 
 describe('pantalla de quadlets', () => {
   it('lista cada quadlet con su estado', async () => {
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', active_state: 'active', sub_state: 'running' }),
       unidad({ name: 'db.service', active_state: 'failed', sub_state: 'failed' }),
     ])
@@ -115,7 +111,7 @@ describe('pantalla de quadlets', () => {
   })
 
   it('muestra un aviso cuando no hay quadlets', async () => {
-    listarUnidades.mockResolvedValue([])
+    cargarUnidades.mockResolvedValue([])
 
     montar()
 
@@ -124,7 +120,7 @@ describe('pantalla de quadlets', () => {
 
   it('ante un error de carga lo explica y permite reintentar', async () => {
     const usuario = userEvent.setup()
-    listarUnidades
+    cargarUnidades
       .mockRejectedValueOnce(new ErrorDeApi(500, 'internal_error', 'no se pudo hablar con systemd'))
       .mockResolvedValueOnce([unidad({ name: 'web.service' })])
 
@@ -140,7 +136,7 @@ describe('pantalla de quadlets', () => {
 
   it('arranca una quadlet, avisa del resultado y refresca el estado', async () => {
     const usuario = userEvent.setup()
-    listarUnidades
+    cargarUnidades
       .mockResolvedValueOnce([
         unidad({ name: 'web.service', active_state: 'inactive', sub_state: 'dead' }),
       ])
@@ -177,7 +173,7 @@ describe('pantalla de quadlets', () => {
 
   it('un error de acción avisa y mantiene el estado real de la unidad', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', active_state: 'inactive', sub_state: 'dead' }),
     ])
     vi.mocked(accionDeEntidad).mockRejectedValue(
@@ -197,7 +193,7 @@ describe('pantalla de quadlets', () => {
   })
 
   it('la principal no lleva el formulario siempre visible y ofrece acceso a crear', async () => {
-    listarUnidades.mockResolvedValue([unidad({ name: 'web.service', stack: 'atareao' })])
+    cargarUnidades.mockResolvedValue([unidad({ name: 'web.service', tarjeta: 'atareao' })])
 
     montar()
 
@@ -213,9 +209,9 @@ describe('pantalla de quadlets', () => {
 
   it('al volver de crear avisa y precarga la búsqueda con el fichero creado', async () => {
     window.history.replaceState(null, '', '/?creada=web.container')
-    listarUnidades.mockResolvedValue([
-      unidad({ name: 'web.service', stack: 'atareao' }),
-      unidad({ name: 'db.service', stack: 'atareao' }),
+    cargarUnidades.mockResolvedValue([
+      unidad({ name: 'web.service', tarjeta: 'atareao' }),
+      unidad({ name: 'db.service', tarjeta: 'atareao' }),
     ])
 
     montar()
@@ -245,7 +241,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('al pulsar «Editar» pide la definición y precarga el tipo y los campos reales', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue(contenedor)
@@ -263,7 +259,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('precarga el tipo que devuelve la definición', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({
         name: 'web-data-volume.service',
         file_name: 'web-data.volume',
@@ -289,7 +285,7 @@ describe('edición de quadlets desde el panel', () => {
   it('mientras llega la definición avisa de que está cargando y aún no abre el formulario', async () => {
     const usuario = userEvent.setup()
     const definicion = diferido<QuadletDetalle>()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockReturnValue(definicion.promesa)
@@ -308,7 +304,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('si la definición no se puede leer, muestra el error de la API y no abre el formulario', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockRejectedValue(
@@ -328,7 +324,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('guarda con PATCH sobre el nombre de fichero y refresca el listado', async () => {
     const usuario = userEvent.setup()
-    listarUnidades
+    cargarUnidades
       .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
       .mockResolvedValueOnce([unidad({ name: 'web.service' })])
     vi.mocked(obtenerQuadlet).mockResolvedValue(contenedor)
@@ -355,7 +351,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('conserva los campos que el formulario no expone y devolvió la definición', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({
@@ -393,8 +389,8 @@ describe('edición de quadlets desde el panel', () => {
 
   it('editar un servicio etiquetado conserva etiqueta y referencias por archivo', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
-      unidad({ name: 'web.service', stack: 'atareao', unit_file_state: 'generated' }),
+    cargarUnidades.mockResolvedValue([
+      unidad({ name: 'web.service', tarjeta: 'atareao', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({
       ...contenedor,
@@ -430,7 +426,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('edita una .image desde el panel, ya sin el bloqueo anterior', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({
         name: 'app-image.service',
         file_name: 'app.image',
@@ -469,7 +465,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('edita una .build desde el panel conservando archivo y etiqueta', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({
         name: 'app-build.service',
         file_name: 'app.build',
@@ -515,7 +511,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('un error de edición muestra el mensaje de la API y no refresca el listado', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue(contenedor)
@@ -536,7 +532,7 @@ describe('edición de quadlets desde el panel', () => {
 
   it('cancelar la edición cierra el formulario sin llamar a la API', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue(contenedor)
@@ -558,7 +554,7 @@ describe('edición de quadlets desde el panel', () => {
     const usuario = userEvent.setup()
     const definicion = diferido<QuadletDetalle>()
     const guardado = diferido<QuadletAfectada>()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({
         name: 'web.service',
         active_state: 'inactive',
@@ -594,7 +590,7 @@ describe('identidad publicada por la API', () => {
     const usuario = userEvent.setup()
     // `web-volume.service` no permite reconstruir el fichero: la inversa
     // resolvería al volumen `web.volume`, pero el fichero real es otro.
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({
         name: 'web-volume.service',
         file_name: 'web-volume.container',
@@ -622,7 +618,7 @@ describe('identidad publicada por la API', () => {
 
   it('el título de la tarjeta de edición usa el file_name publicado', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', file_name: 'web.container', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({
@@ -644,7 +640,7 @@ describe('identidad publicada por la API', () => {
 
   it('borra usando el file_name publicado, sin invertir el nombre de unidad', async () => {
     const usuario = userEvent.setup()
-    listarUnidades
+    cargarUnidades
       .mockResolvedValueOnce([
         unidad({
           name: 'web-volume.service',
@@ -683,7 +679,7 @@ describe('dos quadlets con el mismo nombre de unidad', () => {
     const usuario = userEvent.setup()
     // Un contenedor `web-volume` y un volumen `web` comparten la unidad
     // `web-volume.service`; el panel debe operar sobre el fichero de cada fila.
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({
         name: 'web-volume.service',
         file_name: 'web-volume.container',
@@ -722,7 +718,7 @@ describe('dos quadlets con el mismo nombre de unidad', () => {
 describe('borrado de quadlets desde el panel', () => {
   it('pide confirmación antes de borrar y no envía petición si se cancela', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
 
@@ -742,7 +738,7 @@ describe('borrado de quadlets desde el panel', () => {
 
   it('verifica la identidad con un GET antes de enviar el DELETE, y luego borra', async () => {
     const usuario = userEvent.setup()
-    listarUnidades
+    cargarUnidades
       .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
       .mockResolvedValueOnce([])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
@@ -768,7 +764,7 @@ describe('borrado de quadlets desde el panel', () => {
 
   it('si la verificación falla no envía el DELETE y muestra el error', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({
         name: 'web-volume.service',
         file_name: 'web-volume.container',
@@ -794,7 +790,7 @@ describe('borrado de quadlets desde el panel', () => {
 
   it('borra al confirmar y refresca el listado sin la quadlet', async () => {
     const usuario = userEvent.setup()
-    listarUnidades
+    cargarUnidades
       .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
       .mockResolvedValueOnce([])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
@@ -817,7 +813,7 @@ describe('borrado de quadlets desde el panel', () => {
 
   it('borrar la quadlet que se está editando cierra el formulario', async () => {
     const usuario = userEvent.setup()
-    listarUnidades
+    cargarUnidades
       .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
       .mockResolvedValueOnce([])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container', image: 'nginx' })
@@ -844,7 +840,7 @@ describe('borrado de quadlets desde el panel', () => {
 
   it('un error de borrado muestra el mensaje de la API y no refresca el listado', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
@@ -863,7 +859,7 @@ describe('borrado de quadlets desde el panel', () => {
 
   it('el aviso de borrado usa la identidad del modelo, el nombre de archivo', async () => {
     const usuario = userEvent.setup()
-    listarUnidades
+    cargarUnidades
       .mockResolvedValueOnce([unidad({ name: 'web.service', file_name: 'web.container' })])
       .mockResolvedValueOnce([])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
@@ -886,7 +882,7 @@ describe('borrado de quadlets desde el panel', () => {
 describe('visor de logs desde el panel', () => {
   it('abre el visor de la unidad al pulsar «Logs» y se suscribe a su canal', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
+    cargarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
     montar()
 
@@ -896,7 +892,7 @@ describe('visor de logs desde el panel', () => {
     // El canal de logs usa el nombre de unidad; la última suscripción es la suya
     // (la primera es la del listado en vivo, abierta al montar la pantalla).
     const fuente = EventSourceFalso.instancias.at(-1)!
-    expect(fuente.url).toBe('/api/v1/units/web.service/logs/stream')
+    expect(fuente.url).toBe('/api/v1/model/entities/web.container/logs/stream')
   })
 })
 
@@ -904,17 +900,17 @@ describe('acciones de tarjeta en lote desactivadas hasta el PR 4', () => {
   /** Cinco servicios de la tarjeta `db`: dos parados, dos en marcha y uno fallido. */
   function tarjetaMixta() {
     return [
-      unidad({ name: 'db-0.service', stack: 'db', active_state: 'inactive', sub_state: 'dead' }),
-      unidad({ name: 'db-1.service', stack: 'db', active_state: 'active', sub_state: 'running' }),
-      unidad({ name: 'db-2.service', stack: 'db', active_state: 'inactive', sub_state: 'dead' }),
-      unidad({ name: 'db-3.service', stack: 'db', active_state: 'failed', sub_state: 'failed' }),
-      unidad({ name: 'db-4.service', stack: 'db', active_state: 'active', sub_state: 'running' }),
+      unidad({ name: 'db-0.service', tarjeta: 'db', active_state: 'inactive', sub_state: 'dead' }),
+      unidad({ name: 'db-1.service', tarjeta: 'db', active_state: 'active', sub_state: 'running' }),
+      unidad({ name: 'db-2.service', tarjeta: 'db', active_state: 'inactive', sub_state: 'dead' }),
+      unidad({ name: 'db-3.service', tarjeta: 'db', active_state: 'failed', sub_state: 'failed' }),
+      unidad({ name: 'db-4.service', tarjeta: 'db', active_state: 'active', sub_state: 'running' }),
     ]
   }
 
   it('la tarjeta se acciona en lote solo sobre sus servicios', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue(tarjetaMixta())
+    cargarUnidades.mockResolvedValue(tarjetaMixta())
     vi.mocked(accionDeTarjeta).mockResolvedValue({
       action: 'start',
       target_type: 'card',
@@ -946,7 +942,7 @@ describe('acciones de tarjeta en lote desactivadas hasta el PR 4', () => {
 
   it('la acción individual sigue disponible dentro de la tarjeta', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue(tarjetaMixta())
+    cargarUnidades.mockResolvedValue(tarjetaMixta())
     vi.mocked(accionDeEntidad).mockResolvedValue({
       action: 'start',
       target_type: 'entity',
@@ -965,7 +961,7 @@ describe('acciones de tarjeta en lote desactivadas hasta el PR 4', () => {
   })
 
   it('actualiza el contador de la tarjeta de (0/0) a (1/1) con un evento del modelo', async () => {
-    listarUnidades.mockResolvedValue([])
+    cargarUnidades.mockResolvedValue([])
 
     montar()
 
@@ -974,7 +970,7 @@ describe('acciones de tarjeta en lote desactivadas hasta el PR 4', () => {
     act(() => {
       EventSourceFalso.instancias[0]!.emitir('model', {
         data: modeloDesdeUnidades([
-          unidad({ name: 'db.service', stack: 'db', active_state: 'active' }),
+          unidad({ name: 'db.service', tarjeta: 'db', active_state: 'active' }),
         ]),
       })
     })
@@ -989,7 +985,7 @@ describe('acciones de tarjeta en lote desactivadas hasta el PR 4', () => {
 describe('reautenticación delicada en el panel', () => {
   it('guardar con reauth_required guarda el borrador y salta a reautenticarse', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({
@@ -1027,7 +1023,7 @@ describe('reautenticación delicada en el panel', () => {
       image: 'nginx:borrador',
     })
     window.history.replaceState(null, '', '/?editar=web.container')
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({
@@ -1051,7 +1047,7 @@ describe('reautenticación delicada en el panel', () => {
 
   it('borrar con reauth_required salta a reautenticarse y no reejecuta el borrado', async () => {
     const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
     vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
@@ -1072,7 +1068,7 @@ describe('reautenticación delicada en el panel', () => {
 
   it('al volver reautenticado avisa de confirmar de nuevo y no borra solo', async () => {
     window.history.replaceState(null, '', '/?reautenticado=1')
-    listarUnidades.mockResolvedValue([
+    cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
 

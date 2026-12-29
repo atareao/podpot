@@ -28,7 +28,7 @@ const FilaDeRegistro = memo(function FilaDeRegistro({ linea }: { linea: LineaEnV
  * se pasa `null` al hook en caso contrario y este da de baja la suscripción.
  */
 export function ModalDeRegistros({ abierto, unidad, onCerrar }: ModalDeRegistrosProps) {
-  const { lineas, error } = useRegistrosDeUnidad(abierto ? unidad.name : null)
+  const { lineas, error } = useRegistrosDeUnidad(abierto ? unidad.file_name : null)
   const [busqueda, setBusqueda] = useState('')
   const contenedor = useRef<HTMLDivElement>(null)
   const fin = useRef<HTMLDivElement>(null)

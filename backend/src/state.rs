@@ -5,7 +5,7 @@
 //! `Arc` porque no cambia desde el arranque, el cliente de systemd, el progreso
 //! de los trabajos y la
 //! fuente de registros van detrás de un `Arc<dyn …>` porque son objetos que guardan
-//! su propia conexión —o su propio canal—, y los dos canales son clones de
+//! su propia conexión —o su propio canal—, y los canales son clones de
 //! manejadores de tokio, que por dentro son un `Arc`.
 
 use std::net::SocketAddr;
@@ -17,13 +17,14 @@ use crate::auth::AuthState;
 use crate::config::Config;
 use crate::podman::FuenteInventario;
 use crate::registros::FuenteDeRegistros;
-use crate::systemd::{ProgresoDeTrabajos, SystemdClient, UnitStatus};
+use crate::systemd::{ProgresoDeTrabajos, SystemdClient};
 
-/// Cuántas instantáneas caben en el canal de eventos antes de perder la más vieja.
+/// Cuántos avisos caben en el canal del modelo antes de perder el más viejo.
 ///
-/// Perder una no rompe nada —cada evento lleva la instantánea **completa**, así que
-/// el siguiente la sustituye—, pero la capacidad no puede ser cero: con cero no
-/// habría eventos y el panel se quedaría congelado sin que nada lo delatara.
+/// Perder uno no rompe nada —cada aviso reconstruye la instantánea
+/// **completa**, así que el siguiente la pone al día—, pero la
+/// capacidad no puede ser cero: con cero no habría avisos y el panel
+/// se quedaría congelado sin que nada lo delatara.
 pub const CAPACIDAD_DE_EVENTOS: usize = 32;
 
 /// Lo que cada manejador recibe del servidor.
@@ -64,15 +65,6 @@ pub struct AppState {
     /// quien escucha reconstruye la instantánea entera, así ningún
     /// estado incremental puede divergir de las tres capas.
     pub avisos_modelo: broadcast::Sender<()>,
-    /// Las instantáneas que publica el fan-out, para el canal en vivo.
-    ///
-    /// Lleva **instantáneas del dominio** y no JSON: así el dominio no conoce HTTP
-    /// y la capa API traduce con el mismo recorte que el listado
-    /// (`GET /api/v1/units`), de forma que el contenido del stream y el de la
-    /// consulta son idénticos por construcción. Es `broadcast` porque los
-    /// suscriptores son varios —cada cliente del stream— y ninguno manda a los
-    /// demás.
-    pub eventos: broadcast::Sender<Vec<UnitStatus>>,
     /// El cierre del proceso: cuando vale `true`, el servidor se está apagando.
     ///
     /// Es un `watch` —un valor que se puede leer muchas veces y del que se
@@ -101,7 +93,7 @@ impl AppState {
     /// entero.
     ///
     /// Los canales entran hechos por la misma razón: sus extremos «de escritura»
-    /// —el emisor de eventos y el disparador del cierre— tienen que quedarse fuera
+    /// —el emisor de avisos y el disparador del cierre— tienen que quedarse fuera
     /// del estado, en quien arranca, y un canal se construye con sus dos mitades a
     /// la vez.
     ///
@@ -116,7 +108,6 @@ impl AppState {
         registros: Arc<dyn FuenteDeRegistros>,
         inventario: Arc<dyn FuenteInventario>,
         avisos_modelo: broadcast::Sender<()>,
-        eventos: broadcast::Sender<Vec<UnitStatus>>,
         apagado: watch::Receiver<bool>,
     ) -> Self {
         let auth = AuthState::from_config(&config);
@@ -128,7 +119,6 @@ impl AppState {
             registros,
             inventario,
             avisos_modelo,
-            eventos,
             apagado,
             auth,
         }

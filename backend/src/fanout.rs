@@ -1,15 +1,16 @@
-//! El fan-out: convierte los avisos del vigilante en instantáneas publicadas.
+//! El fan-out: convierte los avisos del vigilante en avisos al modelo.
 //!
 //! Es la junta entre las dos mitades del canal en vivo. El vigilante
-//! ([`UnitWatcher`]) dice «algo cambió» y no transporta datos; el estado
-//! ([`AppState`]) lleva instantáneas completas. Esta tarea es lo que va de uno al
-//! otro: por cada aviso, vuelve a preguntar el listado y publica el resultado.
+//! ([`UnitWatcher`]) dice «algo cambió» y no transporta datos; el canal
+//! del modelo ([`AppState::avisos_modelo`]) dice «reconstruye». Esta
+//! tarea es lo que va de uno al otro: por cada aviso del vigilante,
+//! avisa al modelo y quien escucha reconstruye la instantánea entera
+//! desde archivos, systemd y Podman.
 //!
-//! Que el aviso no traiga datos es lo que hace que esta tarea sea tan corta: no
-//! hay que decidir **qué** cambió —una unidad que arranca, una quadlet nueva, un
-//! `daemon-reload`— ni mantener un estado incremental que pueda divergir de
-//! systemd. Se recalcula la instantánea entera por el mismo camino que usa el
-//! listado, y publicarla es idempotente: quien la reciba sustituye la suya.
+//! Que el aviso no traiga datos es lo que hace que esta tarea sea tan
+//! corta: no hay que decidir **qué** cambió —una unidad que arranca,
+//! una quadlet nueva, un `daemon-reload`— ni mantener un estado
+//! incremental que pueda divergir de las tres capas.
 
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
@@ -28,14 +29,12 @@ pub fn arrancar(estado: AppState, vigilante: &dyn UnitWatcher) -> JoinHandle<()>
     tokio::spawn(ejecutar(estado, avisos))
 }
 
-/// El bucle del fan-out: por cada aviso, recalcula la instantánea y la publica.
+/// El bucle del fan-out: por cada aviso, avisa al modelo.
 ///
 /// Termina —sin dejar nada colgado— cuando el proceso se apaga o cuando el
 /// vigilante se va, que es lo que pasa si se cae el bus.
 pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
     let AppState {
-        systemd,
-        eventos,
         avisos_modelo,
         mut apagado,
         ..
@@ -45,7 +44,7 @@ pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
         tokio::select! {
             biased;
 
-            // El cierre se mira primero: apagándose no se recalcula nada más.
+            // El cierre se mira primero: apagándose no se avisa de nada más.
             cierre = apagado.wait_for(|apagado| *apagado) => {
                 let _ = cierre;
                 return;
@@ -53,34 +52,20 @@ pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
             aviso = avisos.recv() => match aviso {
                 Ok(()) => {}
                 // El fan-out se quedó atrás y el canal tiró avisos viejos. No
-                // hay nada que recuperar: el recálculo es de la instantánea
-                // entera, así que este aviso ya la pone al día.
+                // hay nada que recuperar: la reconstrucción es de la
+                // instantánea entera, así que este aviso ya la pone al día.
                 Err(broadcast::error::RecvError::Lagged(omitidos)) => {
                     tracing::debug!(
                         omitidos,
-                        "el fan-out se saltó avisos de cambio: se recalcula igual"
+                        "el fan-out se saltó avisos de cambio: se avisa igual"
                     );
                 }
                 Err(broadcast::error::RecvError::Closed) => return,
             },
         }
 
-        // El modelo se reconstruye tras cada aviso aunque el listado
-        // viejo falle: su capa systemd se declarará degradada en la
-        // instantánea en vez de quedarse con la foto anterior.
+        // Sin suscriptores el envío falla, y no es un error: nadie mira.
         let _ = avisos_modelo.send(());
-
-        match systemd.quadlets().await {
-            // Sin suscriptores el envío falla, y no es un error: nadie mira.
-            Ok(instantanea) => {
-                let _ = eventos.send(instantanea);
-            }
-            Err(error) => tracing::warn!(
-                %error,
-                "no se pudo recalcular la instantánea de quadlets: el panel no se refrescará \
-                 hasta el siguiente cambio"
-            ),
-        }
     }
 }
 
@@ -89,7 +74,7 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use crate::systemd::{SystemdClient, UnitAction, UnitName, fake::FakeSystemd};
+    use crate::systemd::fake::FakeSystemd;
     use crate::test_support::entorno_con_vigilante;
 
     use super::arrancar;
@@ -98,43 +83,23 @@ mod tests {
     /// memoria, corto para que una prueba rota no cuelgue la suite.
     const ESPERA: Duration = Duration::from_secs(5);
 
-    /// Escenario «Cambio detectado por señal»: un aviso del vigilante hace que el
-    /// fan-out recalcule la instantánea y la publique.
-    ///
-    /// La instantánea que se comprueba es la **recalculada**, no la del aviso: el
-    /// aviso no lleva datos, así que lo que se mide es que el cambio ocurrido en el
-    /// doble —una quadlet que arranca— está en lo publicado.
+    /// Escenario «Cambio detectado por señal»: un aviso del vigilante
+    /// llega como aviso al modelo, para que reconstruya la instantánea.
     #[tokio::test]
-    async fn un_aviso_publica_la_instantanea_recalculada() {
+    async fn un_aviso_del_vigilante_avisa_al_modelo() {
         let doble = Arc::new(FakeSystemd::demo());
         let (entorno, vigilante) = entorno_con_vigilante(doble.clone()).await;
 
         // Suscribirse antes de arrancar: el canal no guarda historia.
-        let mut instantaneas = entorno.state().eventos.subscribe();
+        let mut avisos = entorno.state().avisos_modelo.subscribe();
         let fanout = arrancar(entorno.state().clone(), vigilante.as_ref());
 
-        let web = UnitName::parse("podpot-demo-web.service").expect("nombre de la muestra");
-        doble
-            .action(&web, UnitAction::Start)
-            .await
-            .expect("el doble conoce la quadlet de muestra");
         doble.notificar();
 
-        let instantanea = tokio::time::timeout(ESPERA, instantaneas.recv())
+        tokio::time::timeout(ESPERA, avisos.recv())
             .await
-            .expect("el aviso tiene que producir una instantánea")
+            .expect("el aviso tiene que llegar al modelo")
             .expect("el canal sigue vivo mientras el fan-out exista");
-
-        let web = instantanea
-            .iter()
-            .find(|unidad| unidad.name.as_str() == "podpot-demo-web.service")
-            .expect("la instantánea lleva las dos quadlets de muestra");
-
-        assert_eq!(
-            web.active_state,
-            crate::systemd::ActiveState::Active,
-            "la instantánea tiene que reflejar el arranque, no el estado anterior"
-        );
 
         entorno.cerrar();
         tokio::time::timeout(ESPERA, fanout)

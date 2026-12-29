@@ -40,7 +40,7 @@ describe('clienteDeConsultas', () => {
     const cliente = clienteRapido()
     const espia = vi.spyOn(cliente, 'invalidateQueries')
 
-    await consultaQueFalla(cliente, claves.units, new ErrorDeApi(401, 'unauthorized', 'sin sesión'))
+    await consultaQueFalla(cliente, claves.modelo, new ErrorDeApi(401, 'unauthorized', 'sin sesión'))
 
     expect(espia).toHaveBeenCalledWith({ queryKey: claves.sesion })
   })
@@ -58,7 +58,7 @@ describe('clienteDeConsultas', () => {
     const cliente = clienteRapido()
     const espia = vi.spyOn(cliente, 'invalidateQueries')
 
-    await consultaQueFalla(cliente, claves.units, new ErrorDeApi(500, 'boom', 'fallo'))
+    await consultaQueFalla(cliente, claves.modelo, new ErrorDeApi(500, 'boom', 'fallo'))
 
     expect(espia).not.toHaveBeenCalled()
   })
@@ -68,7 +68,7 @@ describe('clienteDeConsultas', () => {
 
     const intentos = await consultaQueFalla(
       cliente,
-      claves.units,
+      claves.modelo,
       new ErrorDeApi(401, 'unauthorized', 'sin sesión'),
     )
 
@@ -78,7 +78,7 @@ describe('clienteDeConsultas', () => {
   it('un error que no es de sesión sí se reintenta una vez', async () => {
     const cliente = clienteRapido()
 
-    const intentos = await consultaQueFalla(cliente, claves.units, new ErrorDeApi(500, 'boom', 'fallo'))
+    const intentos = await consultaQueFalla(cliente, claves.modelo, new ErrorDeApi(500, 'boom', 'fallo'))
 
     expect(intentos).toBe(2)
   })

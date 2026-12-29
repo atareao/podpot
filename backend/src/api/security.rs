@@ -342,7 +342,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cabeceras(
             &entorno.app(),
             Method::POST,
-            "/api/v1/units/podpot-demo.service/start",
+            "/api/v1/model/entities/podpot-demo-web.container/start",
             &[HOST_LOCAL],
             None,
         )
@@ -354,7 +354,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cabeceras(
             &entorno.app(),
             Method::POST,
-            "/api/v1/units/podpot-demo.service/start",
+            "/api/v1/model/entities/podpot-demo-web.container/start",
             &[HOST_LOCAL, CSRF],
             None,
         )
@@ -422,7 +422,7 @@ mod tests {
             .expect("index de prueba");
         let entorno = entorno_con_panel(panel.path()).await;
 
-        for ruta in ["/api/v1/health", "/api/v1/units", "/"] {
+        for ruta in ["/api/v1/health", "/api/v1/model", "/"] {
             let (status, cuerpo) = peticion_con_cabeceras(
                 &entorno.app(),
                 Method::GET,
@@ -524,7 +524,7 @@ mod tests {
         let (status, cuerpo) = peticion_con_cabeceras(
             &entorno.app(),
             Method::POST,
-            "/api/v1/units/podpot-demo.service/start",
+            "/api/v1/model/entities/podpot-demo-web.container/start",
             &[
                 HOST_LOCAL,
                 CSRF,
@@ -540,7 +540,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cabeceras(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/stream",
+            "/api/v1/model/stream",
             &[
                 HOST_LOCAL,
                 ("cookie", &cookie),
@@ -557,7 +557,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cabeceras(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/stream",
+            "/api/v1/model/stream",
             &[
                 HOST_LOCAL,
                 ("cookie", &cookie),
@@ -572,7 +572,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cabeceras(
             &entorno.app(),
             Method::POST,
-            "/api/v1/units/podpot-demo.service/start",
+            "/api/v1/model/entities/podpot-demo-web.container/start",
             &[HOST_LOCAL, CSRF, ("cookie", &cookie)],
             None,
         )
@@ -589,7 +589,7 @@ mod tests {
         let (status, cuerpo) = peticion_con_cabeceras(
             &entorno.app(),
             Method::POST,
-            "/api/v1/units/podpot-demo.service/start",
+            "/api/v1/model/entities/podpot-demo-web.container/start",
             &[HOST_LOCAL, CSRF, ("sec-fetch-site", "cross-site")],
             None,
         )
@@ -640,7 +640,7 @@ mod tests {
         let respuesta = peticion_cruda_con_cabeceras(
             &entorno.app(),
             Method::GET,
-            "/api/v1/units/stream",
+            "/api/v1/model/stream",
             &[HOST_LOCAL],
             None,
         )

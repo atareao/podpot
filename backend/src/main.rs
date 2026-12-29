@@ -74,10 +74,9 @@ async fn main() -> ExitCode {
     // foto— y un socket ausente degrada la capa, no el arranque.
     let inventario = Arc::new(PodmanInventario::new(config.podman_socket.clone()));
 
-    // 6. Los dos canales del canal en vivo. Sus extremos «de escritura» se quedan
-    //    aquí: el de los eventos lo comparte el estado —el fan-out publica por él—
+    // 6. Los canales del canal en vivo. Sus extremos «de escritura» se quedan
+    //    aquí: el de avisos lo comparte el estado —el fan-out publica por él—
     //    y el del cierre lo dispara la señal de terminación.
-    let (eventos, _) = broadcast::channel(CAPACIDAD_DE_EVENTOS);
     let (avisos_modelo, _) = broadcast::channel(CAPACIDAD_DE_EVENTOS);
     let (disparador, apagado) = watch::channel(false);
 
@@ -89,7 +88,6 @@ async fn main() -> ExitCode {
         registros,
         inventario,
         avisos_modelo,
-        eventos,
         apagado,
     );
     let direccion = estado.bind_address();

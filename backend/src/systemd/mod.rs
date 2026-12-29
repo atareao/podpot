@@ -6,7 +6,6 @@
 //! pruebas viven en los submódulos.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use serde::{Serialize, Serializer};
@@ -399,8 +398,8 @@ impl Serialize for UnitFileState {
 /// Las primeras se distinguen por la extensión; las segundas, porque no tienen
 /// procedencia: una quadlet **siempre** viene de un fichero.
 ///
-/// **No viaja al cliente**: la API publica nombre y estados, no rutas del
-/// sistema de ficheros del usuario.
+/// **No viaja al cliente** como ruta: el modelo publica el nombre de
+/// archivo descubierto y contrasta la procedencia en el servidor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UnitOrigin(String);
 
@@ -421,39 +420,6 @@ impl UnitOrigin {
     /// La ruta del fichero de origen, tal cual.
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-
-    /// El nombre de fichero de la quadlet: el **basename** de la procedencia.
-    ///
-    /// Es la identidad con la que operan `PATCH`/`DELETE /api/v1/quadlets/{name}`
-    /// —el fichero `<stem>.<kind>`, p. ej. `web.container`—. Se publica **sólo**
-    /// este último componente y nunca la ruta entera, que es una ruta del sistema
-    /// de ficheros del usuario. Devuelve `None` cuando la procedencia es
-    /// desconocida: una unidad transitoria no tiene fichero.
-    pub fn file_name(&self) -> Option<&str> {
-        if self.es_desconocido() {
-            return None;
-        }
-
-        std::path::Path::new(&self.0)
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-    }
-
-    /// El directorio que contiene el fichero de origen.
-    ///
-    /// Es la fuente real de la quadlet: systemd genera la unidad desde ahí, y es
-    /// donde debe estar un eventual `groups.toml`. Una procedencia relativa sin
-    /// directorio (`web.container`) no produce un directorio ficticio.
-    pub fn directorio(&self) -> Option<PathBuf> {
-        if self.es_desconocido() {
-            return None;
-        }
-
-        Path::new(&self.0)
-            .parent()
-            .filter(|directorio| !directorio.as_os_str().is_empty())
-            .map(Path::to_path_buf)
     }
 
     /// ¿No se pudo leer la procedencia?
@@ -527,16 +493,6 @@ impl UnitStatus {
     /// unidad; aquello enseñaba las transitorias como si fueran contenedores.
     pub fn is_quadlet(&self) -> bool {
         self.is_generated() && self.origin.es_fuente_de_quadlet()
-    }
-
-    /// El nombre de fichero de la quadlet, derivado de su procedencia.
-    ///
-    /// Delega en [`UnitOrigin::file_name`]: el basename del `SourcePath` es la
-    /// identidad real de la quadlet (`web.container`), y el dato vive aquí —en el
-    /// dominio— para poder probarlo con el doble y no recalcularlo en la capa API.
-    /// Devuelve `None` cuando la procedencia es desconocida.
-    pub fn file_name(&self) -> Option<&str> {
-        self.origin.file_name()
     }
 }
 
@@ -642,8 +598,8 @@ fn es_origen_de_quadlet(origen: &str) -> bool {
 
 /// Una unidad cargada tal como la lee el modelo de tres verdades.
 ///
-/// Envuelve [`UnitStatus`] con el `LoadState` que el listado viejo no
-/// necesitaba: para el modelo, una unidad presente en `ListUnits` con
+/// Envuelve [`UnitStatus`] con el `LoadState`: para el modelo, una
+/// unidad presente en `ListUnits` con
 /// carga `loaded` y procedencia que casa con el archivo es la unidad
 /// suya; una ausente, o con otra procedencia, es pendiente de
 /// daemon-reload. Sin este dato, «no cargada» y «parada» se
@@ -673,36 +629,19 @@ impl UnidadCargada {
 /// bus y la traducción de errores vive en un solo sitio.
 #[async_trait]
 pub trait SystemdClient: Send + Sync + fmt::Debug {
-    /// Las quadlets del usuario, con su estado.
-    ///
-    /// Sólo las quadlets: ni las unidades del sistema, ni las de escritorio, ni
-    /// las que no genera nadie. Si no hay ninguna, la lista viene vacía y **no**
-    /// es un error: un usuario sin quadlets es un usuario con el panel vacío.
-    async fn quadlets(&self) -> Result<Vec<UnitStatus>, SystemdError>;
-
     /// Las unidades cargadas que el modelo necesita contrastar.
     ///
     /// Devuelve las esperadas por los archivos descubiertos —aunque no
     /// sean Quadlets reconocidas, para ver el choque cuando una unidad
     /// ajena lleva el nombre esperado— y las Quadlets generadas —para
     /// ver la unidad vieja cuando un `ServiceName=` cambió sin
-    /// daemon-reload—. La implementación por defecto contesta con el
-    /// listado de Quadlets dado por cargado; el cliente real y el
-    /// doble la afinan con lo que cada uno sabe.
+    /// daemon-reload—. Es la única lectura de conjunto: el
+    /// descubrimiento es por archivos en la raíz, no por unidades
+    /// generadas de cualquier ruta.
     async fn unidades_para_modelo(
         &self,
-        _esperadas: &[UnitName],
-    ) -> Result<Vec<UnidadCargada>, SystemdError> {
-        Ok(self
-            .quadlets()
-            .await?
-            .into_iter()
-            .map(|estado| UnidadCargada {
-                estado,
-                load_state: "loaded".to_owned(),
-            })
-            .collect())
-    }
+        esperadas: &[UnitName],
+    ) -> Result<Vec<UnidadCargada>, SystemdError>;
 
     /// El estado de una unidad concreta.
     async fn status(&self, unit: &UnitName) -> Result<UnitStatus, SystemdError>;
@@ -1221,65 +1160,10 @@ mod tests {
         }
     }
 
-    /// Escenarios «Quadlet con fichero» y «Procedencia desconocida»: el nombre de
-    /// fichero es el **basename** de la procedencia —no la ruta entera—, y sólo
-    /// los bordes de `Path::file_name()` deciden cuándo no hay nombre.
-    ///
-    /// La tabla fija los bordes de la regla: una ruta normal, una sin separador,
-    /// una terminada en `/` —que `Path::file_name()` resuelve al último
-    /// componente, no a vacío— y los orígenes que **no** tienen basename: el
-    /// vacío (`desconocido()`), la raíz y el directorio padre.
-    #[test]
-    fn el_nombre_de_fichero_es_el_basename_de_la_procedencia() {
-        let casos: [(&str, Option<&str>); 6] = [
-            // Escenario «Quadlet con fichero»: ruta normal.
-            (
-                "/home/lorenzo/.config/containers/systemd/web.container",
-                Some("web.container"),
-            ),
-            // Una procedencia relativa también tiene basename.
-            ("web.container", Some("web.container")),
-            // El `/` final lo ignora `Path`: el último componente sigue siendo
-            // `systemd`. Se documenta tal cual porque systemd siempre informa un
-            // fichero, no un directorio.
-            ("/home/lorenzo/.config/containers/systemd/", Some("systemd")),
-            // Escenario «Procedencia desconocida»: sin fichero no hay nombre.
-            ("", None),
-            // La raíz y el padre no tienen componente final.
-            ("/", None),
-            ("..", None),
-        ];
-
-        for (origen, esperado) in casos {
-            assert_eq!(
-                UnitOrigin::desde(origen).file_name(),
-                esperado,
-                "procedencia {origen:?}"
-            );
-        }
-
-        // `desconocido()` es el vacío, y no tiene nombre de fichero.
-        assert_eq!(UnitOrigin::desconocido().file_name(), None);
-    }
-
-    /// Y el estado lo expone delegando en su procedencia.
-    #[test]
-    fn el_estado_expone_el_nombre_de_fichero_de_su_procedencia() {
-        let estado = UnitStatus {
-            origin: UnitOrigin::desde(
-                "/home/lorenzo/.config/containers/systemd/centinela-db.container",
-            ),
-            ..unidad("centinela-db.service", ActiveState::Active, "running")
-        };
-
-        assert_eq!(estado.file_name(), Some("centinela-db.container"));
-    }
-
     /// La serialización del estado **no** publica la ruta de la que salió la
-    /// unidad —la procedencia sigue omitida—, pero el accesor del dominio sí da
-    /// su nombre de fichero.
+    /// unidad: la procedencia sigue omitida.
     #[test]
-    fn la_serializacion_del_estado_no_publica_la_ruta_pero_el_accesor_da_el_nombre() {
+    fn la_serializacion_del_estado_no_publica_la_ruta() {
         let estado = unidad("centinela-db.service", ActiveState::Active, "running");
 
         let json = serde_json::to_value(&estado).expect("el estado se serializa");
@@ -1291,11 +1175,6 @@ mod tests {
         assert!(
             !json.to_string().contains("/home/lorenzo"),
             "la ruta del sistema de ficheros no puede viajar: {json}"
-        );
-        assert_eq!(
-            estado.file_name(),
-            Some("prueba.container"),
-            "el accesor sí da el basename, aunque la ruta no se publique"
         );
     }
 
@@ -1312,11 +1191,12 @@ mod tests {
         }
     }
 
-    /// Escenario «Hay quadlets instaladas»: el listado trae cada quadlet por su
-    /// nombre. Lo que no es una quadlet se queda fuera aunque systemd lo llame
-    /// `generated` —o aunque sea una unidad transitoria con `SourcePath` vacío—.
+    /// La lectura para el modelo trae las Quadlets generadas y las
+    /// esperadas aunque no sean Quadlets —el choque de nombre tiene
+    /// que verse—; lo demás se queda fuera aunque systemd lo llame
+    /// `generated`.
     #[tokio::test]
-    async fn el_doble_lista_las_quadlets_y_solo_las_quadlets() {
+    async fn el_doble_lee_para_el_modelo_quadlets_y_esperadas() {
         let cliente = FakeSystemd::con([
             unidad("centinela-db.service", ActiveState::Active, "running"),
             // `generated` también, pero de escritorio: no es una quadlet.
@@ -1354,25 +1234,29 @@ mod tests {
             },
         ]);
 
-        let listado = cliente.quadlets().await.expect("el doble no falla");
+        let esperada = UnitName::parse("cron.service").expect("nombre válido");
+        let lectura = cliente
+            .unidades_para_modelo(&[esperada])
+            .await
+            .expect("el doble no falla");
 
-        let nombres: Vec<&str> = listado.iter().map(|u| u.name.as_str()).collect();
-        assert_eq!(nombres, ["centinela-db.service"]);
+        let nombres: Vec<&str> = lectura.iter().map(|u| u.estado.name.as_str()).collect();
+        assert_eq!(nombres, ["centinela-db.service", "cron.service"]);
     }
 
-    /// Escenario «No hay quadlets»: el listado queda vacío sin error.
+    /// Sin quadlets ni esperadas, la lectura queda vacía sin error.
     #[tokio::test]
-    async fn sin_quadlets_el_listado_queda_vacio_sin_error() {
+    async fn sin_quadlets_la_lectura_queda_vacia_sin_error() {
         let cliente = FakeSystemd::new();
 
-        let listado = cliente
-            .quadlets()
+        let lectura = cliente
+            .unidades_para_modelo(&[])
             .await
             .expect("un usuario sin quadlets no es un error");
 
         assert!(
-            listado.is_empty(),
-            "se esperaba un listado vacío: {listado:?}"
+            lectura.is_empty(),
+            "se esperaba una lectura vacía: {lectura:?}"
         );
     }
 
@@ -1521,7 +1405,7 @@ mod tests {
 
         assert!(
             cliente
-                .quadlets()
+                .unidades_para_modelo(&[])
                 .await
                 .expect("el doble no falla")
                 .is_empty()

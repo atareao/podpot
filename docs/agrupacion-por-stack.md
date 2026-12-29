@@ -1,5 +1,9 @@
 # Agrupación de quadlets por stack
 
+
+> **Documento histórico.** Describe la agrupación por stack anterior a las tarjetas por etiqueta, superada por la fase 1 (`plans/PLAN-033-ARCHIVED.md`). Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 El listado de unidades del panel agrupa las quadlets que forman una misma aplicación. `foo.container`, `foo-volume.volume` y `foo-network.network` aparecen juntas bajo el stack `foo`, con el estado y las acciones de cada unidad conservados.

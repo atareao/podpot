@@ -2199,7 +2199,7 @@ mod tests {
         let original = claims_de_cookie(&cookie);
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(respuesta.status(), StatusCode::OK);
         assert!(
@@ -2261,7 +2261,7 @@ mod tests {
         let cookie = sesion_con_refresh(&entorno, "jti-a-rotar", "refresh-viejo").await;
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
         assert_eq!(respuesta.status(), StatusCode::OK);
 
         let auth = entorno
@@ -2299,7 +2299,7 @@ mod tests {
         let cookie = sesion_con_refresh(&entorno, "jti-revocado", "refresh-revocado").await;
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(
             respuesta.status(),
@@ -2333,7 +2333,7 @@ mod tests {
         // cookie —todavía vigente por su `exp`— la siguiente tampoco pasa, en vez
         // de resucitar por la renovación local.
         let segunda =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(
             segunda.status(),
@@ -2378,10 +2378,10 @@ mod tests {
 
         let (a, b) = tokio::join!(
             async move {
-                peticion_cruda_con_cookie(&app_a, Method::GET, "/api/v1/units", &cookie_a).await
+                peticion_cruda_con_cookie(&app_a, Method::GET, "/api/v1/model", &cookie_a).await
             },
             async move {
-                peticion_cruda_con_cookie(&app_b, Method::GET, "/api/v1/units", &cookie_b).await
+                peticion_cruda_con_cookie(&app_b, Method::GET, "/api/v1/model", &cookie_b).await
             },
         );
 
@@ -2421,7 +2421,7 @@ mod tests {
         let cookie = sesion_con_refresh(&entorno, "jti-error", "refresh-vigente").await;
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(
             respuesta.status(),
@@ -2470,7 +2470,7 @@ mod tests {
         let original = claims_de_cookie(&cookie);
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(
             respuesta.status(),
@@ -2555,7 +2555,7 @@ mod tests {
         let cookie = format!("{SESSION_COOKIE_NAME}={token}");
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(
             respuesta.status(),
@@ -2648,7 +2648,7 @@ mod tests {
         let cookie = sesion_con_refresh(&entorno, "jti-caido", "refresh-vigente").await;
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(
             respuesta.status(),
@@ -2697,7 +2697,7 @@ mod tests {
         let cookie = cookie_de_sesion_con_jti(Some("jti-sin-refresh"), ahora_en_segundos() + 3600);
 
         let respuesta =
-            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/units", &cookie).await;
+            peticion_cruda_con_cookie(&entorno.app(), Method::GET, "/api/v1/model", &cookie).await;
 
         assert_eq!(respuesta.status(), StatusCode::OK);
         assert!(

@@ -41,18 +41,18 @@ fn socket() -> PathBuf {
     PathBuf::from(runtime).join("podman/podman.sock")
 }
 
-/// El listado de quadlets del gestor de usuario, para tener unidades que mirar.
+/// Las quadlets generadas que conoce el gestor, para tener unidades que mirar.
 async fn unidades() -> Vec<podpot::systemd::UnitName> {
     let cliente = DbusSystemdClient::connect_user()
         .await
         .expect("estas pruebas necesitan el bus de systemd del usuario");
 
     cliente
-        .quadlets()
+        .unidades_para_modelo(&[])
         .await
         .expect("ListUnits tiene que contestar contra el bus de usuario")
         .into_iter()
-        .map(|unidad| unidad.name)
+        .map(|cargada| cargada.estado.name)
         .collect()
 }
 

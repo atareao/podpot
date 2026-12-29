@@ -1,7 +1,7 @@
 /**
  * Contrato que fijan estos tests para GREEN:
  * - `ModalDeRegistros({ abierto, unidad, onCerrar })`. Con `abierto` y `unidad`
- *   abre `useRegistrosDeUnidad(unidad.name)`; al cerrar se da de baja el canal.
+ *   abre `useRegistrosDeUnidad(unidad.file_name)`; al cerrar se da de baja el canal.
  * - Muestra cada línea con su origen (`stdout`/`stderr`), busca con
  *   `aria-label="Buscar en registros"` y autodesplaza solo si el usuario está
  *   pegado al fondo del contenedor `role="log"`.
@@ -56,7 +56,7 @@ describe('ModalDeRegistros', () => {
   it('abre el canal de la unidad y muestra las líneas con su origen', async () => {
     montar()
     const fuente = EventSourceFalso.instancias.at(-1)!
-    expect(fuente.url).toBe('/api/v1/units/web.service/logs/stream')
+    expect(fuente.url).toBe('/api/v1/model/entities/web.container/logs/stream')
 
     emitir(fuente, [
       { line: 'servidor listo', stream: 'stdout' },

@@ -6,8 +6,8 @@
 //! tiene que enseñar la casa con la capa que falta marcada, no una
 //! pantalla de error entera.
 //!
-//! El canal empuja instantáneas completas reconstruidas, como el
-//! viejo de unidades: el primer evento al conectar y uno nuevo tras
+//! El canal empuja instantáneas completas reconstruidas: el primer
+//! evento al conectar y uno nuevo tras
 //! cada aviso —cambio de unidad oído por el fan-out o acción
 //! conocida de podpot—. Al reconectar se reconstruye de nuevo; una
 //! instantánea vieja nunca se enseña como actual.
@@ -48,8 +48,8 @@ pub async fn instantanea(
 
 /// `GET /api/v1/model/stream` — la instantánea, en vivo.
 ///
-/// La suscripción va antes de construir la inicial, como en el canal
-/// viejo: un cambio entre la construcción y la suscripción no puede
+/// La suscripción va antes de construir la inicial: un cambio entre
+/// la construcción y la suscripción no puede
 /// perderse. La inicial nunca falla por una capa caída, así que el
 /// flujo abre siempre tras el gate.
 pub async fn stream(
@@ -511,48 +511,38 @@ pub async fn accionar_entidad(
     }))
 }
 
-/// Guarda de raíz para las rutas viejas de acción y logs.
+/// La unidad de un servicio descubierto, para pedir sus logs.
 ///
-/// Solo se acciona lo descubierto en la raíz: la unidad tiene que ser
-/// la esperada por un archivo descubierto y su procedencia tiene que
-/// casar con ese archivo. Si no, `unit_not_found` aunque systemd la
-/// conozca. Con la capa systemd degradada se deja pasar: la llamada
-/// al gestor fallará como indisponible, que es el desenlace honesto,
-/// y nada se ejecuta a ciegas porque el gestor no contesta.
-pub(crate) async fn exigir_descubierta(
+/// Solo un servicio del modelo —por nombre de archivo— tiene logs:
+/// un recurso, un archivo no soportado o uno fuera de la raíz
+/// contesta `unit_not_found` sin abrir el flujo. Si la unidad
+/// cargada viene de otra ruta, tampoco es la suya: mismo
+/// `unit_not_found`, aunque systemd la conozca. Con la capa systemd
+/// degradada se devuelve la esperada y la llamada al gestor fallará
+/// como indisponible, que es el desenlace honesto.
+pub(crate) async fn unidad_para_logs(
     state: &AppState,
-    unidad: &UnitName,
-) -> Result<(), AppError> {
+    archivo: &str,
+) -> Result<UnitName, AppError> {
     let foto = construir(state).await;
-    if foto.layers.systemd.status != "ok" {
-        return Ok(());
-    }
-
-    let casa = foto
+    let servicio = foto
         .services
         .iter()
-        .map(|servicio| {
-            (
-                &servicio.systemd.expected_unit,
-                servicio.systemd.origin_matches,
-            )
-        })
-        .chain(foto.resources.iter().map(|recurso| {
-            (
-                &recurso.systemd.expected_unit,
-                recurso.systemd.origin_matches,
-            )
-        }))
-        .any(|(esperada, origen_casa)| esperada == unidad.as_str() && origen_casa == Some(true));
+        .find(|servicio| servicio.id == archivo)
+        .ok_or_else(|| {
+            AppError::from(SystemdError::UnitNotFound {
+                unit: archivo.to_owned(),
+            })
+        })?;
 
-    if casa {
-        Ok(())
-    } else {
-        Err(SystemdError::UnitNotFound {
-            unit: unidad.as_str().to_owned(),
+    if servicio.systemd.origin_matches == Some(false) {
+        return Err(SystemdError::UnitNotFound {
+            unit: servicio.systemd.expected_unit.clone(),
         }
-        .into())
+        .into());
     }
+
+    Ok(UnitName::parse(&servicio.systemd.expected_unit)?)
 }
 
 #[cfg(test)]
@@ -1018,8 +1008,9 @@ mod tests {
         assert_eq!(fake.acciones(), 1);
     }
 
-    /// Guarda de raíz: unidad de otra ruta como no encontrada en la
-    /// acción vieja y en logs, sin ejecutar.
+    /// Guarda de raíz: la API vieja ya no existe, accionar por el
+    /// modelo lo bloqueado no ejecuta y los logs de un archivo cuya
+    /// unidad viene de otra ruta dan `unit_not_found`.
     #[tokio::test]
     async fn unidad_fuera_de_la_raiz_no_se_acciona_ni_da_logs() {
         let fake = Arc::new(FakeSystemd::con([
@@ -1047,22 +1038,32 @@ mod tests {
         // otra ruta: no es la suya.
         escribir(&entorno, "web.container", "[Container]\nImage=nginx\n");
 
+        // La API vieja murió con el modelo anterior.
+        for ruta in ["/api/v1/units", "/api/v1/units/stream"] {
+            let (status, cuerpo) = peticion(&entorno.app(), Method::GET, ruta).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{ruta}: {cuerpo}");
+            assert_eq!(cuerpo["error"]["code"], "not_found");
+        }
+        // Accionar el servicio cuya unidad viene de otra ruta queda
+        // bloqueado con motivo, sin ejecutar.
+        let (status, cuerpo) = peticion(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/model/entities/web.container/stop",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["outcome"], "blocked", "{cuerpo}");
+        // Y sus logs, como los de un archivo fuera de la raíz, dan
+        // `unit_not_found` sin abrir el flujo.
         for ruta in [
-            "/api/v1/units/ajena.service/start",
-            "/api/v1/units/web.service/stop",
+            "/api/v1/model/entities/web.container/logs/stream",
+            "/api/v1/model/entities/ajena.container/logs/stream",
         ] {
-            let (status, cuerpo) = peticion(&entorno.app(), Method::POST, ruta).await;
+            let (status, cuerpo) = peticion(&entorno.app(), Method::GET, ruta).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{ruta}: {cuerpo}");
             assert_eq!(cuerpo["error"]["code"], "unit_not_found");
         }
-        let (status, cuerpo) = peticion(
-            &entorno.app(),
-            Method::GET,
-            "/api/v1/units/ajena.service/logs/stream",
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{cuerpo}");
-        assert_eq!(cuerpo["error"]["code"], "unit_not_found");
         assert_eq!(fake.acciones(), 0, "fuera de la raíz no se ejecuta");
     }
 

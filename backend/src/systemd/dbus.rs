@@ -383,63 +383,6 @@ impl DbusSystemdClient {
 
 #[async_trait]
 impl SystemdClient for DbusSystemdClient {
-    async fn quadlets(&self) -> Result<Vec<UnitStatus>, SystemdError> {
-        let manager = self.manager().await?;
-
-        let listado: Vec<Entrada> = manager.call("ListUnits", &()).await.map_err(transporte)?;
-
-        let mut quadlets = Vec::new();
-
-        for entrada in listado {
-            let (nombre, _, _, active_state, sub_state, _, _, _, _, _) = entrada;
-
-            let unit_file_state = match manager
-                .call::<_, _, String>("GetUnitFileState", &(nombre.as_str(),))
-                .await
-            {
-                Ok(estado) => UnitFileState::from_dbus(&estado),
-                // La unidad se descargó entre el listado y esta llamada: no está,
-                // y una unidad que no está no es una quadlet que listar.
-                Err(error) if es_ausencia(&error) => continue,
-                Err(error) => return Err(transporte(error)),
-            };
-
-            if !unit_file_state.is_generated() {
-                continue;
-            }
-
-            let Ok(name) = UnitName::parse(&nombre) else {
-                tracing::warn!(
-                    unidad = %nombre,
-                    "systemd informó de una unidad con un nombre que podpot no reconoce"
-                );
-                continue;
-            };
-
-            let status = UnitStatus {
-                name: name.clone(),
-                active_state: ActiveState::from_dbus(&active_state),
-                sub_state,
-                unit_file_state,
-                origin: self.origen(&name).await?,
-            };
-
-            // La decisión de qué es una quadlet no se toma aquí: se toma en
-            // `UnitStatus::is_quadlet`, que es la misma que toma el doble.
-            if !status.is_quadlet() {
-                continue;
-            }
-
-            quadlets.push(status);
-        }
-
-        // El orden del gestor no es estable entre llamadas; el del panel sí tiene
-        // que serlo.
-        quadlets.sort_by(|izquierda, derecha| izquierda.name.cmp(&derecha.name));
-
-        Ok(quadlets)
-    }
-
     async fn unidades_para_modelo(
         &self,
         esperadas: &[UnitName],

@@ -1,5 +1,9 @@
 # identidad-file-name-tabla
 
+
+> **Documento histórico.** Describe la tabla de unidades anterior al panel de tarjetas de la fase 1; la identidad por nombre de archivo sigue, sin *fallback* al nombre de unidad. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Refactor de presentación en el panel: la tabla de quadlets (`TablaDeUnidades`) identifica cada fila por su **`file_name`** (la identidad real de la quadlet publicada por la API) como dato primario, dejando el **nombre de unidad systemd** (`name`) como dato secundario. Antes, la fila se identificaba por `name`, lo que generaba una asimetría con el resto del sistema (edición/borrado ya operaban por `file_name`).

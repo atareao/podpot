@@ -4,14 +4,14 @@ import { desenvolver } from '../api/envelope'
 import type { LineaDeRegistro } from '../types/api'
 
 /**
- * Canal SSE de logs de una unidad concreta.
+ * Canal SSE de logs de un servicio concreto.
  *
- * `{name}` es el nombre **completo** de la unidad (p. ej. `centinela-db.service`),
- * tal y como lo publica el listado (`unit.name`). Se codifica porque el nombre
- * viaja en un segmento de la ruta.
+ * `{file}` es el nombre de **archivo** del servicio (p. ej.
+ * `centinela-db.container`), la identidad que publica el modelo. Se
+ * codifica porque el nombre viaja en un segmento de la ruta.
  */
-export function rutaDeRegistros(nombre: string): string {
-  return `${RUTA_BASE}/units/${encodeURIComponent(nombre)}/logs/stream`
+export function rutaDeRegistros(archivo: string): string {
+  return `${RUTA_BASE}/model/entities/${encodeURIComponent(archivo)}/logs/stream`
 }
 
 /**
@@ -57,9 +57,9 @@ function esLineaDeRegistro(valor: unknown): valor is LineaDeRegistro {
 }
 
 /**
- * Mantiene los logs de una unidad mientras su visor está abierto.
+ * Mantiene los logs de un servicio mientras su visor está abierto.
  *
- * Con `nombre` no nulo abre una suscripción `EventSource` al canal SSE y, por
+ * Con `archivo` no nulo abre una suscripción `EventSource` al canal SSE y, por
  * cada evento `log` —un evento **con nombre**, de ahí `addEventListener` y no
  * `onmessage`—, desenvuelve su `{data:{line,stream}}` y **encola** la línea. El
  * buffer vive en un `useRef`, no en el estado: así un contenedor parlanchón no
@@ -67,8 +67,8 @@ function esLineaDeRegistro(valor: unknown): valor is LineaDeRegistro {
  * vuelca en un solo `setState` cada `INTERVALO_DE_VOLCADO_MS`, dentro de una
  * `startTransition` para no bloquear la interacción.
  *
- * Con `nombre` nulo no hay suscripción: los logs solo interesan con el visor
- * abierto, así que el canal no se multiplica por unidad.
+ * Con `archivo` nulo no hay suscripción: los logs solo interesan con el visor
+ * abierto, así que el canal no se multiplica por servicio.
  *
  * Un evento ilegible se descarta —no tumba el visor— y un fallo del canal se
  * expone en `error`; ese aviso se limpia al reconectar (`open`), no solo al
@@ -77,7 +77,7 @@ function esLineaDeRegistro(valor: unknown): valor is LineaDeRegistro {
  * cambiar de unidad (o al cerrarla) se vacía lo acumulado, que era de otra
  * suscripción.
  */
-export function useRegistrosDeUnidad(nombre: string | null): EstadoDeRegistros {
+export function useRegistrosDeUnidad(archivo: string | null): EstadoDeRegistros {
   const [lineas, setLineas] = useState<LineaEnVisor[]>([])
   const [error, setError] = useState<string | null>(null)
 
@@ -89,14 +89,14 @@ export function useRegistrosDeUnidad(nombre: string | null): EstadoDeRegistros {
   // Temporizador del volcado por lote, si hay uno programado.
   const volcado = useRef<number | null>(null)
 
-  // Unidad a la que pertenece lo acumulado. Al cambiar de unidad (o al cerrar el
+  // Servicio al que pertenece lo acumulado. Al cambiar de servicio (o al cerrar el
   // visor), lo que había era de otra suscripción y no vale: se ajusta el estado
   // en el propio render —el patrón que React recomienda para «resetear estado
   // cuando cambia una prop»— en vez de en un efecto, que provocaría renders en
   // cascada.
-  const [nombreActual, setNombreActual] = useState<string | null>(nombre)
-  if (nombreActual !== nombre) {
-    setNombreActual(nombre)
+  const [archivoActual, setArchivoActual] = useState<string | null>(archivo)
+  if (archivoActual !== archivo) {
+    setArchivoActual(archivo)
     setLineas([])
     setError(null)
   }
@@ -109,13 +109,13 @@ export function useRegistrosDeUnidad(nombre: string | null): EstadoDeRegistros {
       }
     }
 
-    // Cada suscripción arranca de cero: lo pendiente era de la unidad anterior.
+    // Cada suscripción arranca de cero: lo pendiente era del servicio anterior.
     pendientes.current = []
     secuencia.current = 0
     cancelarVolcado()
 
     // Sin visor abierto no hay canal: los logs solo interesan mientras se ven.
-    if (nombre === null) return
+    if (archivo === null) return
 
     const volcar = (): void => {
       volcado.current = null
@@ -139,7 +139,7 @@ export function useRegistrosDeUnidad(nombre: string | null): EstadoDeRegistros {
       volcado.current = window.setTimeout(volcar, INTERVALO_DE_VOLCADO_MS)
     }
 
-    const fuente = new EventSource(rutaDeRegistros(nombre))
+    const fuente = new EventSource(rutaDeRegistros(archivo))
 
     const alRecibirLinea = (evento: MessageEvent<string>): void => {
       let linea: unknown
@@ -174,7 +174,7 @@ export function useRegistrosDeUnidad(nombre: string | null): EstadoDeRegistros {
       fuente.close()
       cancelarVolcado()
     }
-  }, [nombre])
+  }, [archivo])
 
   return { lineas, error }
 }

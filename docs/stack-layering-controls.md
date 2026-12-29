@@ -1,5 +1,9 @@
 # stack-layering-controls
 
+
+> **Documento histórico.** Describe la cabecera de stack y el lote del panel anterior; la jerarquía visual sigue, con la variable de fondo de tarjeta, y las acciones son de tarjeta sobre sus contenedores desde la fase 1. Se conserva como historia;
+> no es la vía vigente.
+
 Feature del panel de podpot que introduce una jerarquía visual clara en tema oscuro y permite gestionar un stack completo desde su cabecera. Issue: #72.
 
 ## Qué es

@@ -32,7 +32,6 @@ export function unidadDeServicio(servicio: ServicioDelModelo): QuadletUnit {
     active_state: (servicio.systemd.active_state ?? 'inactive') as ActiveState,
     sub_state: servicio.systemd.sub_state ?? '',
     unit_file_state: servicio.systemd.unit_file_state ?? '',
-    stack: servicio.card_name,
     protected: servicio.protected,
   }
 }
@@ -45,7 +44,6 @@ export function unidadDeRecurso(recurso: RecursoDelModelo): QuadletUnit {
     active_state: (recurso.systemd.active_state ?? 'inactive') as ActiveState,
     sub_state: recurso.systemd.sub_state ?? '',
     unit_file_state: recurso.systemd.unit_file_state ?? '',
-    stack: recurso.name,
     protected: false,
   }
 }

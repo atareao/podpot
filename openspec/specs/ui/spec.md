@@ -15,11 +15,10 @@ llevar su identidad real —el nombre de archivo que publica el
 modelo— como identidad primaria, con el nombre de unidad como dato
 secundario visible, y SHALL usar esa identidad en los nombres
 accesibles de las acciones y del progreso. Ninguna vista SHALL
-agrupar por prefijo de nombre ni leer `groups.toml`, y el panel NO
-SHALL consumir el campo `stack` de la API vieja. La comparación
+agrupar por prefijo de nombre ni leer `groups.toml`. La comparación
 interna del progreso y de la acción en curso SHALL seguir usando el
-nombre de unidad, porque es el identificador que publican el canal de
-trabajos y la API de acciones.
+nombre de unidad, porque es el identificador que publica el canal de
+trabajos.
 
 #### Scenario: Vista de tarjetas
 
@@ -119,7 +118,7 @@ El panel SHALL ofrecer la acción de editar una quadlet existente, reutilizando 
 
 ### Requirement: Borrado de quadlets desde el panel
 
-El panel SHALL ofrecer la acción de borrar una quadlet existente, solicitando confirmación antes de ejecutarla (acción destructiva). La confirmación y el aviso de éxito SHALL identificar la quadlet con la misma identidad que la fila y los nombres accesibles, es decir, el `file_name` publicado por la API. Al confirmar con éxito SHALL refrescar el listado; al fallar SHALL mostrar el `error.message` devuelto por la API.
+El panel SHALL ofrecer la acción de borrar una quadlet existente, solicitando confirmación antes de ejecutarla (acción destructiva). La confirmación y el aviso de éxito SHALL identificar la quadlet con la misma identidad que la fila y los nombres accesibles, es decir, el nombre de archivo que publica el modelo. Al confirmar con éxito SHALL refrescar el listado; al fallar SHALL mostrar el `error.message` devuelto por la API.
 
 #### Scenario: Confirmación antes de borrar
 
@@ -129,14 +128,14 @@ El panel SHALL ofrecer la acción de borrar una quadlet existente, solicitando c
 #### Scenario: Confirmación con la identidad publicada
 
 - **WHEN** el panel muestra la confirmación de borrado de una quadlet
-- **THEN** el título y la descripción SHALL identificar la quadlet por su `file_name`
-- **AND** NO SHALL usar el nombre de unidad como identidad principal cuando el `file_name` esté disponible
+- **THEN** el título y la descripción SHALL identificar la quadlet por su nombre de archivo
+- **AND** NO SHALL usar el nombre de unidad como identidad principal
 
 #### Scenario: Aviso de borrado con la identidad publicada
 
 - **WHEN** el borrado se completa con éxito
-- **THEN** el aviso SHALL identificar la quadlet por su `file_name`
-- **AND** NO SHALL usar el nombre de unidad como identidad principal cuando el `file_name` esté disponible
+- **THEN** el aviso SHALL identificar la quadlet por su nombre de archivo
+- **AND** NO SHALL usar el nombre de unidad como identidad principal
 
 #### Scenario: Borrado confirmado
 
@@ -148,35 +147,23 @@ El panel SHALL ofrecer la acción de borrar una quadlet existente, solicitando c
 - **WHEN** el usuario cancela la confirmación
 - **THEN** NO SHALL enviarse petición alguna de borrado
 
-#### Scenario: Fallback defensivo ante identidad vacía
-
-- **WHEN** una quadlet llega con `file_name` vacío
-- **THEN** la confirmación y el aviso SHALL usar el nombre de unidad como identidad
-- **AND** NO SHALL renderizar el literal `null`
-
 ### Requirement: Identidad de quadlet para las acciones
 
-El panel SHALL usar el `file_name` que publica la API como identidad de la quadlet para las acciones de editar y borrar. El panel NO SHALL deducir el nombre de fichero invirtiendo el nombre de unidad, porque esa regla inversa no es inyectiva y puede apuntar al fichero equivocado. El contrato de la API SHALL tratar `file_name` como cadena no nula; la UI SHALL limitarse a un fallback defensivo ante cadena vacía.
+El panel SHALL usar el nombre de archivo que publica el modelo como identidad de la quadlet para las acciones de editar y borrar. El panel NO SHALL deducir el nombre de fichero invirtiendo el nombre de unidad, porque esa regla inversa no es inyectiva y puede apuntar al fichero equivocado. El modelo siempre publica ese nombre, así que NO SHALL existir *fallback* ante identidad vacía ni sustitución por el nombre de unidad.
 
 #### Scenario: Editar y borrar usan la identidad publicada
 
 - **WHEN** el usuario edita o borra una quadlet del listado
-- **THEN** el panel SHALL operar sobre el `file_name` recibido de la API para esa quadlet
+- **THEN** el panel SHALL operar sobre el nombre de archivo recibido del modelo para esa quadlet
 
 #### Scenario: Dos quadlets con nombres de unidad colisionados
 
 - **WHEN** el listado contiene dos quadlets cuyos nombres de unidad no permiten distinguirlas (p. ej. `web-volume.service`)
-- **THEN** el panel SHALL operar sobre el `file_name` correcto de cada una, sin confundirlas
-
-#### Scenario: Fallback defensivo ante identidad vacía
-
-- **WHEN** una quadlet llega con `file_name` vacío
-- **THEN** la UI SHALL usar el nombre de unidad como identidad mostrada y accesible
-- **AND** NO SHALL renderizar el literal `null`
+- **THEN** el panel SHALL operar sobre el nombre de archivo correcto de cada una, sin confundirlas
 
 ### Requirement: Panel en vivo
 
-El panel SHALL mantenerse al día con el estado real de las quadlets suscribiéndose al canal SSE (`GET /api/v1/units/stream`). Al recibir un evento SHALL actualizar el listado con la instantánea recibida, sin esperar a una acción del usuario. La suscripción SHALL cerrarse al desmontar el panel y SHALL reconectar automáticamente si la conexión se corta. Si el canal no está disponible, el panel SHALL seguir funcionando con la carga inicial de `GET /api/v1/units`.
+El panel SHALL mantenerse al día con el estado real de la casa suscribiéndose al canal SSE del modelo (`GET /api/v1/model/stream`). Al recibir un evento SHALL actualizar la vista con la instantánea recibida, sin esperar a una acción del usuario. La suscripción SHALL cerrarse al desmontar el panel y SHALL reconectar automáticamente si la conexión se corta. Si el canal no está disponible, el panel SHALL seguir funcionando con la carga inicial de `GET /api/v1/model`.
 
 #### Scenario: Cambio reflejado sin acción del usuario
 
@@ -191,7 +178,7 @@ El panel SHALL mantenerse al día con el estado real de las quadlets suscribién
 #### Scenario: Canal no disponible
 
 - **WHEN** el canal SSE no puede establecerse o se corta
-- **THEN** el panel SHALL seguir mostrando el listado de la carga inicial y SHALL reintentar la suscripción
+- **THEN** el panel SHALL seguir mostrando la vista de la carga inicial y SHALL reintentar la suscripción
 
 ### Requirement: Inicio de sesión en el panel
 
@@ -345,38 +332,6 @@ El panel SHALL identificar la quadlet en los avisos de creación, edición y acc
 - **THEN** el aviso SHALL identificar la quadlet por su `file_name`
 - **AND** SHALL usar el término «Quadlet»
 
-### Requirement: Listado agrupado por stack
-
-El panel SHALL mostrar tarjetas agrupadas por el valor de
-`Label=podpot.stack` que publica el modelo, con cabecera que
-identifique la tarjeta, su estado agregado honesto —nunca verde con
-un servicio fallido dentro— y el contador de servicios en marcha.
-Dentro, un servicio por `.container` con su estado, sus
-discrepancias explicadas y sus acciones individuales. Las referencias
-a recursos SHALL enlazar con la ficha del recurso, marcada compartida
-cuando lo usan varias tarjetas. El orden SHALL ser el determinista
-del modelo, de modo que un evento en vivo no reordene tarjetas bajo
-el dedo del usuario.
-
-#### Scenario: Servicios de la misma etiqueta juntos
-
-- **GIVEN** dos servicios con la misma etiqueta y uno con otra
-- **WHEN** se renderiza el listado
-- **THEN** SHALL aparecer dos tarjetas, con los dos primeros servicios
-  dentro de la suya
-
-#### Scenario: Recurso compartido referenciado
-
-- **WHEN** dos tarjetas usan el mismo recurso
-- **THEN** cada una SHALL referenciarlo marcado compartido y la ficha
-  del recurso SHALL decir quién lo usa
-
-#### Scenario: Actualización en vivo sin reordenar
-
-- **WHEN** llega una instantánea nueva por el canal del modelo
-- **THEN** cada tarjeta y servicio SHALL permanecer en su posición,
-  actualizándose solo su estado
-
 ### Requirement: Filtros secundarios por tipo y estado
 
 El panel SHALL ofrecer búsqueda, filtro por tipo y filtro por estado
@@ -455,24 +410,6 @@ ese dato en esta fase.
 - **THEN** cada tarjeta de métrica SHALL reflejar el recuento
   correspondiente y actualizarse con el siguiente evento del canal
 
-### Requirement: Búsqueda con debounce
-
-El panel SHALL ofrecer un campo de búsqueda que filtre por tarjeta,
-servicio, recurso, externo y nombre de archivo, combinable con los
-filtros de tipo y estado.
-
-#### Scenario: Búsqueda por tarjeta
-
-- **WHEN** el usuario escribe el nombre de una tarjeta
-- **THEN** SHALL mostrarse esa tarjeta con sus servicios y los
-  recursos que referencia
-
-#### Scenario: Combinación con filtros
-
-- **WHEN** hay un filtro de estado activo y se escribe texto de
-  búsqueda
-- **THEN** SHALL aplicarse ambos criterios a la vez
-
 ### Requirement: Modal de inspección de quadlet
 
 El panel SHALL permitir abrir un modal de inspección con los campos devueltos por `GET /quadlets/{name}`: imagen, `container_name`, puertos publicados, volúmenes, entornos, red/subred y pod. El modal NO SHALL presentar campos no disponibles en la API.
@@ -522,61 +459,19 @@ El panel SHALL mostrar notificaciones temporales de aproximadamente 3 s de éxit
 
 ### Requirement: Jerarquía visual de fondos del panel
 
-El panel SHALL exponer tres niveles de fondo mediante las variables CSS `--podpot-fondo-pagina`, `--podpot-fondo-stack` y `--podpot-fondo-elemento`. En tema oscuro, la luminancia SHALL cumplir estrictamente `página < contenedor de stack < tarjeta de elemento`, de modo que el fondo de la página sea notablemente más oscuro que el del contenedor del stack. En tema claro SHALL conservarse la apariencia actual sin regresiones.
+El panel SHALL exponer tres niveles de fondo mediante las variables CSS `--podpot-fondo-pagina`, `--podpot-fondo-tarjeta` y `--podpot-fondo-elemento`. En tema oscuro, la luminancia SHALL cumplir estrictamente `página < contenedor de tarjeta < elemento`, de modo que el fondo de la página sea notablemente más oscuro que el del contenedor de la tarjeta. En tema claro SHALL conservarse la apariencia actual sin regresiones.
 
 #### Scenario: Tres niveles en tema oscuro
 
 - **GIVEN** el panel con el tema oscuro activo
-- **WHEN** se renderizan la página, el contenedor de un stack y las tarjetas de sus elementos
-- **THEN** los fondos aplicados SHALL cumplir `página < stack < elemento` en luminancia y SHALL derivarse de los tokens `colorBgLayout`, `colorBgContainer` y `colorBgElevated` de Ant Design
+- **WHEN** se renderizan la página, el contenedor de una tarjeta y sus elementos
+- **THEN** los fondos aplicados SHALL cumplir `página < tarjeta < elemento` en luminancia y SHALL derivarse de los tokens `colorBgLayout`, `colorBgContainer` y `colorBgElevated` de Ant Design
 
 #### Scenario: Tema claro sin regresión
 
 - **GIVEN** el panel con el tema claro activo
 - **WHEN** se renderiza el panel
 - **THEN** SHALL conservarse la apariencia previa y las tres variables CSS SHALL estar definidas
-
-### Requirement: Acciones masivas por stack
-
-
-Arrancar, parar y reiniciar una tarjeta SHALL actuar solo sobre sus
-servicios, nunca sobre los recursos referenciados. Parar una tarjeta
-SHALL pedir confirmación listando los servicios que se paran y
-diciendo qué recursos compartidos se respetan. El resultado SHALL
-enseñarse por servicio: un parcial NO SHALL resumirse como éxito.
-La tarjeta propia protegida NO SHALL poder pararse en lote y su
-reinicio SHALL avisar del corte del panel y pedir reautenticación
-como la acción individual. Lo bloqueado SHALL desactivarse con su
-motivo visible.
-
-#### Scenario: Parar tarjeta con compartido
-
-- **WHEN** el usuario para una tarjeta que referencia una red
-  compartida
-- **THEN** la confirmación SHALL listar los servicios y decir que la
-  red compartida se respeta
-
-#### Scenario: Resultado parcial enseñado
-
-- **WHEN** un servicio falla y otro no al accionar la tarjeta
-- **THEN** el aviso SHALL decir el desenlace de cada servicio sin
-  resumirlo como éxito
-
-### Requirement: Indicador y contador de estado del stack
-
-Cada tarjeta SHALL mostrar su estado agregado en lenguaje llano —
-todo en marcha, todo parado, mezcla, algún fallido, bloqueada o
-desconocido— y un contador `(en marcha/total)` de sus servicios. El
-indicador SHALL acompañarse de texto o `aria-label` que exprese el
-mismo significado que el color. Un agregado verde con un servicio
-fallido dentro NO SHALL mostrarse.
-
-#### Scenario: Tarjeta con un fallido
-
-- **GIVEN** una tarjeta con un servicio en marcha y otro fallido
-- **WHEN** se renderiza su cabecera
-- **THEN** el estado agregado SHALL decir que hay un servicio fallido,
-  no que todo está en marcha
 
 ### Requirement: Cliente del panel con cabecera CSRF
 
@@ -596,7 +491,7 @@ El cliente HTTP del panel SHALL mandar `x-podpot-request: 1` en POST, PUT, PATCH
 
 El panel SHALL detectar el `403` con código `reauth_required` sin tratarlo como pérdida de sesión ni como acceso denegado, y SHALL guiar a reautenticarse con retorno local a la vista actual. Si la acción era guardar una edición, el panel SHALL guardar el borrador del formulario en `sessionStorage` solo al saltar a reautenticar, SHALL restaurarlo al volver a la misma Quadlet y SHALL borrarlo al guardar o cancelar; NO SHALL guardarse borrador en el servidor. Tras reautenticar, el panel NO SHALL reejecutar solo el borrado, la edición ni el reinicio: el usuario confirma otra vez ya reautenticado.
 
-La unidad propia declarada SHALL enseñarse como protegida: parar, editar y borrar SHALL estar deshabilitados con su aviso, la parada masiva del stack SHALL excluirla y reiniciarla SHALL pedir confirmación avisando de que el panel se cortará mientras podpot reinicia.
+La unidad propia declarada SHALL enseñarse como protegida en su tarjeta: parar, editar y borrar SHALL estar deshabilitados con su aviso, la parada de la tarjeta SHALL excluirla o bloquearse con el motivo, y reiniciarla SHALL pedir confirmación avisando de que el panel se cortará mientras podpot reinicia.
 
 #### Scenario: Borrador conservado al reautenticar
 
@@ -608,9 +503,9 @@ La unidad propia declarada SHALL enseñarse como protegida: parar, editar y borr
 - **WHEN** borrar contesta `reauth_required` y el usuario vuelve de reautenticarse
 - **THEN** la Quadlet NO SHALL borrarse sola: SHALL hacer falta confirmar el borrado otra vez
 
-#### Scenario: Unidad protegida en el listado
+#### Scenario: Unidad protegida en la tarjeta
 
-- **WHEN** el listado trae la unidad propia con `protected: true`
+- **WHEN** el modelo trae la unidad propia con `protected: true`
 - **THEN** el panel SHALL marcarla protegida, deshabilitar parar, editar y borrar, y pedir confirmación con aviso de corte para reiniciarla
 
 ### Requirement: Ficha con tres verdades
@@ -679,3 +574,94 @@ Lo que el modelo aún no acciona SHALL desactivarse diciendo por qué: actuar so
 
 - **WHEN** el usuario acciona un recurso que usan varias tarjetas
 - **THEN** la confirmación SHALL listar las tarjetas y servicios afectados antes de ejecutar
+
+### Requirement: Listado en tarjetas
+
+El panel SHALL mostrar tarjetas agrupadas por el valor de
+`Label=podpot.stack` que publica el modelo, con cabecera que
+identifique la tarjeta, su estado agregado honesto —nunca verde con
+un servicio fallido dentro— y el contador de servicios en marcha.
+Dentro, un servicio por `.container` con su estado, sus
+discrepancias explicadas y sus acciones individuales. Las referencias
+a recursos SHALL enlazar con la ficha del recurso, marcada compartida
+cuando lo usan varias tarjetas. El orden SHALL ser el determinista
+del modelo, de modo que un evento en vivo no reordene tarjetas bajo
+el dedo del usuario.
+
+#### Scenario: Servicios de la misma etiqueta juntos
+
+- **GIVEN** dos servicios con la misma etiqueta y uno con otra
+- **WHEN** se renderiza el listado
+- **THEN** SHALL aparecer dos tarjetas, con los dos primeros servicios
+  dentro de la suya
+
+#### Scenario: Recurso compartido referenciado
+
+- **WHEN** dos tarjetas usan el mismo recurso
+- **THEN** cada una SHALL referenciarlo marcado compartido y la ficha
+  del recurso SHALL decir quién lo usa
+
+#### Scenario: Actualización en vivo sin reordenar
+
+- **WHEN** llega una instantánea nueva por el canal del modelo
+- **THEN** cada tarjeta y servicio SHALL permanecer en su posición,
+  actualizándose solo su estado
+
+### Requirement: Acciones de tarjeta
+
+Arrancar, parar y reiniciar una tarjeta SHALL actuar solo sobre sus
+servicios, nunca sobre los recursos referenciados. Parar una tarjeta
+SHALL pedir confirmación listando los servicios que se paran y
+diciendo qué recursos compartidos se respetan. El resultado SHALL
+enseñarse por servicio: un parcial NO SHALL resumirse como éxito.
+La tarjeta propia protegida NO SHALL poder pararse en lote y su
+reinicio SHALL avisar del corte del panel y pedir reautenticación
+como la acción individual. Lo bloqueado SHALL desactivarse con su
+motivo visible.
+
+#### Scenario: Parar tarjeta con compartido
+
+- **WHEN** el usuario para una tarjeta que referencia una red
+  compartida
+- **THEN** la confirmación SHALL listar los servicios y decir que la
+  red compartida se respeta
+
+#### Scenario: Resultado parcial enseñado
+
+- **WHEN** un servicio falla y otro no al accionar la tarjeta
+- **THEN** el aviso SHALL decir el desenlace de cada servicio sin
+  resumirlo como éxito
+
+### Requirement: Indicador y contador de estado de la tarjeta
+
+Cada tarjeta SHALL mostrar su estado agregado en lenguaje llano —
+todo en marcha, todo parado, mezcla, algún fallido, bloqueada o
+desconocido— y un contador `(en marcha/total)` de sus servicios. El
+indicador SHALL acompañarse de texto o `aria-label` que exprese el
+mismo significado que el color. Un agregado verde con un servicio
+fallido dentro NO SHALL mostrarse.
+
+#### Scenario: Tarjeta con un fallido
+
+- **GIVEN** una tarjeta con un servicio en marcha y otro fallido
+- **WHEN** se renderiza su cabecera
+- **THEN** el estado agregado SHALL decir que hay un servicio fallido,
+  no que todo está en marcha
+
+### Requirement: Búsqueda inmediata
+
+El panel SHALL ofrecer un campo de búsqueda que filtre de forma
+inmediata por tarjeta, servicio, recurso, externo y nombre de
+archivo, combinable con los filtros de tipo y estado.
+
+#### Scenario: Búsqueda por tarjeta
+
+- **WHEN** el usuario escribe el nombre de una tarjeta
+- **THEN** SHALL mostrarse esa tarjeta con sus servicios y los
+  recursos que referencia
+
+#### Scenario: Combinación con filtros
+
+- **WHEN** hay un filtro de estado activo y se escribe texto de
+  búsqueda
+- **THEN** SHALL aplicarse ambos criterios a la vez

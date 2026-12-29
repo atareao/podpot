@@ -2,7 +2,7 @@
 //!
 //! Es la otra ruta de la API que no contesta un documento único: devuelve un flujo
 //! `text/event-stream` que no termina hasta que el proceso se apaga. Comparte con
-//! el canal de unidades (`GET /api/v1/units/stream`) la excepción a la envoltura
+//! los canales del modelo y de logs la excepción a la envoltura
 //! única —una respuesta continua no tiene un `data` único—, pero **no** comparte lo
 //! que viaja por dentro:
 //!

@@ -1,5 +1,9 @@
 # Toasts con la identidad publicada
 
+
+> **Documento histórico.** Describe un follow-up de la tabla anterior; la identidad por nombre de archivo sigue en el panel de tarjetas de la fase 1. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Cierre del follow-up #32: los avisos de crear, editar y accionar usan la misma identidad que la fila y el `Popconfirm`, es decir, el `file_name` publicado por la API. Antes mostraban el nombre de unidad.

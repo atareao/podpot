@@ -1,10 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { accionDeUnidad, listarUnidades } from '../api/units'
 import { borrarQuadlet, crearQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
 import { claves } from './claves'
-import { useUnidadesEnVivo } from './useUnidadesEnVivo'
 import type {
-  AccionDeUnidad,
   PeticionDeCreacion,
   QuadletAfectada,
   QuadletCreada,
@@ -12,48 +9,16 @@ import type {
 } from '../types/api'
 
 /**
- * Listado de quadlets con su estado.
- *
- * Además de la consulta, engancha el canal SSE: cada instantánea que llega
- * reemplaza la caché de `['units']`, de modo que el panel refleja los cambios de
- * systemd sin refetch manual (ver `useUnidadesEnVivo`).
- */
-export function useUnits() {
-  useUnidadesEnVivo()
-  return useQuery({
-    queryKey: claves.units,
-    queryFn: ({ signal }) => listarUnidades(signal),
-  })
-}
-
-/**
- * Acción de control (`start`/`stop`/`restart`). Al terminar con éxito, el
- * listado se vuelve a pedir: el estado autoritativo lo tiene systemd, no la
- * respuesta de la acción.
- */
-export function useAccionDeUnidad() {
-  const cliente = useQueryClient()
-  return useMutation({
-    mutationFn: ({ name, accion }: { name: string; accion: AccionDeUnidad }) =>
-      accionDeUnidad(name, accion),
-    onSuccess: () => {
-      void cliente.invalidateQueries({ queryKey: claves.units })
-      return cliente.invalidateQueries({ queryKey: claves.modelo })
-    },
-  })
-}
-
-/**
- * Creación de una quadlet. Al terminar con éxito, el listado se vuelve a pedir:
- * la quadlet recién creada solo aparece cuando systemd la conoce tras la
- * recarga, así que la respuesta de la creación no basta para pintar la tabla.
+ * Creación de una quadlet. Al terminar con éxito, el modelo se vuelve a
+ * pedir: la quadlet recién creada solo aparece cuando el descubrimiento
+ * la ve tras la recarga, así que la respuesta de la creación no basta
+ * para pintarla.
  */
 export function useCrearQuadlet() {
   const cliente = useQueryClient()
   return useMutation({
     mutationFn: (datos: PeticionDeCreacion): Promise<QuadletCreada> => crearQuadlet(datos),
     onSuccess: () => {
-      void cliente.invalidateQueries({ queryKey: claves.units })
       return cliente.invalidateQueries({ queryKey: claves.modelo })
     },
   })
@@ -62,7 +27,7 @@ export function useCrearQuadlet() {
 /**
  * Edición de una quadlet existente. Se identifica por el nombre de **fichero**
  * (`web.container`), no por el de unidad, y el cuerpo es el struct tipado
- * completo del tipo. Al terminar con éxito el listado se vuelve a pedir: la
+ * completo del tipo. Al terminar con éxito el modelo se vuelve a pedir: la
  * recarga de systemd es lo que hace visible el cambio, no la respuesta. La
  * definición cacheada también se tira, que ya no describe el fichero.
  */
@@ -78,7 +43,6 @@ export function useEditarQuadlet() {
     }): Promise<QuadletAfectada> => editarQuadlet(nombre, datos),
     onSuccess: (_afectada, variables) => {
       void cliente.invalidateQueries({ queryKey: claves.quadlet(variables.nombre) })
-      void cliente.invalidateQueries({ queryKey: claves.units })
       return cliente.invalidateQueries({ queryKey: claves.modelo })
     },
   })
@@ -86,7 +50,7 @@ export function useEditarQuadlet() {
 
 /**
  * Borrado de una quadlet existente, por nombre de fichero. Como en la edición,
- * el listado se vuelve a pedir al terminar con éxito: quien lo manda es el
+ * el modelo se vuelve a pedir al terminar con éxito: quien lo manda es el
  * fichero, pero lo que se pinta es el estado que reporta systemd.
  */
 export function useBorrarQuadlet() {
@@ -95,7 +59,6 @@ export function useBorrarQuadlet() {
     mutationFn: (nombre: string): Promise<QuadletAfectada> => borrarQuadlet(nombre),
     onSuccess: (_afectada, nombre) => {
       void cliente.invalidateQueries({ queryKey: claves.quadlet(nombre) })
-      void cliente.invalidateQueries({ queryKey: claves.units })
       return cliente.invalidateQueries({ queryKey: claves.modelo })
     },
   })

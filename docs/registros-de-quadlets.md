@@ -1,5 +1,9 @@
 # registros-de-quadlets — logs de los contenedores de las quadlets en el panel
 
+
+> **Documento histórico.** La ruta de logs que describe, por nombre de unidad, se retiró al cerrar la fase 1: los logs van por nombre de archivo en `GET /api/v1/model/entities/{file}/logs/stream`, todavía desde la API de Podman hasta la fase 3. Se conserva como historia;
+> no es la vía vigente.
+
 ## Qué es
 
 Ver en el panel los **logs del contenedor de una quadlet, en vivo, sin salir del panel**. La feature `unidades-en-vivo` lo había declarado explícitamente **fuera de alcance** (SSE de logs); esta feature lo cubre.
