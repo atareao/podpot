@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -81,10 +81,18 @@ describe('página de creación', () => {
   it('dice que es el formulario tipado provisional y no el editor', () => {
     montar()
 
-    expect(screen.getByText(/formulario tipado provisional/i)).toBeInTheDocument()
-    expect(screen.getByText(/editor seguro llega en la fase 2/i)).toBeInTheDocument()
-    expect(screen.getByText(/crear no arranca nada/i)).toBeInTheDocument()
-    expect(screen.getByText(/no escribe AutoUpdate= hasta la fase 5/i)).toBeInTheDocument()
+    // El aviso lo dice en el título y lo repite en la descripción: se busca
+    // el título exacto dentro del alert, que una regex suelta casaría dos
+    // veces y `getByText` exige un único elemento.
+    const aviso = screen.getByRole('alert')
+    expect(
+      within(aviso).getByText('Formulario tipado provisional, no el editor'),
+    ).toBeInTheDocument()
+    expect(within(aviso).getByText(/editor seguro llega en la fase 2/i)).toBeInTheDocument()
+    expect(within(aviso).getByText(/crear no arranca nada/i)).toBeInTheDocument()
+    expect(
+      within(aviso).getByText(/no escribe AutoUpdate= hasta la fase 5/i),
+    ).toBeInTheDocument()
   })
 
   it('tarjeta nueva: el primer servicio nace con la etiqueta de la tarjeta', async () => {
