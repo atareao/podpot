@@ -1,9 +1,10 @@
 # Editor seguro: generador y copias previas
 
-Estado: editor en el panel con archivos referenciados (fase 2,
-PR 3). La ruta diferida del editor edita el texto entero, la creación
-por los tres caminos termina en él con plantilla y el formulario
-tipado con su guarda canónica murió.
+Estado: editor en el panel con archivos referenciados y mover o
+renombrar por etiqueta (fase 2, PR 4). La ruta diferida del editor
+edita el texto entero, la creación por los tres caminos termina en
+él con plantilla y el formulario tipado con su guarda canónica
+murió.
 
 ## Qué hace guardar
 
@@ -60,6 +61,35 @@ exista: el editor no es un lector de archivos arbitrarios.
   recarga.
 - El contenido nunca va al journal ni a la URL. El registro dice qué
   archivo y qué tarjetas, nunca qué llevaba dentro.
+
+## Mover y renombrar por etiqueta
+
+Mover un servicio a otra tarjeta, a una nueva por nombre o a
+tarjeta propia quitando la etiqueta, y renombrar una tarjeta
+entera, reescribe solo la línea `Label=podpot.stack=...` dentro de
+`[Container]` de cada archivo afectado. El resto queda byte a
+byte: comentarios, orden, claves desconocidas y fines de línea.
+Renombrar archivos y unidades no se hace por esta vía.
+
+- Antes de confirmar se enseña el plan exacto: archivos que se
+  tocan con su huella, origen, destino y si el destino ya existe
+  y los servicios se unen a él. Nunca se unen en silencio.
+  Ejecutar exige esa membresía y esas huellas; si un archivo
+  cambió, no se escribe ninguno y se nombra el que entró en
+  conflicto.
+- La validación es del conjunto en un mismo contexto con todos
+  los candidatos sustituidos. Sin generador alcanzable, ejecutar
+  se bloquea como todo guardado de Quadlet.
+- Se copia antes cada archivo, se escriben todos atómicamente y
+  se pide una sola recarga, sin reiniciar ningún contenedor. Lo
+  que corre queda pendiente de aplicar. Si la escritura falla a
+  mitad, lo escrito se restaura y el parcial se dice con su
+  lista.
+- Lo ambiguo se bloquea con motivo y se arregla en el editor:
+  etiqueta repetida con valores distintos o sin valor, línea
+  continuada o compartida con otras claves, o nombre destino
+  inválido. La tarjeta propia de podpot no se mueve ni se
+  renombra ni recibe uniones.
 
 ## Qué montar
 

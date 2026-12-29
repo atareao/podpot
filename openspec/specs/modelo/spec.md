@@ -18,7 +18,10 @@ SHALL identificarse por su nombre de archivo. El estado agregado de
 una tarjeta SHALL distinguir todo en marcha, todo parado, mezcla,
 algún servicio fallido, discrepancia que impide actuar con seguridad
 y estado desconocido por error de lectura; un agregado verde con un
-servicio fallido dentro NO SHALL permitirse.
+servicio fallido dentro NO SHALL permitirse. Mover un servicio o
+renombrar una tarjeta SHALL cambiar solo la etiqueta en el archivo:
+la siguiente instantánea SHALL enseñar la agrupación nueva y lo que
+corre SHALL seguir como estaba hasta su próximo reinicio.
 
 #### Scenario: Dos servicios con la misma etiqueta
 
@@ -30,6 +33,13 @@ servicio fallido dentro NO SHALL permitirse.
 
 - **WHEN** un `.container` no lleva la etiqueta
 - **THEN** SHALL aparecer en tarjeta propia, marcada como tal
+
+#### Scenario: Agrupación nueva tras mover
+
+- **WHEN** un servicio se mueve a otra tarjeta reescribiendo su
+  etiqueta
+- **THEN** la siguiente instantánea SHALL enseñarlo en la tarjeta
+  destino sin que su contenedor se haya reiniciado
 
 ### Requirement: Recursos sin dueña y grafo de uso
 
@@ -258,7 +268,9 @@ de su archivo y de sus referenciados editables, listando todas las
 tarjetas afectadas si es compartido; sin uso en marcha SHALL ser
 `none`. La tarjeta SHALL agregar lo pendiente de sus servicios y
 recursos referenciados. La comparación SHALL ser en segundos, como
-la fecha que publica el modelo.
+la fecha que publica el modelo. Mover o renombrar un servicio en
+marcha SHALL marcarlo pendiente en su tarjeta destino, porque lo
+que corre nació con la etiqueta anterior.
 
 #### Scenario: Archivo más nuevo que el arranque
 
@@ -285,3 +297,9 @@ la fecha que publica el modelo.
 - **WHEN** un servicio corre y su fecha de arranque no se conoce
 - **THEN** la marca SHALL ser `unknown`, sin inventar pendiente ni
   aplicado
+
+#### Scenario: Movido en marcha queda pendiente
+
+- **WHEN** un servicio en marcha se mueve a otra tarjeta
+- **THEN** SHALL enseñarse en la tarjeta destino marcado pendiente
+  de aplicar hasta su próximo reinicio

@@ -36,8 +36,8 @@ use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::editor::copias::CopiaInfo;
 use crate::editor::generador::EstadoGenerador;
 use crate::editor::{
-    Abierto, EditorError, Guardado, GuardadoReferenciado, GuardadoSeguro, Huella,
-    ReferenciadoAbierto,
+    Abierto, ArchivoDelPlan, EditorError, Guardado, GuardadoReferenciado, GuardadoSeguro, Huella,
+    PlanDeEtiqueta, ReferenciadoAbierto, ResultadoEtiqueta,
 };
 use crate::error::AppError;
 use crate::modelo::{self, ReferenciadoResuelto};
@@ -473,6 +473,405 @@ pub async fn restaurar_referenciado(
         if resultado.is_ok() { "ok" } else { "error" },
     );
     if resultado.as_ref().is_ok_and(|guardado| !guardado.unchanged) {
+        avisar_modelo(&state);
+    }
+    Ok((StatusCode::OK, ApiResponse::new(resultado?)))
+}
+
+/// El cuerpo del plan de mover: destino o nulo para tarjeta propia.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanMover {
+    destination_card: Option<String>,
+}
+
+/// El cuerpo del plan de renombrar: el nombre nuevo.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanRenombrar {
+    destination_card: String,
+}
+
+/// El cuerpo de ejecutar mover: destino, si el plan decía que el
+/// destino ya existía y las huellas enseñadas.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EjecutarMover {
+    destination_card: Option<String>,
+    destination_existed: bool,
+    files: Vec<ArchivoDelPlan>,
+}
+
+/// El cuerpo de ejecutar renombrar: nombre nuevo, si el plan decía
+/// que ya existía y las huellas enseñadas.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EjecutarRenombrar {
+    destination_card: String,
+    destination_existed: bool,
+    files: Vec<ArchivoDelPlan>,
+}
+
+/// Lo resuelto contra el modelo para mover o renombrar: archivos
+/// exactos, origen y si el destino ya existe con quién.
+struct ResolucionEtiqueta {
+    archivos: Vec<String>,
+    origen: Option<String>,
+    destino_existe: bool,
+    destino_servicios: Vec<String>,
+}
+
+/// Si el destino ya es una tarjeta etiquetada y qué servicios suyos
+/// no son de los que se mueven: unir sabiéndolo, nunca en silencio.
+fn destino_en_modelo(
+    instantanea: &modelo::InstantaneaModelo,
+    destino: Option<&str>,
+    archivos: &[String],
+) -> (bool, Vec<String>) {
+    let Some(nombre) = destino else {
+        return (false, Vec::new());
+    };
+    let Some(tarjeta) = instantanea
+        .cards
+        .iter()
+        .find(|tarjeta| !tarjeta.own_card && tarjeta.name == nombre)
+    else {
+        return (false, Vec::new());
+    };
+    let otros: Vec<String> = tarjeta
+        .service_ids
+        .iter()
+        .filter(|id| !archivos.contains(id))
+        .cloned()
+        .collect();
+    (!otros.is_empty(), otros)
+}
+
+/// La tarjeta destino protegida de podpot no recibe uniones.
+fn destino_protegido(instantanea: &modelo::InstantaneaModelo, destino: Option<&str>) -> bool {
+    destino.is_some_and(|nombre| {
+        instantanea
+            .cards
+            .iter()
+            .any(|tarjeta| !tarjeta.own_card && tarjeta.name == nombre && tarjeta.protected)
+    })
+}
+
+/// Resuelve un servicio contra el modelo para moverlo.
+async fn resolver_movimiento(
+    state: &AppState,
+    file_name: &str,
+    destino: Option<&str>,
+) -> Result<ResolucionEtiqueta, AppError> {
+    let instantanea = modelo::construir(
+        &state.config,
+        state.systemd.as_ref(),
+        state.inventario.as_ref(),
+    )
+    .await;
+    let servicio = instantanea
+        .services
+        .iter()
+        .find(|servicio| servicio.id == file_name)
+        .ok_or_else(|| AppError::NotFound(format!("el servicio `{file_name}` no existe")))?;
+    if servicio.protected || state.config.es_quadlet_propia(file_name) {
+        return Err(AppError::ProtectedUnit(
+            "la unidad de podpot no se mueve de tarjeta desde el panel".to_owned(),
+        ));
+    }
+    if destino_protegido(&instantanea, destino) {
+        return Err(AppError::ProtectedUnit(
+            "ningún servicio se une a la tarjeta de podpot desde el panel".to_owned(),
+        ));
+    }
+    let tarjeta = instantanea
+        .cards
+        .iter()
+        .find(|tarjeta| tarjeta.id == servicio.card_id);
+    let origen = match tarjeta {
+        Some(tarjeta) if !tarjeta.own_card => Some(tarjeta.name.clone()),
+        _ => None,
+    };
+    let archivos = vec![file_name.to_owned()];
+    let (destino_existe, destino_servicios) = destino_en_modelo(&instantanea, destino, &archivos);
+    Ok(ResolucionEtiqueta {
+        archivos,
+        origen,
+        destino_existe,
+        destino_servicios,
+    })
+}
+
+/// Resuelve una tarjeta etiquetada contra el modelo para renombrarla.
+async fn resolver_renombrado(
+    state: &AppState,
+    card_id: &str,
+    destino: &str,
+) -> Result<ResolucionEtiqueta, AppError> {
+    let instantanea = modelo::construir(
+        &state.config,
+        state.systemd.as_ref(),
+        state.inventario.as_ref(),
+    )
+    .await;
+    let tarjeta = instantanea
+        .cards
+        .iter()
+        .find(|tarjeta| tarjeta.id == card_id)
+        .ok_or_else(|| AppError::NotFound(format!("la tarjeta `{card_id}` no existe")))?;
+    if tarjeta.protected
+        || tarjeta
+            .service_ids
+            .iter()
+            .any(|id| state.config.es_quadlet_propia(id))
+    {
+        return Err(AppError::ProtectedUnit(
+            "la tarjeta de podpot no se renombra desde el panel".to_owned(),
+        ));
+    }
+    if tarjeta.own_card {
+        return Err(EditorError::BloqueoEtiqueta {
+            file_name: tarjeta.service_ids.first().cloned(),
+            motivo: "una tarjeta propia sin etiqueta no se renombra: \
+                     mueve su servicio poniéndole etiqueta"
+                .to_owned(),
+        }
+        .into());
+    }
+    if destino_protegido(&instantanea, Some(destino)) && destino != tarjeta.name {
+        return Err(AppError::ProtectedUnit(
+            "ninguna tarjeta se fusiona con la de podpot desde el panel".to_owned(),
+        ));
+    }
+    let archivos = tarjeta.service_ids.clone();
+    let (destino_existe, destino_servicios) =
+        destino_en_modelo(&instantanea, Some(destino), &archivos);
+    Ok(ResolucionEtiqueta {
+        archivos,
+        origen: Some(tarjeta.name.clone()),
+        destino_existe,
+        destino_servicios,
+    })
+}
+
+/// El objetivo que se registra de mover o renombrar: origen,
+/// destino y archivos. Nunca contenido.
+fn objetivo_etiqueta(resolucion: &ResolucionEtiqueta, destino: Option<&str>) -> String {
+    format!(
+        "{}->{} archivos={}",
+        resolucion.origen.as_deref().unwrap_or("(propia)"),
+        destino.unwrap_or("(propia)"),
+        resolucion.archivos.join(",")
+    )
+}
+
+/// Pide el plan al pipeline y le pone lo que sale del modelo.
+async fn componer_plan(
+    state: &AppState,
+    resolucion: &ResolucionEtiqueta,
+    destino: Option<&str>,
+) -> Result<PlanDeEtiqueta, AppError> {
+    let mut plan = pipeline(state)
+        .plan_etiqueta(&resolucion.archivos, resolucion.origen.as_deref(), destino)
+        .await?;
+    plan.destination_exists = resolucion.destino_existe;
+    plan.destination_services = resolucion.destino_servicios.clone();
+    Ok(plan)
+}
+
+/// Ejecuta el plan enseñado exigiendo membresía y unión sabida.
+///
+/// Si la membresía ya no es la del plan o el destino apareció
+/// después de enseñarlo, no se escribe ninguno: la unión nunca es
+/// en silencio ni la lista ejecutada difiere de la confirmada.
+async fn ejecutar_plan(
+    state: &AppState,
+    identidad: Option<&Extension<SessionIdentity>>,
+    resolucion: &ResolucionEtiqueta,
+    destino: Option<&str>,
+    destino_existia: bool,
+    files: &[ArchivoDelPlan],
+) -> Result<ResultadoEtiqueta, EditorError> {
+    let del_plan: Vec<&str> = files
+        .iter()
+        .map(|archivo| archivo.file_name.as_str())
+        .collect();
+    let actuales: Vec<&str> = resolucion.archivos.iter().map(String::as_str).collect();
+    if del_plan != actuales {
+        return Err(EditorError::BloqueoEtiqueta {
+            file_name: None,
+            motivo: "la tarjeta cambió desde el plan: vuelve a pedir el plan".to_owned(),
+        });
+    }
+    if resolucion.destino_existe && !destino_existia {
+        return Err(EditorError::BloqueoEtiqueta {
+            file_name: None,
+            motivo: "la tarjeta destino ya existe ahora y la unión no se enseñó: \
+                     vuelve a pedir el plan"
+                .to_owned(),
+        });
+    }
+    let mut resultado = pipeline(state)
+        .ejecutar_etiqueta(
+            files,
+            resolucion.origen.as_deref(),
+            destino,
+            actor(identidad),
+        )
+        .await?;
+    resultado.destination_existed = resolucion.destino_existe;
+    Ok(resultado)
+}
+
+/// Si el desenlace de mover o renombrar cambió el disco aunque
+/// contestara error: recarga fallida con todo escrito o parcial con
+/// algo sin restaurar.
+fn etiqueta_cambio_el_disco(resultado: &Result<ResultadoEtiqueta, EditorError>) -> bool {
+    match resultado {
+        Ok(_) => true,
+        Err(EditorError::RecargaFallidaConjunto { .. }) => true,
+        Err(EditorError::ParcialEtiqueta { no_restaurados, .. }) => !no_restaurados.is_empty(),
+        Err(_) => false,
+    }
+}
+
+/// El resultado que se registra: ok, parcial o error.
+fn desenlace_etiqueta(resultado: &Result<ResultadoEtiqueta, EditorError>) -> &'static str {
+    match resultado {
+        Ok(_) => "ok",
+        Err(EditorError::ParcialEtiqueta { .. }) => "partial",
+        Err(_) => "error",
+    }
+}
+
+/// La guarda delicada de plan y ejecución, registrada si bloquea.
+fn guarda_etiqueta(
+    identidad: Option<&Extension<SessionIdentity>>,
+    accion: &str,
+    objetivo: &str,
+) -> Result<(), AppError> {
+    if let Err(error) = guarda(identidad) {
+        registrar_accion(identidad.map(|Extension(i)| i), accion, objetivo, "error");
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// `POST /api/v1/editor/services/{file}/move/plan` — el plan exacto
+/// de mover un servicio, sin escribir nada.
+pub async fn plan_mover(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(nombre): Path<String>,
+    bytes: Bytes,
+) -> Result<(StatusCode, ApiResponse<PlanDeEtiqueta>), AppError> {
+    guarda_etiqueta(identidad.as_ref(), "move-card-plan", &nombre)?;
+    let peticion: PlanMover = cuerpo(&bytes, "un plan de mover")?;
+    let destino = peticion.destination_card.as_deref();
+    let (objetivo, resultado) = match resolver_movimiento(&state, &nombre, destino).await {
+        Ok(resolucion) => (
+            objetivo_etiqueta(&resolucion, destino),
+            componer_plan(&state, &resolucion, destino).await,
+        ),
+        Err(error) => (nombre.clone(), Err(error)),
+    };
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "move-card-plan",
+        &objetivo,
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    Ok((StatusCode::OK, ApiResponse::new(resultado?)))
+}
+
+/// `POST /api/v1/editor/services/{file}/move` — ejecuta el plan de
+/// mover enseñado, sin reiniciar el contenedor.
+pub async fn mover(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(nombre): Path<String>,
+    bytes: Bytes,
+) -> Result<(StatusCode, ApiResponse<ResultadoEtiqueta>), AppError> {
+    guarda_etiqueta(identidad.as_ref(), "move-card", &nombre)?;
+    let peticion: EjecutarMover = cuerpo(&bytes, "una ejecución de mover")?;
+    let destino = peticion.destination_card.as_deref();
+    let resolucion = resolver_movimiento(&state, &nombre, destino).await?;
+    let resultado = ejecutar_plan(
+        &state,
+        identidad.as_ref(),
+        &resolucion,
+        destino,
+        peticion.destination_existed,
+        &peticion.files,
+    )
+    .await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "move-card",
+        &objetivo_etiqueta(&resolucion, destino),
+        desenlace_etiqueta(&resultado),
+    );
+    if etiqueta_cambio_el_disco(&resultado) {
+        avisar_modelo(&state);
+    }
+    Ok((StatusCode::OK, ApiResponse::new(resultado?)))
+}
+
+/// `POST /api/v1/editor/cards/{id}/rename/plan` — el plan exacto de
+/// renombrar una tarjeta, sin escribir nada.
+pub async fn plan_renombrar(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<(StatusCode, ApiResponse<PlanDeEtiqueta>), AppError> {
+    guarda_etiqueta(identidad.as_ref(), "rename-card-plan", &id)?;
+    let peticion: PlanRenombrar = cuerpo(&bytes, "un plan de renombrar")?;
+    let destino = peticion.destination_card.as_str();
+    let (objetivo, resultado) = match resolver_renombrado(&state, &id, destino).await {
+        Ok(resolucion) => (
+            objetivo_etiqueta(&resolucion, Some(destino)),
+            componer_plan(&state, &resolucion, Some(destino)).await,
+        ),
+        Err(error) => (id.clone(), Err(error)),
+    };
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "rename-card-plan",
+        &objetivo,
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    Ok((StatusCode::OK, ApiResponse::new(resultado?)))
+}
+
+/// `POST /api/v1/editor/cards/{id}/rename` — ejecuta el plan de
+/// renombrar enseñado, con una sola recarga y sin reiniciar.
+pub async fn renombrar(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(id): Path<String>,
+    bytes: Bytes,
+) -> Result<(StatusCode, ApiResponse<ResultadoEtiqueta>), AppError> {
+    guarda_etiqueta(identidad.as_ref(), "rename-card", &id)?;
+    let peticion: EjecutarRenombrar = cuerpo(&bytes, "una ejecución de renombrar")?;
+    let destino = peticion.destination_card.as_str();
+    let resolucion = resolver_renombrado(&state, &id, destino).await?;
+    let resultado = ejecutar_plan(
+        &state,
+        identidad.as_ref(),
+        &resolucion,
+        Some(destino),
+        peticion.destination_existed,
+        &peticion.files,
+    )
+    .await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "rename-card",
+        &objetivo_etiqueta(&resolucion, Some(destino)),
+        desenlace_etiqueta(&resultado),
+    );
+    if etiqueta_cambio_el_disco(&resultado) {
         avisar_modelo(&state);
     }
     Ok((StatusCode::OK, ApiResponse::new(resultado?)))
@@ -1032,6 +1431,258 @@ mod tests {
         assert_eq!(cuerpo["error"]["code"], "payload_too_large");
         assert_eq!(
             std::fs::read_to_string(entorno.quadlet_dir().join("web.container")).expect("leer"),
+            WEB
+        );
+    }
+
+    /// Mover y renombrar por la API: el plan enseña la lista exacta
+    /// y la unión al destino que ya existe, ejecutar exige sus
+    /// huellas y la agrupación nueva sale del archivo.
+    #[tokio::test]
+    async fn mover_y_renombrar_por_la_api() {
+        let entorno = entorno_con_editor(Arc::new(FakeGenerador::valida())).await;
+        escribir_web(&entorno);
+        std::fs::write(
+            entorno.quadlet_dir().join("db.container"),
+            "[Container]\nImage=postgres\nLabel=podpot.stack=web\n",
+        )
+        .expect("db");
+        std::fs::write(
+            entorno.quadlet_dir().join("api.container"),
+            "[Container]\nImage=api\nLabel=podpot.stack=atareao\n",
+        )
+        .expect("api");
+        std::fs::write(
+            entorno.quadlet_dir().join("solo.container"),
+            "[Container]\nImage=alpine\n",
+        )
+        .expect("solo");
+
+        // Plan de unir solo a atareao, que ya existe con api.
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/services/solo.container/move/plan",
+            json!({"destination_card": "atareao"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["destination_exists"], true);
+        assert_eq!(cuerpo["data"]["destination_services"][0], "api.container");
+        assert_eq!(cuerpo["data"]["files"][0]["file_name"], "solo.container");
+        assert!(cuerpo["data"].get("source_card").is_none(), "{cuerpo}");
+        let files = cuerpo["data"]["files"].clone();
+
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/services/solo.container/move",
+            json!({
+                "destination_card": "atareao",
+                "destination_existed": true,
+                "files": files,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["destination_existed"], true);
+        assert_eq!(cuerpo["data"]["reloaded"], true);
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("solo.container")).expect("leer"),
+            "[Container]\nImage=alpine\nLabel=podpot.stack=atareao\n"
+        );
+
+        // Renombrar web entera: dos archivos en el plan y en disco.
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/cards/label%3Aweb/rename/plan",
+            json!({"destination_card": "nueva"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["source_card"], "web");
+        assert_eq!(cuerpo["data"]["destination_exists"], false);
+        assert_eq!(
+            cuerpo["data"]["files"].as_array().expect("archivos").len(),
+            2
+        );
+        let files = cuerpo["data"]["files"].clone();
+
+        let (registro, _guardia) = capturar_log();
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/cards/label%3Aweb/rename",
+            json!({
+                "destination_card": "nueva",
+                "destination_existed": false,
+                "files": files,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(
+            cuerpo["data"]["files"].as_array().expect("archivos").len(),
+            2
+        );
+        for archivo in ["web.container", "db.container"] {
+            let contenido =
+                std::fs::read_to_string(entorno.quadlet_dir().join(archivo)).expect("leer");
+            assert!(
+                contenido.contains("Label=podpot.stack=nueva"),
+                "{contenido}"
+            );
+        }
+        assert!(
+            registro.texto().contains("web->nueva"),
+            "el registro dice origen y destino: {}",
+            registro.texto()
+        );
+        assert!(
+            !registro.texto().contains("nginx"),
+            "el contenido no va al registro"
+        );
+
+        // Sacar web a tarjeta propia quitando la etiqueta.
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/services/web.container/move/plan",
+            json!({"destination_card": null}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        let files = cuerpo["data"]["files"].clone();
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/services/web.container/move",
+            json!({
+                "destination_card": null,
+                "destination_existed": false,
+                "files": files,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert!(cuerpo["data"].get("destination_card").is_none(), "{cuerpo}");
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("web.container")).expect("leer"),
+            "[Container]\nImage=docker.io/library/nginx:1.27\n"
+        );
+    }
+
+    /// El destino que aparece después del plan bloquea la unión no
+    /// enseñada, y lo no descubierto contesta 404 sin tocar disco.
+    #[tokio::test]
+    async fn destino_que_aparece_tras_el_plan_bloquea() {
+        let entorno = entorno_con_editor(Arc::new(FakeGenerador::valida())).await;
+        std::fs::write(
+            entorno.quadlet_dir().join("solo.container"),
+            "[Container]\nImage=alpine\n",
+        )
+        .expect("solo");
+
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/services/solo.container/move/plan",
+            json!({"destination_card": "nueva"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["destination_exists"], false);
+        let files = cuerpo["data"]["files"].clone();
+
+        std::fs::write(
+            entorno.quadlet_dir().join("otro.container"),
+            "[Container]\nImage=otro\nLabel=podpot.stack=nueva\n",
+        )
+        .expect("otro");
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/services/solo.container/move",
+            json!({
+                "destination_card": "nueva",
+                "destination_existed": false,
+                "files": files,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "card_move_blocked");
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("solo.container")).expect("leer"),
+            "[Container]\nImage=alpine\n"
+        );
+
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/services/fantasma.container/move/plan",
+            json!({"destination_card": "nueva"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{cuerpo}");
+    }
+
+    /// Plan y ejecución piden reautenticación reciente y la tarjeta
+    /// propia de podpot no se mueve ni se renombra ni recibe uniones.
+    #[tokio::test]
+    async fn mover_exige_reauth_y_la_propia_esta_protegida() {
+        let entorno = entorno_oidc_con_editor(
+            Arc::new(FakeGenerador::valida()),
+            &[
+                ("PODPOT_SELF_UNIT", "podpot.service"),
+                ("PODPOT_SELF_QUADLET", "podpot.container"),
+            ],
+        )
+        .await;
+        escribir_web(&entorno);
+        std::fs::write(entorno.quadlet_dir().join("podpot.container"), WEB).expect("propia");
+        let vieja = cookie_de_sesion_con_auth_time_hace(16 * 60);
+        let reciente = cookie_de_sesion_con_auth_time_hace(14 * 60);
+
+        let (status, cuerpo) = peticion_json_con_cookie(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/services/web.container/move/plan",
+            &vieja,
+            json!({"destination_card": "atareao"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "reauth_required");
+
+        for (ruta, cuerpo_peticion) in [
+            (
+                "/api/v1/editor/services/podpot.container/move/plan",
+                json!({"destination_card": "atareao"}),
+            ),
+            (
+                "/api/v1/editor/cards/label%3Aweb/rename/plan",
+                json!({"destination_card": "atareao"}),
+            ),
+            (
+                "/api/v1/editor/services/web.container/move/plan",
+                json!({"destination_card": "web"}),
+            ),
+        ] {
+            let (status, cuerpo) = peticion_json_con_cookie(
+                &entorno.app(),
+                Method::POST,
+                ruta,
+                &reciente,
+                cuerpo_peticion,
+            )
+            .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{ruta}: {cuerpo}");
+            assert_eq!(cuerpo["error"]["code"], "protected_unit", "{ruta}");
+        }
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("podpot.container")).expect("leer"),
             WEB
         );
     }

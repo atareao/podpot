@@ -3,6 +3,8 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Alert, App, Button, Typography } from 'antd'
 import { useQueryClient } from '@tanstack/react-query'
 import { PanelDelModelo } from '../components/PanelDelModelo/PanelDelModelo'
+import { descripcionDeEtiqueta } from '../components/PanelDelModelo/DialogoEtiqueta'
+import type { ResultadoEtiqueta } from '../types/editor'
 import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPanel'
 import { ModalDeRegistros } from '../components/ModalDeRegistros/ModalDeRegistros'
 import { ModalDeDetalles } from '../components/ModalDeDetalles/ModalDeDetalles'
@@ -247,6 +249,16 @@ export default function Unidades() {
     )
   }
 
+  /**
+   * Mover o renombrar ejecutado: aviso con el desenlace exacto y
+   * modelo refrescado, porque la agrupación nueva sale del archivo.
+   * No se reinició nada; la marca pendiente lo dice en el panel.
+   */
+  const alTerminarEtiqueta = (resultado: ResultadoEtiqueta) => {
+    avisar('success', descripcionDeEtiqueta(resultado))
+    void queryClient.invalidateQueries({ queryKey: claves.modelo })
+  }
+
   /** Abre el visor de logs de una unidad (nombre de unidad, no de fichero). */
   const alVerRegistros = (unidad: QuadletUnit) => {
     setEnRegistros(unidad)
@@ -325,6 +337,8 @@ export default function Unidades() {
         onRestaurarCopia={() =>
           void queryClient.invalidateQueries({ queryKey: claves.modelo })
         }
+        onEtiquetaTerminada={alTerminarEtiqueta}
+        onReautenticar={() => irAReautenticar('/?reautenticado=1')}
         onVerRegistros={alVerRegistros}
         onBorrar={(unidad) => void alBorrar(unidad)}
         onInspeccionar={setEnInspeccion}

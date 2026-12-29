@@ -10,7 +10,13 @@ import {
   servicioDelModelo,
 } from '../../../tests/fixtures'
 import type { InstantaneaDelModelo } from '../../types/modelo'
-import { listarCopias } from '../../api/editor'
+import {
+  listarCopias,
+  moverServicio,
+  planMoverServicio,
+  planRenombrarTarjeta,
+  renombrarTarjeta,
+} from '../../api/editor'
 import { PanelDelModelo } from './PanelDelModelo'
 
 // Las copias previas de la ficha hablan con la API del editor.
@@ -25,6 +31,10 @@ vi.mock('../../api/editor', () => ({
   listarCopiasReferenciado: vi.fn().mockResolvedValue([]),
   restaurarCopiaReferenciado: vi.fn(),
   restaurarCopia: vi.fn(),
+  planMoverServicio: vi.fn(),
+  moverServicio: vi.fn(),
+  planRenombrarTarjeta: vi.fn(),
+  renombrarTarjeta: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -134,9 +144,13 @@ function modeloCompleto(): InstantaneaDelModelo {
   })
 }
 
-function montar(modelo: InstantaneaDelModelo = modeloCompleto()) {
+function montar(
+  modelo: InstantaneaDelModelo = modeloCompleto(),
+  conEtiqueta = false,
+) {
   const onAccion = vi.fn()
   const onAccionTarjeta = vi.fn()
+  const onEtiquetaTerminada = vi.fn()
   // La ficha lista las copias previas con React Query: sin proveedor
   // la consulta no tiene cliente y la ficha no se puede abrir.
   const cliente = new QueryClient({
@@ -154,6 +168,8 @@ function montar(modelo: InstantaneaDelModelo = modeloCompleto()) {
             onEditar={vi.fn()}
             onVerRegistros={vi.fn()}
             onBorrar={vi.fn()}
+            onEtiquetaTerminada={conEtiqueta ? onEtiquetaTerminada : undefined}
+            onReautenticar={vi.fn()}
             enCurso={null}
             progresoPorUnidad={{}}
           />
@@ -161,7 +177,7 @@ function montar(modelo: InstantaneaDelModelo = modeloCompleto()) {
       </AppDeAntd>
     </QueryClientProvider>,
   )
-  return { onAccion, onAccionTarjeta, ...vista }
+  return { onAccion, onAccionTarjeta, onEtiquetaTerminada, ...vista }
 }
 
 describe('panel del modelo', () => {
@@ -395,5 +411,214 @@ describe('panel del modelo', () => {
       </AppDeAntd>,
     )
     expect(screen.getByText('No hay quadlets')).toBeInTheDocument()
+  })
+
+  const HUELLA_PLAN = { size: 42, modified_at: 1, digest: 'abc' }
+  const GENERADOR_OK = { available: true, searched_paths: [] }
+
+  it('mover enseña el plan exacto y la unión antes de confirmar', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(planMoverServicio).mockResolvedValue({
+      destination_card: 'atareao',
+      destination_exists: true,
+      destination_services: ['web.container', 'db.container'],
+      files: [{ file_name: 'solo.container', fingerprint: HUELLA_PLAN }],
+      unchanged: false,
+      generator: GENERADOR_OK,
+    })
+    vi.mocked(moverServicio).mockResolvedValue({
+      destination_card: 'atareao',
+      destination_existed: true,
+      files: [{ file_name: 'solo.container', fingerprint: HUELLA_PLAN, backup_id: 'copia-1' }],
+      reloaded: true,
+      unchanged: false,
+    })
+    const { onEtiquetaTerminada } = montar(modeloCompleto(), true)
+
+    const solo = screen.getByRole('listitem', { name: 'Tarjeta solo' })
+    await usuario.click(
+      within(solo).getByRole('button', { name: 'Mover solo.container de tarjeta' }),
+    )
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText('Mover «solo.container» de tarjeta'),
+    ).toBeInTheDocument()
+    // Sin plan a la vista no se confirma nada.
+    expect(within(dialogo).getByRole('button', { name: 'Sí, mover' })).toBeDisabled()
+
+    await usuario.click(
+      within(dialogo).getByRole('button', { name: 'Ver el plan exacto' }),
+    )
+    expect(planMoverServicio).toHaveBeenCalledWith('solo.container', 'atareao')
+    expect(
+      await within(dialogo).findByText(
+        'La tarjeta destino ya existe con estos servicios: web.container, db.container. Los servicios se unen a ella.',
+      ),
+    ).toBeInTheDocument()
+    const archivos = within(dialogo).getByRole('list', { name: 'Archivos que se tocan' })
+    expect(within(archivos).getByText('solo.container')).toBeInTheDocument()
+    expect(moverServicio).not.toHaveBeenCalled()
+
+    await usuario.click(within(dialogo).getByRole('button', { name: 'Sí, mover' }))
+    expect(moverServicio).toHaveBeenCalledWith(
+      'solo.container',
+      'atareao',
+      expect.objectContaining({ destination_exists: true }),
+    )
+    expect(onEtiquetaTerminada).toHaveBeenCalledWith(
+      expect.objectContaining({ destination_card: 'atareao', reloaded: true }),
+    )
+  })
+
+  it('renombrar lista todos los archivos y el nombre inválido no pide plan', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(planRenombrarTarjeta).mockResolvedValue({
+      source_card: 'atareao',
+      destination_card: 'nueva',
+      destination_exists: false,
+      destination_services: [],
+      files: [
+        { file_name: 'web.container', fingerprint: HUELLA_PLAN },
+        { file_name: 'db.container', fingerprint: HUELLA_PLAN },
+      ],
+      unchanged: false,
+      generator: GENERADOR_OK,
+    })
+    vi.mocked(renombrarTarjeta).mockResolvedValue({
+      source_card: 'atareao',
+      destination_card: 'nueva',
+      destination_existed: false,
+      files: [
+        { file_name: 'web.container', fingerprint: HUELLA_PLAN, backup_id: 'copia-1' },
+        { file_name: 'db.container', fingerprint: HUELLA_PLAN, backup_id: 'copia-2' },
+      ],
+      reloaded: true,
+      unchanged: false,
+    })
+    const { onEtiquetaTerminada } = montar(modeloCompleto(), true)
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Renombrar la tarjeta atareao' }),
+    )
+    const dialogo = await screen.findByRole('dialog')
+    const nombre = within(dialogo).getByLabelText('Nombre nuevo de la tarjeta')
+    await usuario.type(nombre, 'con espacios')
+    expect(
+      within(dialogo).getByText(
+        'El nombre de tarjeta no es válido: empieza por letra o dígito y sigue con letras, dígitos, guión, guión bajo o punto, hasta 200 caracteres.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByRole('button', { name: 'Ver el plan exacto' }),
+    ).toBeDisabled()
+    expect(planRenombrarTarjeta).not.toHaveBeenCalled()
+
+    await usuario.clear(nombre)
+    await usuario.type(nombre, 'nueva')
+    await usuario.click(
+      within(dialogo).getByRole('button', { name: 'Ver el plan exacto' }),
+    )
+    expect(planRenombrarTarjeta).toHaveBeenCalledWith('label:atareao', 'nueva')
+    const archivos = await within(dialogo).findByRole('list', {
+      name: 'Archivos que se tocan',
+    })
+    expect(within(archivos).getByText('web.container')).toBeInTheDocument()
+    expect(within(archivos).getByText('db.container')).toBeInTheDocument()
+
+    await usuario.click(within(dialogo).getByRole('button', { name: 'Sí, renombrar' }))
+    expect(renombrarTarjeta).toHaveBeenCalledWith(
+      'label:atareao',
+      'nueva',
+      expect.objectContaining({ destination_exists: false }),
+    )
+    expect(onEtiquetaTerminada).toHaveBeenCalledWith(
+      expect.objectContaining({ destination_card: 'nueva' }),
+    )
+  })
+
+  it('sacar a tarjeta propia se dice como tal y quita la etiqueta', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(planMoverServicio).mockResolvedValue({
+      source_card: 'atareao',
+      destination_exists: false,
+      destination_services: [],
+      files: [{ file_name: 'web.container', fingerprint: HUELLA_PLAN }],
+      unchanged: false,
+      generator: GENERADOR_OK,
+    })
+    vi.mocked(moverServicio).mockResolvedValue({
+      source_card: 'atareao',
+      destination_existed: false,
+      files: [{ file_name: 'web.container', fingerprint: HUELLA_PLAN, backup_id: 'copia-1' }],
+      reloaded: true,
+      unchanged: false,
+    })
+    montar(modeloCompleto(), true)
+
+    const web = screen.getByRole('listitem', { name: 'Servicio web.container' })
+    await usuario.click(
+      within(web).getByRole('button', { name: 'Mover web.container de tarjeta' }),
+    )
+    const dialogo = await screen.findByRole('dialog')
+    await usuario.click(
+      within(dialogo).getByRole('radio', { name: 'Tarjeta propia sin etiqueta' }),
+    )
+    expect(
+      within(dialogo).getByText(
+        'Se quita la etiqueta y el servicio quedará en tarjeta propia.',
+      ),
+    ).toBeInTheDocument()
+
+    await usuario.click(
+      within(dialogo).getByRole('button', { name: 'Ver el plan exacto' }),
+    )
+    expect(planMoverServicio).toHaveBeenCalledWith('web.container', null)
+    expect(
+      await within(dialogo).findByText(
+        'De la tarjeta atareao a tarjeta propia, quitando la etiqueta.',
+      ),
+    ).toBeInTheDocument()
+
+    await usuario.click(
+      within(dialogo).getByRole('button', { name: 'Sí, sacar a tarjeta propia' }),
+    )
+    expect(moverServicio).toHaveBeenCalledWith(
+      'web.container',
+      null,
+      expect.objectContaining({ destination_exists: false }),
+    )
+  })
+
+  it('la tarjeta propia de podpot no ofrece mover ni renombrar', () => {
+    const modelo = modeloDelPanel({
+      services: [
+        servicioDelModelo({
+          id: 'podpot.container',
+          card_id: 'label:podpot',
+          card_name: 'podpot',
+          protected: true,
+        }),
+        servicioDelModelo({
+          id: 'web.container',
+          card_id: 'label:atareao',
+          card_name: 'atareao',
+        }),
+      ],
+    })
+    montar(modelo, true)
+
+    expect(
+      screen.queryByRole('button', { name: 'Mover podpot.container de tarjeta' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Renombrar la tarjeta podpot' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Mover web.container de tarjeta' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Renombrar la tarjeta atareao' }),
+    ).toBeInTheDocument()
   })
 })

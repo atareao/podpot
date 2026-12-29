@@ -245,7 +245,7 @@ export default function Editor({ modo }: Props) {
         setPendienteReauth(true)
       } else if (error instanceof ErrorDeApi && error.code === 'generator_rejected') {
         const detalle = detalleDe<DetalleRechazo>(error)
-        setDesenlace({ tipo: 'rechazado', salida: detalle?.output ?? error.message })
+        setDesenlace({ tipo: 'rechazado', salida: detalle?.generator_output ?? error.message })
       } else if (error instanceof ErrorDeApi && error.code === 'content_conflict') {
         const detalle = detalleDe<DetalleConflicto>(error)
         if (detalle) setDesenlace({ tipo: 'conflicto', detalle })

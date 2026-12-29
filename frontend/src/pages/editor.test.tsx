@@ -31,6 +31,10 @@ vi.mock('../api/editor', () => ({
   listarCopiasReferenciado: vi.fn().mockResolvedValue([]),
   restaurarCopiaReferenciado: vi.fn(),
   restaurarCopia: vi.fn(),
+  planMoverServicio: vi.fn(),
+  moverServicio: vi.fn(),
+  planRenombrarTarjeta: vi.fn(),
+  renombrarTarjeta: vi.fn(),
 }))
 
 vi.mock('../api/sesion', () => ({
@@ -242,7 +246,7 @@ describe('editor de texto', () => {
     const usuario = userEvent.setup()
     vi.mocked(guardarContenido).mockRejectedValue(
       new ErrorDeApi(422, 'generator_rejected', 'el generador rechazó', {
-        output: 'web.container: clave desconocida Imagee',
+        generator_output: 'web.container: clave desconocida Imagee',
       }),
     )
     montarEditar()
