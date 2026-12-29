@@ -3,8 +3,8 @@ import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
-import { modeloDesdeUnidades, progresoDeJob, unidad } from '../../tests/fixtures'
-import { obtenerModelo } from '../api/modelo'
+import { modeloDesdeUnidades, trabajoDeAccion, unidad } from '../../tests/fixtures'
+import { cancelarTrabajo, obtenerModelo } from '../api/modelo'
 import type { UnidadDePrueba } from '../../tests/fixtures'
 import Unidades from './unidades'
 
@@ -13,6 +13,8 @@ vi.mock('../api/modelo', () => ({
   obtenerModelo: vi.fn(),
   accionDeTarjeta: vi.fn(),
   accionDeEntidad: vi.fn(),
+  obtenerTrabajo: vi.fn(),
+  cancelarTrabajo: vi.fn(),
 }))
 
 vi.mock('../api/quadlets', () => ({
@@ -88,8 +90,8 @@ beforeEach(() => {
   EventSourceFalso.reset()
 })
 
-describe('progreso de acciones por job', () => {
-  it('marca la unidad «en curso» con el tipo de acción al llegar un job `new`', async () => {
+describe('progreso de acciones por trabajo', () => {
+  it('marca la unidad y la tarjeta en curso con el trabajo de la instantánea', async () => {
     cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', active_state: 'inactive', sub_state: 'dead' }),
     ])
@@ -98,15 +100,16 @@ describe('progreso de acciones por job', () => {
     expect(await screen.findByText('web.service')).toBeInTheDocument()
 
     act(() => {
-      canalDeTrabajos().emitir('job', {
-        data: progresoDeJob({ job: 7, unit: 'web.service', kind: 'start', phase: 'new' }),
+      canalDeTrabajos().emitir('jobs', {
+        data: { jobs: [trabajoDeAccion({ id: 'job-7', kind: 'start' })] },
       })
     })
 
     expect(await screen.findByText('arrancada')).toBeInTheDocument()
+    expect(screen.getByText('En curso: arrancada')).toBeInTheDocument()
   })
 
-  it('deja de marcar la unidad al llegar la fase `done`', async () => {
+  it('deja de marcar al terminar el trabajo', async () => {
     cargarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
     montar()
@@ -114,63 +117,64 @@ describe('progreso de acciones por job', () => {
 
     act(() => {
       canalDeTrabajos().emitir('job', {
-        data: progresoDeJob({ job: 7, unit: 'web.service', kind: 'restart', phase: 'new' }),
+        data: trabajoDeAccion({ id: 'job-7', kind: 'restart' }),
       })
     })
     expect(await screen.findByText('reiniciada')).toBeInTheDocument()
 
     act(() => {
       canalDeTrabajos().emitir('job', {
-        data: progresoDeJob({ job: 7, unit: 'web.service', kind: 'restart', phase: 'done', result: 'done' }),
+        data: trabajoDeAccion({
+          id: 'job-7',
+          kind: 'restart',
+          state: 'completed',
+          outcome: 'ok',
+          elements: [{ id: 'web.container', unit: 'web.service', status: 'ok' }],
+        }),
       })
     })
 
     await waitFor(() => expect(screen.queryByText('reiniciada')).not.toBeInTheDocument())
+    expect(screen.queryByText('En curso: reiniciada')).not.toBeInTheDocument()
   })
 
-  it('con dos jobs sobre la misma unidad, mantiene el indicador hasta que terminan los dos', async () => {
+  it('el trabajo en cola se dice en cola y se cancela desde la tarjeta', async () => {
     cargarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
+    vi.mocked(cancelarTrabajo).mockResolvedValue(
+      trabajoDeAccion({ id: 'job-9', kind: 'stop', state: 'cancelled', outcome: 'cancelled' }),
+    )
 
     montar()
     expect(await screen.findByText('web.service')).toBeInTheDocument()
 
     act(() => {
       canalDeTrabajos().emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'new' }),
+        data: trabajoDeAccion({
+          id: 'job-9',
+          kind: 'stop',
+          state: 'queued',
+          elements: [{ id: 'web.container', unit: 'web.service', status: 'pending' }],
+        }),
       })
     })
-    act(() => {
-      canalDeTrabajos().emitir('job', {
-        data: progresoDeJob({ job: 2, unit: 'web.service', kind: 'restart', phase: 'new' }),
-      })
-    })
-    expect(await screen.findByText('arrancada')).toBeInTheDocument()
-    expect(screen.getByText('reiniciada')).toBeInTheDocument()
 
-    // Termina el primero: la unidad sigue «en curso» con el job que queda.
-    act(() => {
-      canalDeTrabajos().emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'done', result: 'done' }),
-      })
-    })
-    await waitFor(() => expect(screen.queryByText('arrancada')).not.toBeInTheDocument())
-    expect(screen.getByText('reiniciada')).toBeInTheDocument()
+    expect(await screen.findByText('En cola: parada')).toBeInTheDocument()
+    // En cola no acciona: la unidad no lleva indicador en curso.
+    expect(screen.queryByText('parada')).not.toBeInTheDocument()
 
-    // Termina el segundo: desaparece el indicador.
     act(() => {
-      canalDeTrabajos().emitir('job', {
-        data: progresoDeJob({ job: 2, unit: 'web.service', kind: 'restart', phase: 'done', result: 'done' }),
-      })
+      screen
+        .getByRole('button', { name: 'Cancelar el trabajo en cola de la tarjeta web' })
+        .click()
     })
-    await waitFor(() => expect(screen.queryByLabelText(/Acción en curso/)).not.toBeInTheDocument())
+    await waitFor(() => expect(cancelarTrabajo).toHaveBeenCalledWith('job-9'))
   })
 
-  it('sigue funcionando sin el canal de trabajos (degradación a la carga inicial)', async () => {
+  it('sigue funcionando sin el canal de trabajos', async () => {
     cargarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
     montar()
 
-    // Sin ningún evento de job, la pantalla pinta el listado y no muestra indicador.
     expect(await screen.findByText('web.service')).toBeInTheDocument()
     expect(screen.queryByLabelText(/Acción en curso/)).not.toBeInTheDocument()
   })

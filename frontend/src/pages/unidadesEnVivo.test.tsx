@@ -13,6 +13,8 @@ vi.mock('../api/modelo', () => ({
   obtenerModelo: vi.fn(),
   accionDeTarjeta: vi.fn(),
   accionDeEntidad: vi.fn(),
+  obtenerTrabajo: vi.fn(),
+  cancelarTrabajo: vi.fn(),
 }))
 
 vi.mock('../api/quadlets', () => ({

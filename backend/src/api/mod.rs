@@ -104,6 +104,7 @@ pub fn router(state: AppState) -> Router {
     // acordarse.
     let lecturas = Router::new()
         .route("/model", get(modelo::instantanea))
+        .route("/jobs/{id}", get(jobs::obtener))
         .route("/quadlets/{name}", get(quadlets::leer))
         .route("/editor/generator", get(editor::estado_generador))
         .route("/editor/quadlets/{file}/content", get(editor::abrir))
@@ -130,6 +131,7 @@ pub fn router(state: AppState) -> Router {
         ));
 
     let mutaciones = Router::new()
+        .route("/jobs/{id}/cancel", post(jobs::cancelar))
         .route("/model/cards/{id}/{action}", post(modelo::accionar_tarjeta))
         .route(
             "/model/entities/{file}/{action}",

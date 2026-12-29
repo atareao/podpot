@@ -8,6 +8,7 @@ import {
   modeloDesdeUnidades,
   recursoDelModelo,
   servicioDelModelo,
+  trabajoDeAccion,
   unidad,
 } from '../../tests/fixtures'
 import type { UnidadDePrueba } from '../../tests/fixtures'
@@ -29,6 +30,8 @@ vi.mock('../api/modelo', () => ({
   obtenerModelo: vi.fn(),
   accionDeTarjeta: vi.fn(),
   accionDeEntidad: vi.fn(),
+  obtenerTrabajo: vi.fn(),
+  cancelarTrabajo: vi.fn(),
 }))
 
 vi.mock('../api/quadlets', () => ({
@@ -210,13 +213,19 @@ describe('pantalla de quadlets', () => {
       .mockResolvedValueOnce([
         unidad({ name: 'web.service', active_state: 'active', sub_state: 'running' }),
       ])
-    vi.mocked(accionDeEntidad).mockResolvedValue({
-      action: 'start',
-      target_type: 'entity',
-      target_id: 'web.container',
-      outcome: 'ok',
-      results: [{ id: 'web.container', unit: 'web.service', status: 'ok', active_state: 'active' }],
-    })
+    vi.mocked(accionDeEntidad).mockResolvedValue(
+      trabajoDeAccion({
+        kind: 'start',
+        target_type: 'entity',
+        target_id: 'web.container',
+        card_ids: ['label:web'],
+        state: 'completed',
+        outcome: 'ok',
+        elements: [
+          { id: 'web.container', unit: 'web.service', status: 'ok', active_state: 'active' },
+        ],
+      }),
+    )
 
     montar()
 
@@ -622,22 +631,24 @@ describe('acciones de tarjeta en lote desactivadas hasta el PR 4', () => {
   it('la tarjeta se acciona en lote solo sobre sus servicios', async () => {
     const usuario = userEvent.setup()
     cargarUnidades.mockResolvedValue(tarjetaMixta())
-    vi.mocked(accionDeTarjeta).mockResolvedValue({
-      action: 'start',
-      target_type: 'card',
-      target_id: 'label:db',
-      outcome: 'partial',
-      results: [
-        { id: 'db-0.container', unit: 'db-0.service', status: 'ok', active_state: 'active' },
-        {
-          id: 'db-3.container',
-          unit: 'db-3.service',
-          status: 'error',
-          code: 'systemd_operation_failed',
-          message: 'no se pudo completar la operación',
-        },
-      ],
-    })
+    vi.mocked(accionDeTarjeta).mockResolvedValue(
+      trabajoDeAccion({
+        kind: 'start',
+        target_id: 'label:db',
+        state: 'completed_with_failures',
+        outcome: 'partial',
+        elements: [
+          { id: 'db-0.container', unit: 'db-0.service', status: 'ok', active_state: 'active' },
+          {
+            id: 'db-3.container',
+            unit: 'db-3.service',
+            status: 'error',
+            code: 'systemd_operation_failed',
+            message: 'no se pudo completar la operación',
+          },
+        ],
+      }),
+    )
 
     montar()
 
@@ -654,13 +665,19 @@ describe('acciones de tarjeta en lote desactivadas hasta el PR 4', () => {
   it('la acción individual sigue disponible dentro de la tarjeta', async () => {
     const usuario = userEvent.setup()
     cargarUnidades.mockResolvedValue(tarjetaMixta())
-    vi.mocked(accionDeEntidad).mockResolvedValue({
-      action: 'start',
-      target_type: 'entity',
-      target_id: 'db-0.container',
-      outcome: 'ok',
-      results: [{ id: 'db-0.container', unit: 'db-0.service', status: 'ok', active_state: 'active' }],
-    })
+    vi.mocked(accionDeEntidad).mockResolvedValue(
+      trabajoDeAccion({
+        kind: 'start',
+        target_type: 'entity',
+        target_id: 'db-0.container',
+        card_ids: ['label:db'],
+        state: 'completed',
+        outcome: 'ok',
+        elements: [
+          { id: 'db-0.container', unit: 'db-0.service', status: 'ok', active_state: 'active' },
+        ],
+      }),
+    )
 
     montar()
 
@@ -829,13 +846,17 @@ describe('editor y cambio pendiente desde el panel', () => {
         ],
       }),
     )
-    vi.mocked(accionDeEntidad).mockResolvedValue({
-      action: 'restart',
-      target_type: 'entity',
-      target_id: 'web.container',
-      outcome: 'ok',
-      results: [{ id: 'web.container', unit: 'web.service', status: 'ok' }],
-    })
+    vi.mocked(accionDeEntidad).mockResolvedValue(
+      trabajoDeAccion({
+        kind: 'restart',
+        target_type: 'entity',
+        target_id: 'web.container',
+        card_ids: ['label:atareao'],
+        state: 'completed',
+        outcome: 'ok',
+        elements: [{ id: 'web.container', unit: 'web.service', status: 'ok' }],
+      }),
+    )
 
     montar()
 

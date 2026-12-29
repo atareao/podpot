@@ -1,8 +1,11 @@
 # progreso-de-acciones-por-job — progreso del job en el panel (SSE)
 
 
-> **Documento histórico.** El canal de trabajos sigue vigente; el stream de unidades que menciona como aditivo se retiró al cerrar la fase 1 y lo sustituye el canal del modelo. Se conserva como historia;
-> no es la vía vigente.
+> **Documento histórico.** El canal de transiciones de job de systemd que
+> describe se retiró como contrato del panel en el PR 2 de la fase 3: el
+> progreso vigente son los trabajos de acción, con instantánea y trabajo
+> entero en cada cambio, en `docs/trabajos-de-accion.md`. Se conserva como
+> historia; no es la vía vigente.
 
 ## Qué es
 

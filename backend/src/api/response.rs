@@ -25,6 +25,14 @@ impl<T> ApiResponse<T> {
     }
 }
 
+impl<T: Serialize> ApiResponse<T> {
+    /// La misma envoltura con otro estado HTTP: el `202` del
+    /// trabajo aceptado, sin segunda forma de respuesta.
+    pub fn con_estado(self, estado: StatusCode) -> Response {
+        (estado, Json(self)).into_response()
+    }
+}
+
 impl<T: Serialize> IntoResponse for ApiResponse<T> {
     fn into_response(self) -> Response {
         (StatusCode::OK, Json(self)).into_response()

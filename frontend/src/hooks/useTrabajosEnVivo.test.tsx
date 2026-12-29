@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
-import { progresoDeJob } from '../../tests/fixtures'
+import { trabajoDeAccion } from '../../tests/fixtures'
 import { useTrabajosEnVivo } from './useTrabajosEnVivo'
 
 beforeEach(() => {
@@ -17,152 +17,103 @@ describe('useTrabajosEnVivo', () => {
     unmount()
   })
 
-  it('da de alta la unidad al recibir la fase `new`, con su tipo de acción', () => {
+  it('la instantánea inicial reencuentra el trabajo en curso', () => {
     const { result, unmount } = renderHook(() => useTrabajosEnVivo())
 
     act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'new' }),
+      EventSourceFalso.instancias[0]!.emitir('jobs', {
+        data: { jobs: [trabajoDeAccion({ id: 'job-7', kind: 'start' })] },
       })
     })
 
-    expect(result.current).toEqual({ 'web.service': ['start'] })
+    expect(result.current.trabajos.map((trabajo) => trabajo.id)).toEqual(['job-7'])
+    expect(result.current.porUnidad).toEqual({ 'web.service': ['start'] })
 
     unmount()
   })
 
-  it('da de baja la unidad al recibir la fase `done`', () => {
+  it('cada cambio reemplaza el trabajo por su identificador', () => {
     const { result, unmount } = renderHook(() => useTrabajosEnVivo())
 
     act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'new' }),
-      })
+      EventSourceFalso.instancias[0]!.emitir('jobs', { data: { jobs: [] } })
     })
     act(() => {
       EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'done', result: 'done' }),
+        data: trabajoDeAccion({ id: 'job-1', state: 'queued', elements: [
+          { id: 'web.container', unit: 'web.service', status: 'pending' },
+        ] }),
       })
     })
+    // En cola no acciona todavía: no hay progreso por unidad.
+    expect(result.current.porUnidad).toEqual({})
 
-    expect(result.current).toEqual({})
+    act(() => {
+      EventSourceFalso.instancias[0]!.emitir('job', {
+        data: trabajoDeAccion({ id: 'job-1', state: 'running' }),
+      })
+    })
+    expect(result.current.trabajos).toHaveLength(1)
+    expect(result.current.porUnidad).toEqual({ 'web.service': ['restart'] })
+
+    act(() => {
+      EventSourceFalso.instancias[0]!.emitir('job', {
+        data: trabajoDeAccion({
+          id: 'job-1',
+          state: 'completed',
+          outcome: 'ok',
+          elements: [{ id: 'web.container', unit: 'web.service', status: 'ok' }],
+        }),
+      })
+    })
+    expect(result.current.porUnidad).toEqual({})
+    expect(result.current.trabajos[0]?.state).toBe('completed')
 
     unmount()
   })
 
-  it('mantiene el mapa por unidad con varios jobs a la vez', () => {
+  it('una instantánea nueva sustituye la anterior entera', () => {
     const { result, unmount } = renderHook(() => useTrabajosEnVivo())
 
     act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'new' }),
+      EventSourceFalso.instancias[0]!.emitir('jobs', {
+        data: { jobs: [trabajoDeAccion({ id: 'job-1' })] },
       })
     })
     act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 2, unit: 'db.service', kind: 'restart', phase: 'new' }),
+      EventSourceFalso.instancias[0]!.emitir('jobs', {
+        data: {
+          jobs: [
+            trabajoDeAccion({
+              id: 'job-2',
+              target_id: 'label:db',
+              elements: [{ id: 'db.container', unit: 'db.service', status: 'running' }],
+            }),
+          ],
+        },
       })
     })
 
-    expect(result.current).toEqual({ 'web.service': ['start'], 'db.service': ['restart'] })
-
-    // Solo se da de baja la unidad del job que termina.
-    act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'done', result: 'done' }),
-      })
-    })
-
-    expect(result.current).toEqual({ 'db.service': ['restart'] })
+    expect(result.current.trabajos.map((trabajo) => trabajo.id)).toEqual(['job-2'])
+    expect(result.current.porUnidad).toEqual({ 'db.service': ['restart'] })
 
     unmount()
   })
 
-  it('con dos jobs sobre la misma unidad, el indicador sigue tras el `done` del primero y desaparece con el del segundo', () => {
-    const { result, unmount } = renderHook(() => useTrabajosEnVivo())
-
-    act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'new' }),
-      })
-    })
-    act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 2, unit: 'web.service', kind: 'restart', phase: 'new' }),
-      })
-    })
-
-    expect(result.current).toEqual({ 'web.service': ['start', 'restart'] })
-
-    // Termina uno de los dos: la unidad sigue «en curso» con el que queda.
-    act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'done', result: 'done' }),
-      })
-    })
-    expect(result.current).toEqual({ 'web.service': ['restart'] })
-
-    // Termina el último: la unidad deja de estar «en curso».
-    act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 2, unit: 'web.service', kind: 'restart', phase: 'done', result: 'done' }),
-      })
-    })
-    expect(result.current).toEqual({})
-
-    unmount()
-  })
-
-  it('devuelve la misma referencia cuando el progreso no cambia el estado', () => {
-    const { result, unmount } = renderHook(() => useTrabajosEnVivo())
-
-    act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'new' }),
-      })
-    })
-    const antes = result.current
-
-    // Un `new` repetido (mismo job y tipo) y un `done` de un job desconocido no
-    // alteran el estado: la referencia se conserva y no se re-renderiza.
-    act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 1, unit: 'web.service', kind: 'start', phase: 'new' }),
-      })
-    })
-    act(() => {
-      EventSourceFalso.instancias[0]!.emitir('job', {
-        data: progresoDeJob({ job: 99, unit: 'web.service', kind: 'start', phase: 'done', result: 'done' }),
-      })
-    })
-
-    expect(result.current).toBe(antes)
-
-    unmount()
-  })
-
-  it('ignora un evento sin la envoltura de la API', () => {
+  it('ignora eventos sin la envoltura y el mensaje por defecto', () => {
     const { result, unmount } = renderHook(() => useTrabajosEnVivo())
 
     act(() => {
       EventSourceFalso.instancias[0]!.emitir('job', { inesperado: true })
     })
-
-    expect(result.current).toEqual({})
-
-    unmount()
-  })
-
-  it('ignora el evento por defecto `message` (solo escucha `job`)', () => {
-    const { result, unmount } = renderHook(() => useTrabajosEnVivo())
-
     act(() => {
       EventSourceFalso.instancias[0]!.emitir('message', {
-        data: progresoDeJob({ unit: 'web.service' }),
+        data: trabajoDeAccion(),
       })
     })
 
-    expect(result.current).toEqual({})
+    expect(result.current.trabajos).toEqual([])
+    expect(result.current.porUnidad).toEqual({})
 
     unmount()
   })

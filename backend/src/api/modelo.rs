@@ -15,8 +15,9 @@
 use std::time::Duration;
 
 use axum::extract::{Extension, Path, State};
-use axum::response::Sse;
+use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive};
+use axum::response::{IntoResponse, Response, Sse};
 use futures_util::stream::{self, Stream};
 use tokio::sync::{broadcast, watch};
 
@@ -29,6 +30,7 @@ use crate::error::AppError;
 use crate::modelo::{self, Discrepancia, InstantaneaModelo, Recurso, Servicio};
 use crate::state::AppState;
 use crate::systemd::{SystemdError, UnitAction, UnitName};
+use crate::trabajos::{ControlTrabajo, ElementoTrabajo, NuevoTrabajo, Trabajo};
 
 /// El nombre del evento que viaja por el flujo del modelo.
 const EVENTO: &str = "model";
@@ -155,11 +157,11 @@ pub struct ResultadoElemento {
     pub message: Option<String>,
 }
 
-/// El resultado de una acción de tarjeta o de entidad.
+/// El resultado bloqueado de una acción de tarjeta o de entidad.
 ///
-/// El desenlace nunca resume de más: `partial` si unos elementos
-/// salieron y otros no, `blocked` si el preflight impidió ejecutar
-/// nada y `failed` si todo lo intentado falló.
+/// Solo contesta el preflight que no pasa: lo bloqueado no crea
+/// trabajo que finja ejecutarse y se dice por elemento, con los
+/// demás saltados, como antes de que existieran los trabajos.
 #[derive(Debug, Serialize)]
 pub struct ResultadoAccionModelo {
     /// `start`, `stop` o `restart`.
@@ -168,10 +170,33 @@ pub struct ResultadoAccionModelo {
     pub target_type: String,
     /// Identidad de la tarjeta o del archivo accionado.
     pub target_id: String,
-    /// `ok`, `partial`, `failed` o `blocked`.
+    /// `blocked`: es el único desenlace sin trabajo.
     pub outcome: String,
     /// Un resultado por elemento, en orden de ejecución.
     pub results: Vec<ResultadoElemento>,
+}
+
+/// La respuesta de accionar: trabajo aceptado o bloqueo dicho.
+///
+/// Con el preflight superado contesta `202` con el trabajo y la
+/// ejecución sigue en segundo plano; bloqueado contesta `200`
+/// con el resultado por elemento, porque no se aceptó trabajo
+/// alguno. Las dos formas viajan en la envoltura de la casa y el
+/// panel las distingue por su contenido.
+pub enum RespuestaAccion {
+    /// Trabajo creado: seguirlo por el canal o por su identidad.
+    Trabajo(Trabajo),
+    /// Preflight bloqueado: ningún elemento se accionó.
+    Bloqueada(ResultadoAccionModelo),
+}
+
+impl IntoResponse for RespuestaAccion {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Trabajo(trabajo) => ApiResponse::new(trabajo).con_estado(StatusCode::ACCEPTED),
+            Self::Bloqueada(resultado) => ApiResponse::new(resultado).into_response(),
+        }
+    }
 }
 
 /// La vista común de un servicio o recurso para accionar.
@@ -312,117 +337,246 @@ fn fallo_publicable(error: &SystemdError, unidad: &str) -> (String, String) {
     }
 }
 
-/// Acciona los elementos en secuencia, o ninguno si hay bloqueo.
-///
-/// El preflight es entero antes de tocar systemd: lo bloqueado no se
-/// ejecuta ni a medias. Sin bloqueos, cada elemento se acciona en
-/// orden y un fallo no detiene a los demás: queda dicho por elemento.
-/// Cada elemento se registra en el journal con actor, objetivo,
-/// acción y resultado, sin contenido ni secretos.
-async fn accionar_elementos(
-    state: &AppState,
-    identidad: Option<&SessionIdentity>,
-    accion: UnitAction,
-    objetivo: &str,
-    vistas: Vec<Vista<'_>>,
-) -> Vec<ResultadoElemento> {
-    let bloqueos: Vec<Option<(String, String)>> = vistas
-        .iter()
-        .map(|vista| bloqueo(vista, accion, identidad))
-        .collect();
-    let hay_bloqueo = bloqueos.iter().any(Option::is_some);
-
-    let mut resultados = Vec::with_capacity(vistas.len());
-    for (vista, bloqueo) in vistas.iter().zip(bloqueos) {
-        let resultado = if let Some((code, message)) = bloqueo {
-            ResultadoElemento {
-                id: vista.id.to_owned(),
-                unit: vista.unidad.to_owned(),
-                status: "blocked".to_owned(),
-                active_state: None,
-                code: Some(code),
-                message: Some(message),
-            }
-        } else if hay_bloqueo {
-            ResultadoElemento {
-                id: vista.id.to_owned(),
-                unit: vista.unidad.to_owned(),
-                status: "skipped".to_owned(),
-                active_state: None,
-                code: Some("blocked_by_other".to_owned()),
-                message: Some(
-                    "no se ejecutó: otro elemento de la tarjeta está bloqueado".to_owned(),
-                ),
-            }
-        } else {
-            match UnitName::parse(vista.unidad) {
-                Ok(unidad) => match state.systemd.action(&unidad, accion).await {
-                    Ok(estado) => ResultadoElemento {
-                        id: vista.id.to_owned(),
-                        unit: vista.unidad.to_owned(),
-                        status: "ok".to_owned(),
-                        active_state: Some(estado.active_state.as_str().to_owned()),
-                        code: None,
-                        message: None,
-                    },
-                    Err(error) => {
-                        let (code, message) = fallo_publicable(&error, vista.unidad);
-                        ResultadoElemento {
-                            id: vista.id.to_owned(),
-                            unit: vista.unidad.to_owned(),
-                            status: "error".to_owned(),
-                            active_state: None,
-                            code: Some(code),
-                            message: Some(message),
-                        }
-                    }
-                },
-                Err(error) => {
-                    let (code, message) = fallo_publicable(&error, vista.unidad);
-                    ResultadoElemento {
-                        id: vista.id.to_owned(),
-                        unit: vista.unidad.to_owned(),
-                        status: "error".to_owned(),
-                        active_state: None,
-                        code: Some(code),
-                        message: Some(message),
-                    }
-                }
-            }
-        };
-
-        registrar_accion(
-            identidad,
-            accion.as_str(),
-            &format!("{objetivo}/{}", resultado.id),
-            &resultado.status,
-        );
-        resultados.push(resultado);
-    }
-
-    if resultados
-        .iter()
-        .any(|r| r.status == "ok" || r.status == "error")
-    {
-        avisar_modelo(state);
-    }
-    resultados
+/// Un elemento ya juzgado por el preflight, propio para que el
+/// trabajo lo ejecute cuando le toque sin la foto que lo aprobó.
+struct ElementoAccion {
+    id: String,
+    unidad: String,
+    bloqueo: Option<(String, String)>,
 }
 
-/// El desenlace conjunto sin resumir de más.
-fn desenlace(resultados: &[ResultadoElemento]) -> String {
-    let ok = resultados.iter().filter(|r| r.status == "ok").count();
-    let error = resultados.iter().filter(|r| r.status == "error").count();
-    if ok > 0 && error == 0 {
-        "ok"
-    } else if ok > 0 {
-        "partial"
-    } else if error > 0 {
-        "failed"
-    } else {
-        "blocked"
+/// Dónde escribe el trabajo su salida: tarjeta y unidades de su
+/// hub, con la misma membresía que el flujo de logs.
+struct DestinoSalida {
+    tarjeta: String,
+    unidades: Vec<crate::registros::UnidadDeTarjeta>,
+}
+
+/// El verbo en curso de cada acción, para las líneas de salida.
+fn verbo_en_curso(accion: UnitAction) -> &'static str {
+    match accion {
+        UnitAction::Start => "arrancando",
+        UnitAction::Stop => "parando",
+        UnitAction::Restart => "reiniciando",
     }
-    .to_owned()
+}
+
+/// El verbo hecho de cada acción, para las líneas de salida.
+fn verbo_hecho(accion: UnitAction) -> &'static str {
+    match accion {
+        UnitAction::Start => "arrancado",
+        UnitAction::Stop => "parado",
+        UnitAction::Restart => "reiniciado",
+    }
+}
+
+/// Publica una línea de acción en el trabajo y en el hub de cada
+/// tarjeta afectada, con el elemento como servicio cuando lo es.
+fn publicar_linea(
+    state: &AppState,
+    control: &ControlTrabajo,
+    destinos: &[DestinoSalida],
+    elemento: Option<&str>,
+    texto: &str,
+) {
+    control.linea(elemento, texto);
+    for destino in destinos {
+        state
+            .registros
+            .publicar_accion(&destino.tarjeta, &destino.unidades, elemento, texto);
+    }
+}
+
+/// Juzga el preflight entero y, si pasa, crea el trabajo.
+///
+/// Lo bloqueado no crea trabajo: contesta el resultado bloqueado
+/// por elemento y se registra elemento a elemento, como antes.
+/// Sin bloqueos nace el trabajo serializado por sus claves y la
+/// secuencia corre en segundo plano contando progreso en el
+/// trabajo, salida en el flujo de cada tarjeta afectada y
+/// registro por elemento en el journal.
+#[allow(clippy::too_many_arguments)]
+fn accionar(
+    state: &AppState,
+    identidad: Option<SessionIdentity>,
+    accion: UnitAction,
+    target_type: &str,
+    target_id: &str,
+    vistas: Vec<Vista<'_>>,
+    claves: Vec<String>,
+    card_ids: Vec<String>,
+    destinos: Vec<DestinoSalida>,
+) -> RespuestaAccion {
+    let elementos: Vec<ElementoAccion> = vistas
+        .iter()
+        .map(|vista| ElementoAccion {
+            id: vista.id.to_owned(),
+            unidad: vista.unidad.to_owned(),
+            bloqueo: bloqueo(vista, accion, identidad.as_ref()),
+        })
+        .collect();
+
+    if elementos.is_empty() || elementos.iter().any(|e| e.bloqueo.is_some()) {
+        let resultados = elementos
+            .iter()
+            .map(|elemento| match &elemento.bloqueo {
+                Some((code, message)) => ResultadoElemento {
+                    id: elemento.id.clone(),
+                    unit: elemento.unidad.clone(),
+                    status: "blocked".to_owned(),
+                    active_state: None,
+                    code: Some(code.clone()),
+                    message: Some(message.clone()),
+                },
+                None => ResultadoElemento {
+                    id: elemento.id.clone(),
+                    unit: elemento.unidad.clone(),
+                    status: "skipped".to_owned(),
+                    active_state: None,
+                    code: Some("blocked_by_other".to_owned()),
+                    message: Some(
+                        "no se ejecutó: otro elemento de la tarjeta está bloqueado".to_owned(),
+                    ),
+                },
+            })
+            .collect::<Vec<_>>();
+        for resultado in &resultados {
+            registrar_accion(
+                identidad.as_ref(),
+                accion.as_str(),
+                &format!("{target_id}/{}", resultado.id),
+                &resultado.status,
+            );
+        }
+        return RespuestaAccion::Bloqueada(ResultadoAccionModelo {
+            action: accion.as_str().to_owned(),
+            target_type: target_type.to_owned(),
+            target_id: target_id.to_owned(),
+            outcome: "blocked".to_owned(),
+            results: resultados,
+        });
+    }
+
+    let actor = identidad
+        .as_ref()
+        .map(|identidad| identidad.sub.clone())
+        .unwrap_or_else(|| "sin-sesion".to_owned());
+    let nuevo = NuevoTrabajo {
+        kind: accion.as_str().to_owned(),
+        actor,
+        target_type: target_type.to_owned(),
+        target_id: target_id.to_owned(),
+        card_ids,
+        claves,
+        elementos: elementos
+            .iter()
+            .map(|elemento| ElementoTrabajo::pendiente(&elemento.id, &elemento.unidad))
+            .collect(),
+    };
+    let estado = state.clone();
+    let objetivo = target_id.to_owned();
+    let trabajo = state.trabajos.crear(nuevo, move |control| {
+        Box::pin(async move {
+            publicar_linea(
+                &estado,
+                &control,
+                &destinos,
+                None,
+                &format!(
+                    "{} {}: {} elemento{}",
+                    verbo_en_curso(accion),
+                    objetivo,
+                    elementos.len(),
+                    if elementos.len() == 1 { "" } else { "s" }
+                ),
+            );
+            let mut bien = 0usize;
+            let mut mal = 0usize;
+            for elemento in &elementos {
+                let pendiente = ElementoTrabajo::pendiente(&elemento.id, &elemento.unidad);
+                control.elemento_en_curso(&pendiente);
+                publicar_linea(
+                    &estado,
+                    &control,
+                    &destinos,
+                    Some(&elemento.id),
+                    &format!("{} {}", verbo_en_curso(accion), elemento.id),
+                );
+                let mut resultado = pendiente;
+                match UnitName::parse(&elemento.unidad) {
+                    Ok(unidad) => match estado.systemd.action(&unidad, accion).await {
+                        Ok(estado_unidad) => {
+                            resultado.status = "ok".to_owned();
+                            resultado.active_state =
+                                Some(estado_unidad.active_state.as_str().to_owned());
+                        }
+                        Err(error) => {
+                            let (code, message) = fallo_publicable(&error, &elemento.unidad);
+                            resultado.status = "error".to_owned();
+                            resultado.code = Some(code);
+                            resultado.message = Some(message);
+                        }
+                    },
+                    Err(error) => {
+                        let (code, message) = fallo_publicable(&error, &elemento.unidad);
+                        resultado.status = "error".to_owned();
+                        resultado.code = Some(code);
+                        resultado.message = Some(message);
+                    }
+                }
+                if resultado.status == "ok" {
+                    bien += 1;
+                    publicar_linea(
+                        &estado,
+                        &control,
+                        &destinos,
+                        Some(&elemento.id),
+                        &format!("{} {}", elemento.id, verbo_hecho(accion)),
+                    );
+                } else {
+                    mal += 1;
+                    publicar_linea(
+                        &estado,
+                        &control,
+                        &destinos,
+                        Some(&elemento.id),
+                        &format!(
+                            "{} no se pudo {}: {}",
+                            elemento.id,
+                            match accion {
+                                UnitAction::Start => "arrancar",
+                                UnitAction::Stop => "parar",
+                                UnitAction::Restart => "reiniciar",
+                            },
+                            resultado.message.as_deref().unwrap_or("error")
+                        ),
+                    );
+                }
+                registrar_accion(
+                    identidad.as_ref(),
+                    accion.as_str(),
+                    &format!("{objetivo}/{}", resultado.id),
+                    &resultado.status,
+                );
+                control.elemento_terminado(resultado);
+            }
+            publicar_linea(
+                &estado,
+                &control,
+                &destinos,
+                None,
+                &if mal == 0 {
+                    format!("{objetivo} {}", verbo_hecho(accion))
+                } else if bien > 0 {
+                    format!("{objetivo} quedó a medias: {bien} bien, {mal} mal")
+                } else {
+                    format!("{objetivo} no se pudo accionar: {mal} mal")
+                },
+            );
+            avisar_modelo(&estado);
+        })
+    });
+    RespuestaAccion::Trabajo(trabajo)
 }
 
 /// La acción de la ruta, o el `404` que dice cuáles valen.
@@ -434,13 +588,30 @@ fn accion_de_ruta(accion: &str) -> Result<UnitAction, AppError> {
     })
 }
 
-/// `POST /api/v1/model/cards/{id}/{action}` — la tarjeta, solo sus
-/// `.container`, en secuencia y con resultado por servicio.
+/// Las unidades de una tarjeta para su hub, con el criterio del
+/// flujo de logs: fuera la unidad cargada desde otra ruta.
+fn unidades_de_tarjeta(
+    foto: &InstantaneaModelo,
+    tarjeta: &str,
+) -> Vec<crate::registros::UnidadDeTarjeta> {
+    foto.services
+        .iter()
+        .filter(|servicio| servicio.card_id == tarjeta)
+        .filter(|servicio| servicio.systemd.origin_matches != Some(false))
+        .map(|servicio| crate::registros::UnidadDeTarjeta {
+            file: servicio.id.clone(),
+            unit: servicio.systemd.expected_unit.clone(),
+        })
+        .collect()
+}
+
+/// `POST /api/v1/model/cards/{id}/{action}` — la tarjeta, solo
+/// sus `.container`, como trabajo serializado por la tarjeta.
 pub async fn accionar_tarjeta(
     State(state): State<AppState>,
     identidad: Option<Extension<SessionIdentity>>,
     Path((id, accion)): Path<(String, String)>,
-) -> Result<ApiResponse<ResultadoAccionModelo>, AppError> {
+) -> Result<RespuestaAccion, AppError> {
     let accion = accion_de_ruta(&accion)?;
     let foto = construir(&state).await;
     let tarjeta = foto
@@ -459,56 +630,77 @@ pub async fn accionar_tarjeta(
         })
         .map(Vista::from)
         .collect();
+    let destinos = vec![DestinoSalida {
+        tarjeta: id.clone(),
+        unidades: unidades_de_tarjeta(&foto, &id),
+    }];
 
-    let identidad = identidad.as_ref().map(|Extension(i)| i);
-    let resultados = accionar_elementos(&state, identidad, accion, &id, vistas).await;
-
-    Ok(ApiResponse::new(ResultadoAccionModelo {
-        action: accion.as_str().to_owned(),
-        target_type: "card".to_owned(),
-        target_id: id,
-        outcome: desenlace(&resultados),
-        results: resultados,
-    }))
+    Ok(accionar(
+        &state,
+        identidad.map(|Extension(i)| i),
+        accion,
+        "card",
+        &id,
+        vistas,
+        vec![format!("card:{id}")],
+        vec![id.clone()],
+        destinos,
+    ))
 }
 
-/// `POST /api/v1/model/entities/{file}/{action}` — un servicio o un
-/// recurso desde su ficha, por nombre de archivo.
+/// `POST /api/v1/model/entities/{file}/{action}` — un servicio o
+/// un recurso desde su ficha, por nombre de archivo, como
+/// trabajo. El servicio se serializa con su tarjeta; el recurso,
+/// con cada tarjeta que lo usa y consigo mismo.
 pub async fn accionar_entidad(
     State(state): State<AppState>,
     identidad: Option<Extension<SessionIdentity>>,
     Path((archivo, accion)): Path<(String, String)>,
-) -> Result<ApiResponse<ResultadoAccionModelo>, AppError> {
+) -> Result<RespuestaAccion, AppError> {
     let accion = accion_de_ruta(&accion)?;
     let foto = construir(&state).await;
 
-    let vista = foto
-        .services
-        .iter()
-        .find(|servicio| servicio.id == archivo)
-        .map(Vista::from)
-        .or_else(|| {
-            foto.resources
-                .iter()
-                .find(|recurso| recurso.id == archivo)
-                .map(Vista::from)
-        })
-        .ok_or_else(|| {
-            AppError::NotFound(format!(
+    let (vista, claves, card_ids) =
+        if let Some(servicio) = foto.services.iter().find(|servicio| servicio.id == archivo) {
+            (
+                Vista::from(servicio),
+                vec![format!("card:{}", servicio.card_id)],
+                vec![servicio.card_id.clone()],
+            )
+        } else if let Some(recurso) = foto.resources.iter().find(|recurso| recurso.id == archivo) {
+            let mut card_ids: Vec<String> = Vec::new();
+            for uso in &recurso.used_by {
+                if !card_ids.contains(&uso.card_id) {
+                    card_ids.push(uso.card_id.clone());
+                }
+            }
+            let mut claves = vec![format!("entity:{archivo}")];
+            claves.extend(card_ids.iter().map(|tarjeta| format!("card:{tarjeta}")));
+            (Vista::from(recurso), claves, card_ids)
+        } else {
+            return Err(AppError::NotFound(format!(
                 "`{archivo}` no es un servicio ni un recurso del modelo"
-            ))
-        })?;
+            )));
+        };
+    let destinos = card_ids
+        .iter()
+        .map(|tarjeta| DestinoSalida {
+            tarjeta: tarjeta.clone(),
+            unidades: unidades_de_tarjeta(&foto, tarjeta),
+        })
+        .collect();
 
-    let identidad = identidad.as_ref().map(|Extension(i)| i);
-    let resultados = accionar_elementos(&state, identidad, accion, &archivo, vec![vista]).await;
-
-    Ok(ApiResponse::new(ResultadoAccionModelo {
-        action: accion.as_str().to_owned(),
-        target_type: "entity".to_owned(),
-        target_id: archivo,
-        outcome: desenlace(&resultados),
-        results: resultados,
-    }))
+    Ok(accionar(
+        &state,
+        identidad.map(|Extension(i)| i),
+        accion,
+        "entity",
+        &archivo,
+        vec![vista],
+        claves,
+        card_ids,
+        destinos,
+    ))
 }
 
 /// Las unidades de una tarjeta del modelo, para pedir sus logs.
@@ -531,16 +723,7 @@ pub(crate) async fn tarjeta_para_logs(
         }
         .into());
     }
-    Ok(foto
-        .services
-        .iter()
-        .filter(|servicio| servicio.card_id == tarjeta)
-        .filter(|servicio| servicio.systemd.origin_matches != Some(false))
-        .map(|servicio| crate::registros::UnidadDeTarjeta {
-            file: servicio.id.clone(),
-            unit: servicio.systemd.expected_unit.clone(),
-        })
-        .collect())
+    Ok(unidades_de_tarjeta(&foto, tarjeta))
 }
 
 #[cfg(test)]
@@ -742,6 +925,35 @@ mod tests {
         std::fs::write(entorno.quadlet_dir().join(nombre), contenido).expect("fixture");
     }
 
+    /// Acciona y espera el trabajo por condición: la respuesta
+    /// es `202` con el trabajo y el desenlace llega por él.
+    async fn accionar_y_esperar(
+        entorno: &crate::test_support::Entorno,
+        ruta: &str,
+    ) -> serde_json::Value {
+        let (status, cuerpo) = peticion(&entorno.app(), Method::POST, ruta).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{cuerpo}");
+        let id = cuerpo["data"]["id"]
+            .as_str()
+            .expect("id del trabajo")
+            .to_owned();
+        tokio::time::timeout(ESPERA, async {
+            loop {
+                let trabajo = entorno.state().trabajos.obtener(&id).expect("está");
+                if trabajo.state.terminado() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("el trabajo termina");
+        let (status, cuerpo) =
+            peticion(&entorno.app(), Method::GET, &format!("/api/v1/jobs/{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        cuerpo
+    }
+
     /// Escenario «Stop con recurso compartido»: solo paran los
     /// contenedores de la tarjeta y la red compartida queda viva.
     #[tokio::test]
@@ -774,16 +986,11 @@ mod tests {
         );
         escribir(&entorno, "app.network", "[Network]\n");
 
-        let (status, cuerpo) = peticion(
-            &entorno.app(),
-            Method::POST,
-            "/api/v1/model/cards/label%3Aatareao/stop",
-        )
-        .await;
+        let cuerpo = accionar_y_esperar(&entorno, "/api/v1/model/cards/label%3Aatareao/stop").await;
 
-        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["state"], "completed", "{cuerpo}");
         assert_eq!(cuerpo["data"]["outcome"], "ok", "{cuerpo}");
-        assert_eq!(cuerpo["data"]["results"].as_array().map(Vec::len), Some(2));
+        assert_eq!(cuerpo["data"]["elements"].as_array().map(Vec::len), Some(2));
         let ejecutadas = fake.acciones_ejecutadas();
         assert_eq!(
             ejecutadas,
@@ -814,14 +1021,10 @@ mod tests {
         );
         escribir(&entorno, "datos.volume", "[Volume]\n");
 
-        let (status, cuerpo) = peticion(
-            &entorno.app(),
-            Method::POST,
-            "/api/v1/model/cards/label%3Aatareao/start",
-        )
-        .await;
+        let cuerpo =
+            accionar_y_esperar(&entorno, "/api/v1/model/cards/label%3Aatareao/start").await;
 
-        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["outcome"], "ok", "{cuerpo}");
         assert_eq!(
             fake.acciones_ejecutadas(),
             [("web.service".to_owned(), UnitAction::Start)]
@@ -852,16 +1055,15 @@ mod tests {
             "[Container]\nImage=postgres\nLabel=podpot.stack=atareao\n",
         );
 
-        let (status, cuerpo) = peticion(
-            &entorno.app(),
-            Method::POST,
-            "/api/v1/model/cards/label%3Aatareao/restart",
-        )
-        .await;
+        let cuerpo =
+            accionar_y_esperar(&entorno, "/api/v1/model/cards/label%3Aatareao/restart").await;
 
-        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(
+            cuerpo["data"]["state"], "completed_with_failures",
+            "{cuerpo}"
+        );
         assert_eq!(cuerpo["data"]["outcome"], "partial", "{cuerpo}");
-        let resultados = cuerpo["data"]["results"].as_array().expect("resultados");
+        let resultados = cuerpo["data"]["elements"].as_array().expect("elementos");
         let por_id = |id: &str| {
             resultados
                 .iter()
@@ -995,14 +1197,32 @@ mod tests {
         assert_eq!(cuerpo["data"]["results"][0]["code"], "reauth_required");
         assert_eq!(fake.acciones(), 0, "nada se ejecutó");
 
-        let (_, cuerpo) = peticion_con_cookie(
+        let (status, cuerpo) = peticion_con_cookie(
             &entorno.app(),
             Method::POST,
             "/api/v1/model/cards/own%3Apodpot.container/restart",
             &reciente,
         )
         .await;
-        assert_eq!(cuerpo["data"]["outcome"], "ok", "{cuerpo}");
+        assert_eq!(status, StatusCode::ACCEPTED, "{cuerpo}");
+        let id = cuerpo["data"]["id"].as_str().expect("id").to_owned();
+        tokio::time::timeout(ESPERA, async {
+            loop {
+                if entorno
+                    .state()
+                    .trabajos
+                    .obtener(&id)
+                    .expect("está")
+                    .state
+                    .terminado()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("el trabajo termina");
         assert_eq!(fake.acciones(), 1);
     }
 
@@ -1101,18 +1321,138 @@ mod tests {
         .await;
         escribir(&entorno, "datos.volume", "[Volume]\n");
 
-        let (status, cuerpo) = peticion(
-            &entorno.app(),
-            Method::POST,
-            "/api/v1/model/entities/datos.volume/restart",
-        )
-        .await;
+        let cuerpo =
+            accionar_y_esperar(&entorno, "/api/v1/model/entities/datos.volume/restart").await;
 
-        assert_eq!(status, StatusCode::OK, "{cuerpo}");
-        assert_eq!(cuerpo["data"]["outcome"], "ok");
+        assert_eq!(cuerpo["data"]["outcome"], "ok", "{cuerpo}");
         assert_eq!(
             fake.acciones_ejecutadas(),
             [("datos-volume.service".to_owned(), UnitAction::Restart)]
+        );
+    }
+
+    /// Dos acciones sobre la misma tarjeta se serializan: la
+    /// segunda nace en cola dicha como en cola, cancelarla en
+    /// cola no ejecuta nada y la primera termina al abrir la
+    /// puerta del doble.
+    #[tokio::test]
+    async fn segunda_accion_misma_tarjeta_en_cola_y_cancelable() {
+        let fake = Arc::new(FakeSystemd::con([cargada("web.service", "web.container")]));
+        let abrir = fake.detener_acciones();
+        let entorno = entorno_con_modelo(
+            fake.clone(),
+            Arc::new(FakeInventario::con(Inventario::default())),
+        )
+        .await;
+        escribir(
+            &entorno,
+            "web.container",
+            "[Container]\nImage=nginx\nLabel=podpot.stack=atareao\n",
+        );
+
+        let (status, primero) = peticion(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/model/cards/label%3Aatareao/restart",
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{primero}");
+        let (status, segundo) = peticion(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/model/cards/label%3Aatareao/stop",
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{segundo}");
+        assert_eq!(segundo["data"]["state"], "queued", "{segundo}");
+        let segundo_id = segundo["data"]["id"].as_str().expect("id").to_owned();
+
+        let (status, cancelado) = peticion(
+            &entorno.app(),
+            Method::POST,
+            &format!("/api/v1/jobs/{segundo_id}/cancel"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cancelado}");
+        assert_eq!(cancelado["data"]["state"], "cancelled");
+        assert_eq!(cancelado["data"]["elements"][0]["status"], "cancelled");
+
+        abrir.send(true).expect("hay una acción esperando");
+        let primero_id = primero["data"]["id"].as_str().expect("id").to_owned();
+        tokio::time::timeout(ESPERA, async {
+            loop {
+                if entorno
+                    .state()
+                    .trabajos
+                    .obtener(&primero_id)
+                    .expect("está")
+                    .state
+                    .terminado()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("el primero termina");
+        assert_eq!(
+            fake.acciones_ejecutadas(),
+            [("web.service".to_owned(), UnitAction::Restart)],
+            "lo cancelado en cola no se ejecutó"
+        );
+    }
+
+    /// La salida del trabajo llega al flujo de la tarjeta como
+    /// líneas de acción distinguibles del journal.
+    #[tokio::test]
+    async fn salida_del_trabajo_en_el_flujo_de_la_tarjeta() {
+        let fake = Arc::new(FakeSystemd::con([cargada("web.service", "web.container")]));
+        let entorno = entorno_con_modelo(
+            fake.clone(),
+            Arc::new(FakeInventario::con(Inventario::default())),
+        )
+        .await;
+        escribir(
+            &entorno,
+            "web.container",
+            "[Container]\nImage=nginx\nLabel=podpot.stack=atareao\n",
+        );
+
+        let cuerpo =
+            accionar_y_esperar(&entorno, "/api/v1/model/cards/label%3Aatareao/restart").await;
+        assert_eq!(cuerpo["data"]["outcome"], "ok", "{cuerpo}");
+        assert!(
+            cuerpo["data"]["output"]
+                .as_array()
+                .expect("salida")
+                .iter()
+                .any(|linea| linea["line"] == "web.container reiniciado"),
+            "{cuerpo}"
+        );
+
+        // El hub de la tarjeta guarda las líneas de acción en su
+        // anillo: suscribirse las enseña con origen de acción.
+        let unidades = super::tarjeta_para_logs(entorno.state(), "label:atareao")
+            .await
+            .expect("tarjeta del modelo");
+        let mut flujo = entorno
+            .state()
+            .registros
+            .suscribir("label:atareao", &unidades, None);
+        let mut de_accion = Vec::new();
+        while let Ok(evento) = flujo.try_recv() {
+            if let crate::registros::EventoDeRegistros::Linea(linea) = evento
+                && linea.origin == crate::registros::OrigenDeLinea::Action
+            {
+                de_accion.push(linea.line);
+            }
+        }
+        assert!(
+            de_accion
+                .iter()
+                .any(|linea| linea == "web.container reiniciado"),
+            "{de_accion:?}"
         );
     }
 }

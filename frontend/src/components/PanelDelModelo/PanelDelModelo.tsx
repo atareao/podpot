@@ -24,6 +24,7 @@ import type {
   ReferenciaDelModelo,
   ServicioDelModelo,
   TarjetaDelModelo,
+  TrabajoDeAccion,
 } from '../../types/modelo'
 
 export interface PanelDelModeloProps {
@@ -74,6 +75,10 @@ export interface PanelDelModeloProps {
   /** Nombre de unidad con una mutación en vuelo. */
   enCurso?: string | null
   progresoPorUnidad?: TrabajosEnCurso
+  /** Trabajos de acción activos y recientes, del canal. */
+  trabajos?: TrabajoDeAccion[]
+  /** Cancela un trabajo en cola por su identificador. */
+  onCancelarTrabajo?: (id: string) => void
 }
 
 type Seleccion =
@@ -558,6 +563,9 @@ interface AccionesDeTarjetaProps {
   servicios: ServicioDelModelo[]
   recursosPorId: Map<string, RecursoDelModelo>
   enCurso: string | null
+  /** Trabajos activos que afectan a esta tarjeta. */
+  trabajos?: TrabajoDeAccion[]
+  onCancelarTrabajo?: (id: string) => void
   onAccionTarjeta: PanelDelModeloProps['onAccionTarjeta']
   onAplicarPendiente?: PanelDelModeloProps['onAplicarPendiente']
   /** Renombrar la tarjeta por su etiqueta, si se ofrece. */
@@ -581,6 +589,8 @@ function AccionesDeTarjeta({
   servicios,
   recursosPorId,
   enCurso,
+  trabajos = [],
+  onCancelarTrabajo,
   onAccionTarjeta,
   onAplicarPendiente,
   onRenombrar,
@@ -606,8 +616,44 @@ function AccionesDeTarjeta({
       : id
   })
 
+  const activos = trabajos.filter(
+    (trabajo) =>
+      (trabajo.state === 'queued' || trabajo.state === 'running') &&
+      trabajo.card_ids.includes(tarjeta.id),
+  )
+
   return (
     <Space size="small" wrap className="podpot-grupo__acciones">
+      {activos.map((trabajo) => (
+        <span
+          key={trabajo.id}
+          role="status"
+          aria-label={
+            trabajo.state === 'queued'
+              ? `Trabajo en cola en la tarjeta ${tarjeta.name}: ${etiquetaDeAccionEnCurso(trabajo.kind)}`
+              : `Trabajo en curso en la tarjeta ${tarjeta.name}: ${etiquetaDeAccionEnCurso(trabajo.kind)}`
+          }
+          className="podpot-tarjeta__progreso"
+        >
+          <Space size="small" wrap>
+            {trabajo.state === 'running' && <Spin size="small" aria-hidden="true" />}
+            <Tag color={trabajo.state === 'queued' ? 'default' : 'processing'}>
+              {trabajo.state === 'queued'
+                ? `En cola: ${etiquetaDeAccionEnCurso(trabajo.kind)}`
+                : `En curso: ${etiquetaDeAccionEnCurso(trabajo.kind)}`}
+            </Tag>
+            {trabajo.state === 'queued' && onCancelarTrabajo !== undefined && (
+              <Button
+                size="small"
+                aria-label={`Cancelar el trabajo en cola de la tarjeta ${tarjeta.name}`}
+                onClick={() => onCancelarTrabajo(trabajo.id)}
+              >
+                Cancelar
+              </Button>
+            )}
+          </Space>
+        </span>
+      ))}
       <Tooltip title={motivoBloqueo ?? 'Arranca solo los servicios de la tarjeta'}>
         <Button
           size="small"
@@ -739,6 +785,8 @@ interface FichaProps {
   alCerrar: () => void
   alSeleccionar: (seleccion: Seleccion) => void
   acciones: Omit<AccionesProps, 'unidad' | 'kind' | 'estado' | 'bloqueado' | 'cargada' | 'archivoValido' | 'esServicio' | 'afectados'>
+  trabajos?: TrabajoDeAccion[]
+  onCancelarTrabajo?: (id: string) => void
   onAccionTarjeta: PanelDelModeloProps['onAccionTarjeta']
   onInspeccionar?: PanelDelModeloProps['onInspeccionar']
   onAplicarPendiente?: PanelDelModeloProps['onAplicarPendiente']
@@ -750,7 +798,7 @@ interface FichaProps {
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onVerRegistrosTarjeta }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onVerRegistrosTarjeta }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -776,6 +824,8 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
           servicios={modelo.services.filter((servicio) => servicio.card_id === tarjeta.id)}
           recursosPorId={recursosPorId}
           enCurso={acciones.enCurso}
+          trabajos={trabajos}
+          onCancelarTrabajo={onCancelarTrabajo}
           onAccionTarjeta={onAccionTarjeta}
           onAplicarPendiente={onAplicarPendiente}
           onRenombrar={
@@ -1026,6 +1076,8 @@ export function PanelDelModelo({
   busquedaInicial = '',
   enCurso = null,
   progresoPorUnidad = {},
+  trabajos = [],
+  onCancelarTrabajo,
 }: PanelDelModeloProps) {
   const [busqueda, setBusqueda] = useState(busquedaInicial)
   const [tipo, setTipo] = useState<string | null>(null)
@@ -1210,6 +1262,8 @@ export function PanelDelModelo({
                         )}
                         recursosPorId={recursosPorId}
                         enCurso={enCurso}
+                        trabajos={trabajos}
+                        onCancelarTrabajo={onCancelarTrabajo}
                         onAccionTarjeta={onAccionTarjeta}
                         onAplicarPendiente={onAplicarPendiente}
                         onRenombrar={
@@ -1503,6 +1557,8 @@ export function PanelDelModelo({
         alCerrar={() => setSeleccion(null)}
         alSeleccionar={setSeleccion}
         acciones={acciones}
+        trabajos={trabajos}
+        onCancelarTrabajo={onCancelarTrabajo}
         onAccionTarjeta={onAccionTarjeta}
         onInspeccionar={onInspeccionar}
         onAplicarPendiente={onAplicarPendiente}

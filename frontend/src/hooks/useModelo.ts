@@ -5,10 +5,7 @@ import { desenvolver } from '../api/envelope'
 import { accionDeEntidad, accionDeTarjeta, obtenerModelo } from '../api/modelo'
 import { claves } from './claves'
 import type { AccionDeUnidad } from '../types/api'
-import type {
-  InstantaneaDelModelo,
-  ResultadoDeAccionDelModelo,
-} from '../types/modelo'
+import type { InstantaneaDelModelo, RespuestaDeAccion } from '../types/modelo'
 
 /** Canal SSE del modelo, en el mismo origen que el resto de la API. */
 export const RUTA_DEL_CANAL_DEL_MODELO = `${RUTA_BASE}/model/stream`
@@ -64,9 +61,10 @@ export function useModelo() {
 }
 
 /**
- * Acción sobre el modelo: tarjeta o entidad, con resultado por
- * elemento. Al terminar se invalida la instantánea: el estado lo
- * manda systemd, no la respuesta.
+ * Acción sobre el modelo: tarjeta o entidad como trabajo. La
+ * respuesta es el trabajo aceptado o el bloqueo del preflight;
+ * el desenlace llega por el canal de trabajos y el estado, por
+ * el del modelo.
  */
 export function useAccionDelModelo() {
   const cliente = useQueryClient()
@@ -79,7 +77,7 @@ export function useAccionDelModelo() {
       tipo: 'tarjeta' | 'entidad'
       id: string
       accion: AccionDeUnidad
-    }): Promise<ResultadoDeAccionDelModelo> =>
+    }): Promise<RespuestaDeAccion> =>
       tipo === 'tarjeta' ? accionDeTarjeta(id, accion) : accionDeEntidad(id, accion),
     onSuccess: () => {
       return cliente.invalidateQueries({ queryKey: claves.modelo })

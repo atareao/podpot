@@ -1,111 +1,102 @@
 import { useEffect, useMemo, useState } from 'react'
 import { RUTA_BASE } from '../api/client'
 import { desenvolver } from '../api/envelope'
-import type { ProgresoDeJob } from '../types/api'
+import type { TrabajoDeAccion } from '../types/modelo'
 
-/** Canal SSE de progreso de trabajos, en el mismo origen que el resto de la API. */
+/** Canal SSE de trabajos, en el mismo origen que el resto de la API. */
 export const RUTA_DEL_CANAL_DE_TRABAJOS = `${RUTA_BASE}/jobs/stream`
 
 /**
- * Trabajos en curso, por unidad y por id de job: el estado interno del hook.
- *
- * La clave exterior es el **nombre de unidad** (el campo `unit` del evento); la
- * interior, el id del job de systemd, con su tipo de acción (`kind`). Guardar por
- * job —y no solo por unidad— es lo que permite que un `done` dé de baja **su**
- * job sin apagar el indicador mientras queden otros sobre la misma unidad.
- */
-type TrabajosPorUnidad = Record<string, Record<number, string>>
-
-/**
- * Tipos de acción en curso por unidad: el mapa derivado que expone el hook.
- *
- * Una unidad sin jobs en curso no aparece en el mapa; el panel la trata como «sin
- * indicador». Cada valor es la lista de `kind` de los jobs vivos de esa unidad.
+ * Tipos de acción en curso por unidad: el mapa derivado que
+ * alimenta el indicador de progreso de cada fila. Solo cuentan
+ * los elementos en curso de trabajos en curso; lo encolado se
+ * dice en su tarjeta, no como si ya estuviera accionando.
  */
 export type TrabajosEnCurso = Record<string, string[]>
 
-/**
- * Aplica un progreso al estado: `new` da de alta su `jobId → kind`, `done` lo da
- * de baja por `jobId` (y limpia la unidad cuando se queda sin jobs). Devuelve el
- * mismo objeto si nada cambia, para no forzar re-render.
- */
-function trasProgreso(actual: TrabajosPorUnidad, progreso: ProgresoDeJob): TrabajosPorUnidad {
-  const { unit, job, kind, phase } = progreso
-  const deLaUnidad = actual[unit]
-
-  if (phase === 'new') {
-    if (deLaUnidad?.[job] === kind) return actual
-    return { ...actual, [unit]: { ...(deLaUnidad ?? {}), [job]: kind } }
-  }
-
-  // `done`: se da de baja **ese** job, no toda la unidad.
-  if (deLaUnidad === undefined || !(job in deLaUnidad)) return actual
-
-  const restantes = { ...deLaUnidad }
-  delete restantes[job]
-
-  if (Object.keys(restantes).length === 0) {
-    const sinLaUnidad = { ...actual }
-    delete sinLaUnidad[unit]
-    return sinLaUnidad
-  }
-  return { ...actual, [unit]: restantes }
+/** Lo que el hook expone: trabajos enteros y progreso por unidad. */
+export interface TrabajosEnVivo {
+  trabajos: TrabajoDeAccion[]
+  porUnidad: TrabajosEnCurso
 }
 
-/** Aplana el estado por job al mapa de `kind`s en curso por unidad. */
-function aKindsPorUnidad(estado: TrabajosPorUnidad): TrabajosEnCurso {
+function porUnidadDe(trabajos: TrabajoDeAccion[]): TrabajosEnCurso {
   const porUnidad: TrabajosEnCurso = {}
-  for (const [unit, jobs] of Object.entries(estado)) {
-    porUnidad[unit] = Object.values(jobs)
+  for (const trabajo of trabajos) {
+    if (trabajo.state !== 'running') continue
+    for (const elemento of trabajo.elements) {
+      if (elemento.status !== 'running') continue
+      const kinds = porUnidad[elemento.unit] ?? []
+      kinds.push(trabajo.kind)
+      porUnidad[elemento.unit] = kinds
+    }
   }
   return porUnidad
 }
 
 /**
- * Mantiene, en vivo, el progreso de las acciones por unidad.
+ * Mantiene, en vivo, los trabajos de acción de podpot.
  *
- * Abre una suscripción `EventSource` al canal SSE de trabajos y, por cada evento
- * `job` —un evento **con nombre**, de ahí `addEventListener` y no `onmessage`—,
- * desenvuelve su `{data}` y actualiza el estado por job: alta al `new`, baja por
- * `jobId` al `done`. Expone, por unidad, los `kind` de sus jobs vivos.
- *
- * La suscripción se cierra al desmontar. La reconexión es comportamiento **nativo
- * de `EventSource`** (reintenta por su cuenta, guiado por el `retry:` que manda el
- * servidor); el doble de pruebas no lo modela, pero el hook no añade lógica para
- * ello. Si el canal no está disponible, el panel sigue con su comportamiento
- * actual: este hook solo aporta el indicador, que simplemente no aparecerá. Un
- * evento ilegible se ignora —no tumba la vista—.
+ * Al conectar llega la instantánea de activos y recientes
+ * —recargar a mitad de trabajo lo reencuentra— y después el
+ * trabajo entero en cada cambio, que reemplaza por identificador
+ * sin reconciliar deltas. Un evento ilegible se ignora y la
+ * suscripción se cierra al desmontar; la reconexión es nativa de
+ * `EventSource`, guiada por el `retry` del servidor, y al
+ * reconectar la instantánea pone al día sin huecos.
  */
-export function useTrabajosEnVivo(): TrabajosEnCurso {
-  const [trabajos, setTrabajos] = useState<TrabajosPorUnidad>({})
+export function useTrabajosEnVivo(): TrabajosEnVivo {
+  const [porId, setPorId] = useState<Record<string, TrabajoDeAccion>>({})
 
   useEffect(() => {
     const fuente = new EventSource(RUTA_DEL_CANAL_DE_TRABAJOS)
 
-    const alRecibirProgreso = (evento: MessageEvent<string>): void => {
-      let progreso: ProgresoDeJob
+    const alRecibirInstantanea = (evento: MessageEvent<string>): void => {
+      let instantanea: { jobs: TrabajoDeAccion[] }
       try {
-        progreso = desenvolver<ProgresoDeJob>({
+        instantanea = desenvolver<{ jobs: TrabajoDeAccion[] }>({
           http: 200,
           cuerpo: JSON.parse(evento.data) as unknown,
         })
       } catch {
-        // Un evento que no cumple el contrato se descarta: el estado que ya hay se
-        // queda como está hasta el siguiente evento válido.
         return
       }
-      setTrabajos((actual) => trasProgreso(actual, progreso))
+      const siguiente: Record<string, TrabajoDeAccion> = {}
+      for (const trabajo of instantanea.jobs) {
+        siguiente[trabajo.id] = trabajo
+      }
+      setPorId(siguiente)
     }
 
-    // El canal emite un evento con nombre (`job`), no el `message` por defecto.
-    fuente.addEventListener('job', alRecibirProgreso as EventListener)
+    const alRecibirTrabajo = (evento: MessageEvent<string>): void => {
+      let trabajo: TrabajoDeAccion
+      try {
+        trabajo = desenvolver<TrabajoDeAccion>({
+          http: 200,
+          cuerpo: JSON.parse(evento.data) as unknown,
+        })
+      } catch {
+        return
+      }
+      setPorId((actual) =>
+        actual[trabajo.id] === trabajo
+          ? actual
+          : { ...actual, [trabajo.id]: trabajo },
+      )
+    }
+
+    fuente.addEventListener('jobs', alRecibirInstantanea as EventListener)
+    fuente.addEventListener('job', alRecibirTrabajo as EventListener)
 
     return () => {
       fuente.close()
     }
   }, [])
 
-  // El derivado solo se recalcula cuando cambia el estado (nunca en un re-render
-  // por otra causa): mantiene la referencia estable cuando nada cambió.
-  return useMemo(() => aKindsPorUnidad(trabajos), [trabajos])
+  return useMemo(() => {
+    const trabajos = Object.values(porId).sort(
+      (a, b) => a.created_at_ms - b.created_at_ms || a.id.localeCompare(b.id),
+    )
+    return { trabajos, porUnidad: porUnidadDe(trabajos) }
+  }, [porId])
 }

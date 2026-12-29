@@ -4,7 +4,8 @@ Los logs de una tarjeta salen de journald por unidad systemd, no de
 la API de Podman: sobreviven al contenedor borrado y traen también
 el ciclo de vida que escribe el gestor de usuario. La salida de
 acciones de podpot entra en el mismo flujo con origen de acción
-distinguible; quien la produce son los trabajos de acción.
+distinguible, producida por los trabajos de acción
+(`docs/trabajos-de-accion.md`) y sin escribirse en el journal.
 
 ## Cómo se lee
 

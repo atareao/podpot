@@ -19,7 +19,8 @@ use podpot::state::{AppState, CAPACIDAD_DE_EVENTOS};
 use podpot::systemd::dbus::DbusSystemdClient;
 #[cfg(debug_assertions)]
 use podpot::systemd::fake::FakeSystemd;
-use podpot::systemd::{ProgresoDeTrabajos, SystemdClient, SystemdError, UnitWatcher};
+use podpot::systemd::{SystemdClient, SystemdError, UnitWatcher};
+use podpot::trabajos::RegistroTrabajos;
 use podpot::{fanout, server};
 
 #[tokio::main]
@@ -56,9 +57,10 @@ async fn main() -> ExitCode {
     // 4. El cliente de systemd. La elección se toma aquí y en ningún otro sitio:
     //    el estado se queda con el objeto que se le dé, así que ninguna ruta tiene
     //    que saber si por debajo hay bus o doble. El mismo objeto se entrega como
-    //    **tres** trazos: el listado que contesta preguntas, el vigilante que avisa
-    //    de los cambios de unidad y el progreso de los jobs que systemd ejecuta.
-    let (systemd, vigilante, trabajos) = match cliente_de_systemd(config.systemd_backend).await {
+    //    **dos** trazos: el listado que contesta preguntas y el vigilante que avisa
+    //    de los cambios de unidad. Los trabajos de acción viven en su registro en
+    //    memoria, que nace vacío en cada arranque.
+    let (systemd, vigilante) = match cliente_de_systemd(config.systemd_backend).await {
         Ok(par) => par,
         Err(error) => {
             eprintln!("podpot no puede arrancar: {error}");
@@ -102,7 +104,7 @@ async fn main() -> ExitCode {
     let estado = AppState::new(
         config,
         systemd,
-        trabajos,
+        Arc::new(RegistroTrabajos::new()),
         registros,
         inventario,
         borrado_podman,
@@ -156,28 +158,20 @@ async fn main() -> ExitCode {
     }
 }
 
-/// El cliente de systemd que pide la configuración, con sus **tres** trazos.
+/// El cliente de systemd que pide la configuración, con sus **dos** trazos.
 ///
 /// El doble de desarrollo no conecta con nada —sus unidades son de muestra— y el
 /// modo de verdad es el bus de **usuario**: si no hay bus, el proceso no arranca,
 /// porque un panel que enseñara el doble creyendo que enseña la máquina sería
 /// peor que un panel que no arranca.
 ///
-/// Devuelve el mismo objeto tres veces con tres formas distintas —el listado que
-/// contesta preguntas, el vigilante que avisa de los cambios de unidad y el
-/// progreso de los jobs— porque tienen que ser el **mismo** objeto: con dos
-/// distintos, un aviso no tendría nada que ver con lo que se lista, y un job no
-/// tendría nada que ver con las unidades que el panel enseña.
+/// Devuelve el mismo objeto dos veces con dos formas distintas —el listado que
+/// contesta preguntas y el vigilante que avisa de los cambios de unidad— porque
+/// tienen que ser el **mismo** objeto: con dos distintos, un aviso no tendría
+/// nada que ver con lo que se lista.
 async fn cliente_de_systemd(
     backend: SystemdBackend,
-) -> Result<
-    (
-        Arc<dyn SystemdClient>,
-        Arc<dyn UnitWatcher>,
-        Arc<dyn ProgresoDeTrabajos>,
-    ),
-    SystemdError,
-> {
+) -> Result<(Arc<dyn SystemdClient>, Arc<dyn UnitWatcher>), SystemdError> {
     match backend {
         // En release la configuración ya rechazó `fake` al arrancar y el
         // módulo ni compila: este brazo solo existe en debug, que es donde
@@ -186,10 +180,9 @@ async fn cliente_de_systemd(
         SystemdBackend::Fake => {
             let doble = Arc::new(FakeSystemd::demo());
             let cliente: Arc<dyn SystemdClient> = doble.clone();
-            let vigilante: Arc<dyn UnitWatcher> = doble.clone();
-            let trabajos: Arc<dyn ProgresoDeTrabajos> = doble;
+            let vigilante: Arc<dyn UnitWatcher> = doble;
 
-            Ok((cliente, vigilante, trabajos))
+            Ok((cliente, vigilante))
         }
         #[cfg(not(debug_assertions))]
         SystemdBackend::Fake => Err(SystemdError::Transport {
@@ -200,10 +193,9 @@ async fn cliente_de_systemd(
         SystemdBackend::Dbus => {
             let real = Arc::new(DbusSystemdClient::connect_user().await?);
             let cliente: Arc<dyn SystemdClient> = real.clone();
-            let vigilante: Arc<dyn UnitWatcher> = real.clone();
-            let trabajos: Arc<dyn ProgresoDeTrabajos> = real;
+            let vigilante: Arc<dyn UnitWatcher> = real;
 
-            Ok((cliente, vigilante, trabajos))
+            Ok((cliente, vigilante))
         }
     }
 }

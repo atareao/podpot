@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use super::{
     ActiveState, ProgresoDeJob, ProgresoDeTrabajos, SystemdClient, SystemdError, UnidadCargada,
@@ -86,6 +86,10 @@ pub struct FakeSystemd {
     /// eventos los emite la prueba con [`FakeSystemd::emitir`]. Es lo que permite
     /// medir el canal de trabajos —y su endpoint— sin un systemd de verdad.
     trabajos: broadcast::Sender<ProgresoDeJob>,
+    /// Puerta de las acciones: si la prueba la cierra, `action`
+    /// espera a que la abra. Es lo que permite medir un trabajo
+    /// en curso y otro en cola sin reloj de pared.
+    puerta: Mutex<Option<watch::Receiver<bool>>>,
 }
 
 impl Default for FakeSystemd {
@@ -110,6 +114,7 @@ impl FakeSystemd {
             recarga_falla: std::sync::atomic::AtomicBool::new(false),
             avisos,
             trabajos,
+            puerta: Mutex::new(None),
         }
     }
 
@@ -179,6 +184,17 @@ impl FakeSystemd {
     }
 
     /// Hace que accionar esta unidad falle como un job que no llega.
+    /// Cierra la puerta de las acciones y devuelve la mano que
+    /// la abre enviando `true`: la siguiente acción espera.
+    pub fn detener_acciones(&self) -> watch::Sender<bool> {
+        let (abrir, puerta) = watch::channel(false);
+        *self
+            .puerta
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner()) = Some(puerta);
+        abrir
+    }
+
     pub fn fallar_al_accionar(&self, unidad: &str) {
         self.fallos
             .lock()
@@ -281,6 +297,14 @@ impl SystemdClient for FakeSystemd {
         unit: &UnitName,
         action: UnitAction,
     ) -> Result<UnitStatus, SystemdError> {
+        let puerta = self
+            .puerta
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone();
+        if let Some(mut puerta) = puerta {
+            let _ = puerta.wait_for(|abierta| *abierta).await;
+        }
         let mut conocidas = self.bloquear();
 
         let estado =
