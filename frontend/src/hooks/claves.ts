@@ -7,6 +7,8 @@ export const claves = {
   modelo: ['modelo'] as const,
   /** Definición de una quadlet concreta, por nombre de fichero. */
   quadlet: (fileName: string) => ['quadlet', fileName] as const,
+  /** Copias previas de un archivo, por nombre de fichero. */
+  copias: (archivo: string) => ['copias', archivo] as const,
   /** `GET /health` — estado y modo de autenticación (`auth_mode`). */
   salud: ['salud'] as const,
   /** `GET /auth/session` — la identidad de la sesión actual. */

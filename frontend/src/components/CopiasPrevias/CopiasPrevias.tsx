@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Alert, Button, Modal, Space, Typography } from 'antd'
+import { useQueryClient } from '@tanstack/react-query'
 
-import { abrirContenido, listarCopias, restaurarCopia } from '../../api/editor'
+import { abrirContenido, restaurarCopia } from '../../api/editor'
 import { ErrorDeApi, esErrorDeReautenticacion } from '../../api/envelope'
 import { irAReautenticar } from '../../api/sesion'
+import { claves } from '../../hooks/claves'
+import { useCopiasPrevias } from '../../hooks/useCopias'
 import type { CopiaPrevia } from '../../types/editor'
 
 const { Text } = Typography
@@ -22,30 +25,30 @@ function fecha(epochSegundos: number): string {
 /**
  * Copias previas de un archivo en su ficha, con restaurar confirmado.
  *
- * Restaurar abre primero para la huella base vigente y pasa por el
- * mismo pipeline: lo sustituido también se copia. Un conflicto o una
- * reautenticación se dicen sin fingir éxito; tras reautenticar no se
- * restaura solo, se confirma otra vez.
+ * La lista la carga React Query (`useCopiasPrevias`), como el resto
+ * del panel, y se invalida tras restaurar: lo sustituido también se
+ * copia, así que la lista nueva trae esa copia. Restaurar abre
+ * primero para la huella base vigente y pasa por el mismo pipeline.
+ * Un conflicto o una reautenticación se dicen sin fingir éxito; tras
+ * reautenticar no se restaura solo, se confirma otra vez. El error de
+ * restaurar vive aparte del de listar: recargar la lista no lo borra.
  */
 export function CopiasPrevias({ archivo, alRestaurar }: Props) {
-  const [copias, setCopias] = useState<CopiaPrevia[] | null>(null)
+  const cliente = useQueryClient()
+  const consulta = useCopiasPrevias(archivo)
+  const copias = consulta.data
   const [error, setError] = useState<string | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
   const [restaurando, setRestaurando] = useState<string | null>(null)
   const [pendienteReauth, setPendienteReauth] = useState(false)
 
-  const cargar = useCallback(async () => {
-    try {
-      setCopias(await listarCopias(archivo))
-      setError(null)
-    } catch (fallo) {
-      setError(fallo instanceof Error ? fallo.message : 'no se pudieron listar las copias')
-    }
-  }, [archivo])
-
-  useEffect(() => {
-    void cargar()
-  }, [cargar])
+  const errorDeLista =
+    consulta.error instanceof Error
+      ? consulta.error.message
+      : consulta.error
+        ? 'no se pudieron listar las copias'
+        : null
+  const mensajeDeError = error ?? errorDeLista
 
   function confirmarRestaurar(copia: CopiaPrevia) {
     Modal.confirm({
@@ -65,7 +68,7 @@ export function CopiasPrevias({ archivo, alRestaurar }: Props) {
       const abierto = await abrirContenido(archivo)
       await restaurarCopia(archivo, copia.id, abierto.fingerprint)
       setAviso('Copia restaurada. Queda pendiente de aplicar: nada se ha reiniciado.')
-      await cargar()
+      await cliente.invalidateQueries({ queryKey: claves.copias(archivo) })
       alRestaurar?.()
     } catch (fallo) {
       if (esErrorDeReautenticacion(fallo)) {
@@ -74,7 +77,7 @@ export function CopiasPrevias({ archivo, alRestaurar }: Props) {
         setError(
           'El archivo cambió en disco mientras se restauraba. Vuelve a intentarlo para restaurar sobre lo que hay ahora.',
         )
-        await cargar()
+        await cliente.invalidateQueries({ queryKey: claves.copias(archivo) })
       } else {
         setError(fallo instanceof Error ? fallo.message : 'no se pudo restaurar la copia')
       }
@@ -87,7 +90,9 @@ export function CopiasPrevias({ archivo, alRestaurar }: Props) {
     <div>
       <Text strong>Copias previas</Text>
       {aviso && <Alert type="success" showIcon message={aviso} style={{ marginTop: 8 }} />}
-      {error && <Alert type="error" showIcon message={error} style={{ marginTop: 8 }} />}
+      {mensajeDeError && (
+        <Alert type="error" showIcon message={mensajeDeError} style={{ marginTop: 8 }} />
+      )}
       {pendienteReauth && (
         <Alert
           type="warning"
@@ -104,17 +109,17 @@ export function CopiasPrevias({ archivo, alRestaurar }: Props) {
           }
         />
       )}
-      {copias === null && !error && (
+      {consulta.isPending && (
         <div>
           <Text type="secondary">Cargando copias…</Text>
         </div>
       )}
-      {copias !== null && copias.length === 0 && (
+      {copias !== undefined && copias.length === 0 && (
         <div>
           <Text type="secondary">Todavía no hay copias previas de este archivo.</Text>
         </div>
       )}
-      {copias !== null && copias.length > 0 && (
+      {copias !== undefined && copias.length > 0 && (
         <ul className="podpot-referencias">
           {copias.map((copia) => (
             <li key={copia.id}>
