@@ -1,145 +1,127 @@
-//! El doble de la fuente de registros: líneas sin socket.
+//! El doble de journald: líneas fabricadas sin journal real.
 //!
-//! Es lo que permite probar el canal SSE entero —cola inicial, líneas nuevas,
-//! fin del stream, unidad sin contenedor— sin un Podman en pie y sin fabricar
-//! marcos: el doble entrega `LineaDeRegistro` ya hechas, que es exactamente lo
-//! que el puerto promete. Los marcos y el socket se prueban aparte, en
-//! [`crate::registros::demux`] y [`crate::registros::podman`].
-//!
-//! Cada suscriptor recibe lo que se emita **a partir de su suscripción**, como el
-//! stream de verdad: la prueba abre el canal, lee la cola inicial y después emite
-//! para medir que la línea nueva llega.
+//! Entrega la cola inicial a cada lector nuevo —respetando el cursor
+//! de reanudación—, lo que se emita a los lectores vivos, o un
+//! degradado dicho. Cuenta lectores abiertos y cerrados para probar
+//! el apagado sin suscriptores esperando por condición.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
-use super::{CAPACIDAD_DE_REGISTROS, FuenteDeRegistros, LineaDeRegistro, RegistrosError};
-use crate::systemd::UnitName;
+use super::{EventoDeLector, FuenteJournal, LineaCruda, UnidadDeTarjeta};
 
-/// Lo que el doble hace cuando le piden seguir una unidad.
-#[derive(Debug, Clone, Copy)]
-enum Comportamiento {
-    /// Entrega líneas: la cola inicial y las que se emitan.
-    Entrega,
-    /// Finge una unidad sin contenedor.
-    SinContenedor,
-}
-
-/// Una fuente de registros que no habla con nadie.
+/// Una fuente de journal que no habla con nadie.
 #[derive(Debug)]
-pub struct FakeRegistros {
-    /// Las líneas que se entregan como cola inicial a cada suscriptor.
-    iniciales: Vec<LineaDeRegistro>,
-    /// Los suscriptores vivos, por su extremo de escritura.
-    ///
-    /// Se guardan para poder emitir a todos: un `mpsc` es de un productor y un
-    /// consumidor, así que el doble hace de repartidor. Un suscriptor cuyo
-    /// receptor se soltó —la prueba cerró el canal— se da de baja al emitir: el
-    /// envío falla con «cerrado» y se descarta, que es lo mismo que hace el stream
-    /// de verdad.
-    suscriptores: Mutex<Vec<mpsc::Sender<LineaDeRegistro>>>,
-    /// Qué hace al pedirle registros.
-    comportamiento: Comportamiento,
+pub struct FakeJournal {
+    iniciales: Mutex<Vec<LineaCruda>>,
+    degradado: Option<(String, Option<String>)>,
+    lectores: Mutex<Vec<mpsc::Sender<EventoDeLector>>>,
+    abiertos: AtomicUsize,
+    cerrados: Arc<AtomicUsize>,
 }
 
-impl Default for FakeRegistros {
+impl Default for FakeJournal {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl FakeRegistros {
-    /// Un doble que entrega lo que se le emita, sin cola inicial.
+impl FakeJournal {
+    /// Un doble sin cola inicial.
     pub fn new() -> Self {
         Self::con([])
     }
 
     /// Un doble con la cola inicial que se le dé.
-    pub fn con(iniciales: impl IntoIterator<Item = LineaDeRegistro>) -> Self {
+    pub fn con(iniciales: impl IntoIterator<Item = LineaCruda>) -> Self {
         Self {
-            iniciales: iniciales.into_iter().collect(),
-            suscriptores: Mutex::new(Vec::new()),
-            comportamiento: Comportamiento::Entrega,
+            iniciales: Mutex::new(iniciales.into_iter().collect()),
+            degradado: None,
+            lectores: Mutex::new(Vec::new()),
+            abiertos: AtomicUsize::new(0),
+            cerrados: Arc::new(AtomicUsize::new(0)),
         }
     }
 
-    /// Un doble que finge una unidad sin contenedor.
-    ///
-    /// Es la puerta del `404` envuelto: el desenlace que tiene que llegar
-    /// **antes** de anunciar `text/event-stream`.
-    pub fn sin_contenedor() -> Self {
+    /// Un doble que se declara degradado, como un journal sin montar.
+    pub fn degradado(reason: impl Into<String>, missing_mount: Option<String>) -> Self {
         Self {
-            iniciales: Vec::new(),
-            suscriptores: Mutex::new(Vec::new()),
-            comportamiento: Comportamiento::SinContenedor,
+            iniciales: Mutex::new(Vec::new()),
+            degradado: Some((reason.into(), missing_mount)),
+            lectores: Mutex::new(Vec::new()),
+            abiertos: AtomicUsize::new(0),
+            cerrados: Arc::new(AtomicUsize::new(0)),
         }
     }
 
-    /// Emite una línea a todos los suscriptores vivos.
-    ///
-    /// No bloquea: si el canal de un suscriptor está lleno, la línea se descarta
-    /// **para él** —el suscriptor sigue apuntado, y lo que no cabe es la línea—. Es
-    /// una prueba, y lo que mide es que la línea llega; esperar aquí colgaría la
-    /// prueba por un motivo que no es el suyo.
-    ///
-    /// Un canal lleno **no** da de baja al suscriptor: `TrySendError::Full` dice
-    /// que no cabe, no que el receptor se haya ido; confundir los dos borraría al
-    /// suscriptor y sus líneas siguientes se perderían para siempre.
-    pub fn emitir(&self, linea: LineaDeRegistro) {
-        let mut suscriptores = self
-            .suscriptores
+    /// Emite una línea a los lectores vivos y la guarda en la cola:
+    /// un lector que arranque después también la ve, como journald.
+    pub fn emitir(&self, linea: LineaCruda) {
+        self.iniciales
             .lock()
-            .unwrap_or_else(|envenenado| envenenado.into_inner());
-
-        suscriptores.retain(|emisor| {
-            matches!(
-                emisor.try_send(linea.clone()),
-                Ok(()) | Err(mpsc::error::TrySendError::Full(_))
-            )
+            .expect("cola del doble")
+            .push(linea.clone());
+        let mut lectores = self.lectores.lock().expect("lectores del doble");
+        lectores.retain(|lector| {
+            lector
+                .try_send(EventoDeLector::Linea(linea.clone()))
+                .is_ok()
         });
     }
 
-    /// Cierra todos los canales, como si el stream de Podman hubiera terminado.
-    pub fn cerrar(&self) {
-        let mut suscriptores = self
-            .suscriptores
-            .lock()
-            .unwrap_or_else(|envenenado| envenenado.into_inner());
+    /// Cuántos lectores se han abierto.
+    pub fn lectores_abiertos(&self) -> usize {
+        self.abiertos.load(Ordering::SeqCst)
+    }
 
-        suscriptores.clear();
+    /// Cuántos lectores se han cerrado al soltarse su receptor.
+    pub fn lectores_cerrados(&self) -> usize {
+        self.cerrados.load(Ordering::SeqCst)
     }
 }
 
 #[async_trait]
-impl FuenteDeRegistros for FakeRegistros {
+impl FuenteJournal for FakeJournal {
     async fn seguir(
         &self,
-        unidad: &UnitName,
+        _unidades: &[UnidadDeTarjeta],
         _cola: usize,
-    ) -> Result<mpsc::Receiver<LineaDeRegistro>, RegistrosError> {
-        if let Comportamiento::SinContenedor = self.comportamiento {
-            return Err(RegistrosError::SinContenedor {
-                unidad: unidad.as_str().to_owned(),
+        cursor: Option<&str>,
+    ) -> mpsc::Receiver<EventoDeLector> {
+        self.abiertos.fetch_add(1, Ordering::SeqCst);
+        let (emisor, receptor) = mpsc::channel(512);
+        if let Some((reason, missing_mount)) = &self.degradado {
+            let _ = emisor.try_send(EventoDeLector::Degradado {
+                reason: reason.clone(),
+                missing_mount: missing_mount.clone(),
             });
+            return receptor;
         }
-
-        let (emisor, receptor) = mpsc::channel(CAPACIDAD_DE_REGISTROS);
-
-        // La cola inicial se entrega **antes** de devolver el receptor: quien lee
-        // la tiene esperando desde la primera vuelta del flujo, sin que haga
-        // falta emitir nada. `try_send` y no `send` porque aquí no se puede
-        // esperar —nadie está leyendo todavía—.
-        for linea in &self.iniciales {
-            let _ = emisor.try_send(linea.clone());
+        // La cola respeta el cursor: tras él, solo lo posterior.
+        let mut tras_cursor = cursor.is_none();
+        for linea in &*self.iniciales.lock().expect("cola del doble") {
+            if !tras_cursor {
+                if linea.cursor.as_deref() == cursor {
+                    tras_cursor = true;
+                }
+                continue;
+            }
+            let _ = emisor.try_send(EventoDeLector::Linea(linea.clone()));
         }
-
-        self.suscriptores
+        self.lectores
             .lock()
-            .unwrap_or_else(|envenenado| envenenado.into_inner())
-            .push(emisor);
-
-        Ok(receptor)
+            .expect("lectores del doble")
+            .push(emisor.clone());
+        // El cierre se cuenta cuando el receptor se suelta: una tarea
+        // vigía espera a que el canal se cierre por el otro lado.
+        let cerrados = Arc::clone(&self.cerrados);
+        tokio::spawn(async move {
+            emisor.closed().await;
+            cerrados.fetch_add(1, Ordering::SeqCst);
+        });
+        receptor
     }
 }

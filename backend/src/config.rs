@@ -68,12 +68,30 @@ pub const QUADLET_DIR_VAR: &str = "PODPOT_QUADLET_DIR";
 /// sistema, y sólo se lee para resolver el defecto de [`QUADLET_DIR_VAR`].
 pub const HOME_VAR: &str = "HOME";
 
-/// El socket de la API de Podman del usuario, del que se leen los logs.
-///
-/// Es la vía alineada con la política del proyecto —hablar, no invocar binarios—
-/// y la única que puede **seguir** el stream de un contenedor: `podman logs`
-/// sería un shell-out y el journal no tiene los logs del contenedor.
+/// El socket de la API de Podman del usuario, para el inventario y el
+/// borrado de objetos. Los logs salen de journald, no de este socket.
 pub const PODMAN_SOCKET_VAR: &str = "PODPOT_PODMAN_SOCKET";
+
+/// La ruta absoluta del binario que lee journald.
+///
+/// Sin declarar se usa el `journalctl` del `PATH`, que en la imagen es
+/// el de la distribución base. Declarada vacía o relativa es error de
+/// arranque que nombra la variable; que el binario no exista no impide
+/// arrancar: los logs nacen degradados y dichos.
+pub const JOURNALCTL_VAR: &str = "PODPOT_JOURNALCTL";
+
+/// Los directorios de journal que se leen, absolutos y separados por
+/// dos puntos.
+///
+/// Sin declarar se usan los conocidos `/run/log/journal` y
+/// `/var/log/journal` si existen. Declarada vacía, con una entrada
+/// vacía o relativa es error de arranque que nombra la variable; que
+/// ningún directorio exista no impide arrancar: los logs nacen
+/// degradados y dichos con el montaje que falta.
+pub const JOURNAL_DIRS_VAR: &str = "PODPOT_JOURNAL_DIRS";
+
+/// Los directorios de journal conocidos sin declarar nada.
+pub const JOURNAL_DIRS_POR_DEFECTO: [&str; 2] = ["/run/log/journal", "/var/log/journal"];
 
 /// El directorio de ejecución del usuario, del que cuelga el socket por defecto.
 ///
@@ -528,13 +546,19 @@ pub struct Config {
     /// descubrimiento lo enseñará como error visible sin impedir el
     /// arranque.
     pub quadlet_dir: PathBuf,
-    /// El socket de la API de Podman del usuario.
-    ///
-    /// Es de donde se leen los logs del contenedor de una quadlet. **No** se
-    /// comprueba contra el disco al leerlo: un socket ausente es un Podman
-    /// parado, no una configuración imposible, y el fallo se explica al pedir
-    /// los registros —con un `503`— en vez de impedir el arranque.
+    /// El socket de la API de Podman del usuario, para inventario y
+    /// borrado. **No** se comprueba contra el disco al leerlo: un socket
+    /// ausente es un Podman parado, no una configuración imposible, y la
+    /// capa se degrada dicha en el modelo en vez de impedir el arranque.
     pub podman_socket: PathBuf,
+    /// El binario que lee journald: el declarado o `journalctl` del
+    /// `PATH`. Que no exista no impide arrancar; los logs nacen
+    /// degradados y dichos.
+    pub journalctl: PathBuf,
+    /// Los directorios de journal que se leen: los declarados o los
+    /// conocidos. Que ninguno exista no impide arrancar; los logs
+    /// nacen degradados y dichos con el montaje que falta.
+    pub journal_dirs: Vec<PathBuf>,
     /// El modo de autenticación efectivo.
     ///
     /// Es `Disabled` salvo que estén las tres variables del proveedor: es lo que
@@ -622,6 +646,8 @@ impl Config {
             secret,
             identidad_propia: identidad_propia(&leer)?,
             quadlet_generator: quadlet_generator(&leer)?,
+            journalctl: journalctl(&leer)?,
+            journal_dirs: journal_dirs(&leer)?,
             backup_dir,
             home_dir: opcional(&leer, HOME_VAR).map(PathBuf::from),
         })
@@ -724,7 +750,7 @@ impl Config {
 
         format!(
             "bind_address={} systemd={} log_filter={} panel={} quadlets={} podman_socket={} \
-             generador={} copias={} auth_mode={}{cerradura}{propia}",
+             generador={} copias={} journalctl={} journal_dirs={} auth_mode={}{cerradura}{propia}",
             self.bind_address,
             self.systemd_backend,
             self.log_filter,
@@ -742,6 +768,12 @@ impl Config {
                 Some(dir) => dir.display().to_string(),
                 None => "sin-resolver".to_owned(),
             },
+            self.journalctl.display(),
+            self.journal_dirs
+                .iter()
+                .map(|dir| dir.display().to_string())
+                .collect::<Vec<_>>()
+                .join(":"),
             self.auth.as_str()
         )
     }
@@ -1567,6 +1599,65 @@ fn quadlet_generator(
     }
 }
 
+/// El binario de journal: el declarado absoluto o `journalctl` del
+/// `PATH`.
+///
+/// Declarado vacío o relativo es error que nombra la variable. Que el
+/// binario no exista no se juzga aquí: leer la configuración no debe
+/// depender del disco, y los logs nacen degradados y dichos.
+fn journalctl(leer: &impl Fn(&str) -> Option<String>) -> Result<PathBuf, ConfigError> {
+    match presencia(leer, JOURNALCTL_VAR) {
+        Presencia::Ausente => Ok(PathBuf::from("journalctl")),
+        Presencia::Vacia => Err(ConfigError::Empty {
+            var: JOURNALCTL_VAR,
+        }),
+        Presencia::Valor(valor) => {
+            let ruta = PathBuf::from(valor);
+            if !ruta.is_absolute() {
+                return Err(ConfigError::Invalid {
+                    var: JOURNALCTL_VAR,
+                    causa: "se esperaba la ruta absoluta del binario journalctl".to_owned(),
+                });
+            }
+            Ok(ruta)
+        }
+    }
+}
+
+/// Los directorios de journal: los declarados absolutos separados por
+/// dos puntos o los conocidos.
+///
+/// Declarada vacía, con entrada vacía o relativa es error que nombra
+/// la variable sin publicar su valor. Que un directorio no exista no
+/// se juzga aquí: el lector lo dice degradado con el montaje que
+/// falta.
+fn journal_dirs(leer: &impl Fn(&str) -> Option<String>) -> Result<Vec<PathBuf>, ConfigError> {
+    match presencia(leer, JOURNAL_DIRS_VAR) {
+        Presencia::Ausente => Ok(JOURNAL_DIRS_POR_DEFECTO.iter().map(PathBuf::from).collect()),
+        Presencia::Vacia => Err(ConfigError::Empty {
+            var: JOURNAL_DIRS_VAR,
+        }),
+        Presencia::Valor(valor) => {
+            let mut dirs = Vec::new();
+            for entrada in valor.split(':') {
+                let ruta = PathBuf::from(entrada.trim());
+                if entrada.trim().is_empty() || !ruta.is_absolute() {
+                    return Err(ConfigError::Invalid {
+                        var: JOURNAL_DIRS_VAR,
+                        causa:
+                            "se esperaban directorios absolutos de journal separados por dos puntos"
+                                .to_owned(),
+                    });
+                }
+                if !dirs.contains(&ruta) {
+                    dirs.push(ruta);
+                }
+            }
+            Ok(dirs)
+        }
+    }
+}
+
 /// El directorio de copias previas: el declarado, el del estado del
 /// usuario o ninguno.
 ///
@@ -1998,6 +2089,66 @@ mod tests {
                 error.to_string().contains(super::QUADLET_GENERATOR_VAR),
                 "{error}"
             );
+        }
+    }
+
+    /// Escenario «Journal por defecto»: sin variables, el binario del
+    /// `PATH` y los directorios conocidos.
+    #[test]
+    fn el_journal_por_defecto_usa_el_path_y_los_directorios_conocidos() {
+        let config = Config::from_source(minimo()).expect("la configuración mínima debe leerse");
+
+        assert_eq!(config.journalctl, std::path::PathBuf::from("journalctl"));
+        assert_eq!(
+            config.journal_dirs,
+            vec![
+                std::path::PathBuf::from("/run/log/journal"),
+                std::path::PathBuf::from("/var/log/journal"),
+            ]
+        );
+        assert!(
+            config.describe().contains("journalctl=journalctl"),
+            "{}",
+            config.describe()
+        );
+    }
+
+    /// Escenario «Journal declarado»: binario y directorios absolutos
+    /// mandan aunque no existan; vacío o relativo no arranca y el error
+    /// nombra la variable sin publicar su valor.
+    #[test]
+    fn el_journal_declarado_tiene_que_ser_absoluto() {
+        let config = Config::from_source(fuente(&[
+            (super::JOURNALCTL_VAR, "/usr/bin/journalctl"),
+            (super::JOURNAL_DIRS_VAR, "/run/log/journal:/var/log/journal"),
+        ]))
+        .expect("la configuración se lee");
+        assert_eq!(
+            config.journalctl,
+            std::path::PathBuf::from("/usr/bin/journalctl")
+        );
+        assert_eq!(config.journal_dirs.len(), 2);
+
+        for (var, valor) in [
+            (super::JOURNALCTL_VAR, ""),
+            (super::JOURNALCTL_VAR, "bin/journalctl"),
+            (super::JOURNAL_DIRS_VAR, ""),
+            (super::JOURNAL_DIRS_VAR, "relativo-distinguible"),
+            (super::JOURNAL_DIRS_VAR, "/run/log/journal:"),
+            (
+                super::JOURNAL_DIRS_VAR,
+                "/run/log/journal:relativo-distinguible",
+            ),
+        ] {
+            let error = Config::from_source(fuente(&[(var, valor)]))
+                .expect_err("vacío o relativo no arranca");
+            assert!(error.to_string().contains(var), "{error}");
+            if !valor.is_empty() {
+                assert!(
+                    !error.to_string().contains(valor),
+                    "el error no publica el valor: {error}"
+                );
+            }
         }
     }
 

@@ -20,7 +20,8 @@ use crate::editor::generador::ValidadorQuadlet;
 use crate::editor::generador::fake::FakeGenerador;
 use crate::podman::fake::{FakeBorrado, FakeInventario};
 use crate::podman::{BorradorPodman, FuenteInventario};
-use crate::registros::fake::FakeRegistros;
+use crate::registros::HubDeRegistros;
+use crate::registros::fake::FakeJournal;
 use crate::secret::SecretString;
 use crate::state::{AppState, CAPACIDAD_DE_EVENTOS};
 use crate::systemd::fake::FakeSystemd;
@@ -141,12 +142,12 @@ pub async fn entorno_con(systemd: Arc<dyn SystemdClient>) -> Entorno {
     montar(systemd, None).await
 }
 
-/// Un entorno con la fuente de registros que se le inyecte.
+/// Un entorno con el doble de journal que se le inyecte.
 ///
-/// Es la puerta del canal de logs: el doble se construye **antes** de montar
-/// —con su cola inicial o fingiendo una unidad sin contenedor— y la prueba lo
-/// sigue manejando después para emitir líneas con la conexión ya abierta.
-pub async fn entorno_con_registros(registros: Arc<FakeRegistros>) -> Entorno {
+/// Es la puerta del canal de logs: el doble se construye **antes** de
+/// montar —con su cola inicial o degradado— y la prueba lo sigue
+/// manejando después para emitir líneas con la conexión ya abierta.
+pub async fn entorno_con_registros(registros: Arc<FakeJournal>) -> Entorno {
     let entorno = montar_con_vars(Arc::new(FakeSystemd::demo()), None, &[], registros).await;
     escribir_demo(&entorno);
     entorno
@@ -178,7 +179,7 @@ pub async fn entorno_con_modelo(
         systemd,
         None,
         &[],
-        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeJournal::new()),
         inventario,
         Arc::new(FakeGenerador::valida()),
     )
@@ -197,7 +198,7 @@ pub async fn entorno_con_borrado(
         systemd,
         None,
         extra,
-        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeJournal::new()),
         inventario,
         Arc::new(FakeGenerador::valida()),
         borrado,
@@ -225,7 +226,7 @@ pub async fn entorno_oidc_con_borrado(
         systemd,
         None,
         &vars,
-        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeJournal::new()),
         inventario,
         Arc::new(FakeGenerador::valida()),
         borrado,
@@ -271,7 +272,7 @@ pub async fn entorno_oidc_con_emisor(emisor: &str) -> Entorno {
             ("PODPOT_SECRET", SECRETO),
             ("PODPOT_ALLOWED_USERS", SUB),
         ],
-        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeJournal::new()),
     )
     .await
 }
@@ -303,7 +304,7 @@ pub async fn entorno_oidc_con_lista(
         Arc::new(FakeSystemd::demo()),
         None,
         &vars,
-        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeJournal::new()),
     )
     .await
 }
@@ -325,7 +326,7 @@ pub async fn entorno_oidc_con_hosts(hosts: &str, redirect: &str) -> Entorno {
             ("PODPOT_ALLOWED_HOSTS", hosts),
             ("PODPOT_OIDC_REDIRECT_URL", redirect),
         ],
-        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeJournal::new()),
     )
     .await
 }
@@ -334,7 +335,7 @@ pub async fn entorno_oidc_con_hosts(hosts: &str, redirect: &str) -> Entorno {
 ///
 /// Es la puerta del canal de logs bajo el *gate*: con sesión, el flujo se abre y
 /// las líneas del doble tienen que llegar por él.
-pub async fn entorno_oidc_con_registros(registros: Arc<FakeRegistros>) -> Entorno {
+pub async fn entorno_oidc_con_registros(registros: Arc<FakeJournal>) -> Entorno {
     let entorno = montar_con_vars(
         Arc::new(FakeSystemd::demo()),
         None,
@@ -350,14 +351,6 @@ pub async fn entorno_oidc_con_registros(registros: Arc<FakeRegistros>) -> Entorn
     .await;
     escribir_demo(&entorno);
     entorno
-}
-
-/// Un entorno con el cliente de systemd y las variables extra que se le den.
-///
-/// Es la puerta de las guardas que se declaran por configuración —la
-/// identidad propia— sin montar un entorno nuevo por cada combinación.
-pub async fn entorno_con_extra(systemd: Arc<dyn SystemdClient>, extra: &[(&str, &str)]) -> Entorno {
-    montar_con_vars(systemd, None, extra, Arc::new(FakeRegistros::new())).await
 }
 
 /// Un entorno en modo `oidc` con variables extra sobre las de siempre.
@@ -379,7 +372,7 @@ pub async fn entorno_oidc_con_extra(
         ("PODPOT_ALLOWED_USERS", SUB),
     ]);
 
-    montar_con_vars(systemd, None, &vars, Arc::new(FakeRegistros::new())).await
+    montar_con_vars(systemd, None, &vars, Arc::new(FakeJournal::new())).await
 }
 
 /// Un entorno con el doble del generador que se le inyecte.
@@ -392,7 +385,7 @@ pub async fn entorno_con_editor(generador: Arc<FakeGenerador>) -> Entorno {
         Arc::new(FakeSystemd::demo()),
         None,
         &[],
-        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeJournal::new()),
         Arc::new(FakeInventario::new()),
         generador,
     )
@@ -418,7 +411,7 @@ pub async fn entorno_oidc_con_editor(
         Arc::new(FakeSystemd::demo()),
         None,
         &vars,
-        Arc::new(FakeRegistros::new()),
+        Arc::new(FakeJournal::new()),
         Arc::new(FakeInventario::new()),
         generador,
     )
@@ -427,7 +420,7 @@ pub async fn entorno_oidc_con_editor(
 
 /// Compone el entorno: configuración, canales y estado, sin base de datos.
 async fn montar(systemd: Arc<dyn SystemdClient>, panel: Option<&std::path::Path>) -> Entorno {
-    montar_con_vars(systemd, panel, &[], Arc::new(FakeRegistros::new())).await
+    montar_con_vars(systemd, panel, &[], Arc::new(FakeJournal::new())).await
 }
 
 /// Compone el entorno con las variables de entorno extra que pida la prueba.
@@ -435,7 +428,7 @@ async fn montar_con_vars(
     systemd: Arc<dyn SystemdClient>,
     panel: Option<&std::path::Path>,
     extra: &[(&str, &str)],
-    registros: Arc<FakeRegistros>,
+    registros: Arc<FakeJournal>,
 ) -> Entorno {
     montar_con_todo(
         systemd,
@@ -453,7 +446,7 @@ async fn montar_con_todo(
     systemd: Arc<dyn SystemdClient>,
     panel: Option<&std::path::Path>,
     extra: &[(&str, &str)],
-    registros: Arc<FakeRegistros>,
+    registros: Arc<FakeJournal>,
     inventario: Arc<dyn FuenteInventario>,
     generador: Arc<dyn ValidadorQuadlet>,
 ) -> Entorno {
@@ -476,7 +469,7 @@ async fn montar_con_borrado(
     systemd: Arc<dyn SystemdClient>,
     panel: Option<&std::path::Path>,
     extra: &[(&str, &str)],
-    registros: Arc<FakeRegistros>,
+    registros: Arc<FakeJournal>,
     inventario: Arc<dyn FuenteInventario>,
     generador: Arc<dyn ValidadorQuadlet>,
     borrado_podman: Arc<dyn BorradorPodman>,
@@ -501,7 +494,7 @@ async fn montar_con_borrado(
             config_de_prueba_con_vars(panel, quadlets.path(), copias.path(), extra),
             systemd,
             trabajos.clone(),
-            registros.clone(),
+            Arc::new(HubDeRegistros::new(registros.clone())),
             inventario,
             borrado_podman,
             generador,

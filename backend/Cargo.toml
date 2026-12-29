@@ -50,14 +50,13 @@ zbus = { version = "5.14.0", default-features = false, features = ["tokio"] }
 # nombre.
 futures-util = "0.3.34"
 
-# ── Registros de contenedor (change `registros-de-quadlets`) ─────────────────
+# ── Inventario y borrado de Podman por su socket ─────────────────────────────
 #
-# Los logs del contenedor de una quadlet se leen de la **API de Podman por su
-# socket unix**, no con shell-out (`podman logs`) ni con el journal: es la vía
-# alineada con la política del proyecto —sin depender de binarios— y la que da
-# control total del stream. El cliente se escribe a mano sobre `hyper` en vez de
-# arrastrar `bollard` (árbol de dependencias tres veces mayor: 146 paquetes
-# frente a 51, medido offline).
+# El inventario y el borrado de objetos se leen de la **API de Podman por su
+# socket unix**. Los logs ya no salen de aquí: son de journald por unidad,
+# leídos con la CLI canónica `journalctl` sin caja nueva. El cliente se
+# escribe a mano sobre `hyper` en vez de arrastrar `bollard` (árbol de
+# dependencias tres veces mayor: 146 paquetes frente a 51, medido offline).
 #
 # `hyper` sólo con las features que se usan: `client` e `http1`. La `http2` y el
 # servidor no hacen falta —el servidor lo pone axum—.
@@ -69,9 +68,8 @@ hyperlocal = { version = "0.9.1", default-features = false, features = ["client"
 # El `Client` de hyper-util: `client-legacy` trae el cliente HTTP/1.1 con pool de
 # conexiones, `http1` el protocolo y `tokio` el ejecutor con el que se construye.
 hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"] }
-# `BodyExt::frame()` es lo que permite leer el cuerpo del stream de logs **según
-# llega** —no de golpe—, que es la mitad que hace posible el `follow`. Estaba en
-# `dev-dependencies` para las pruebas; ahora también lo usa el código.
+# `BodyExt` es lo que permite leer los cuerpos de la API de Podman y, en
+# pruebas, los flujos SSE según llegan.
 http-body-util = "0.1.5"
 
 # ── Autenticación OIDC (change `autenticacion-oidc`) ─────────────────────────

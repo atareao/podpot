@@ -155,6 +155,7 @@ function montar(
   const onAccion = vi.fn()
   const onAccionTarjeta = vi.fn()
   const onEtiquetaTerminada = vi.fn()
+  const onVerRegistrosTarjeta = vi.fn()
   // La ficha lista las copias previas con React Query: sin proveedor
   // la consulta no tiene cliente y la ficha no se puede abrir.
   const cliente = new QueryClient({
@@ -171,6 +172,7 @@ function montar(
             onAccionTarjeta={onAccionTarjeta}
             onEditar={vi.fn()}
             onVerRegistros={vi.fn()}
+            onVerRegistrosTarjeta={onVerRegistrosTarjeta}
             onBorradoTerminado={vi.fn()}
             onEtiquetaTerminada={conEtiqueta ? onEtiquetaTerminada : undefined}
             onReautenticar={vi.fn()}
@@ -181,7 +183,7 @@ function montar(
       </AppDeAntd>
     </QueryClientProvider>,
   )
-  return { onAccion, onAccionTarjeta, onEtiquetaTerminada, ...vista }
+  return { onAccion, onAccionTarjeta, onEtiquetaTerminada, onVerRegistrosTarjeta, ...vista }
 }
 
 describe('panel del modelo', () => {
@@ -202,6 +204,17 @@ describe('panel del modelo', () => {
     const solo = screen.getByRole('listitem', { name: 'Tarjeta solo' })
     expect(within(solo).getByText(/Tarjeta propia/)).toBeInTheDocument()
     expect(within(solo).getByText('solo.container')).toBeInTheDocument()
+  })
+
+  it('el botón de logs de la tarjeta abre su visor', async () => {
+    const usuario = userEvent.setup()
+    const { onVerRegistrosTarjeta } = montar()
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Logs de la tarjeta atareao' }),
+    )
+    expect(onVerRegistrosTarjeta).toHaveBeenCalledTimes(1)
+    expect(onVerRegistrosTarjeta.mock.calls[0]![0].id).toBe('label:atareao')
   })
 
   it('el recurso compartido dice con quién y quién lo usa', () => {

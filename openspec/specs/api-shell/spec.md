@@ -7,7 +7,7 @@ El servidor HTTP de podpot: arranque, envoltura JSON única de las respuestas, r
 
 ### Requirement: Envoltura JSON única
 
-Todas las rutas de negocio bajo `/api/v1/` SHALL responder con una envoltura JSON uniforme (un campo con los datos y, cuando proceda, un campo de error), también en los errores. Las **únicas excepciones** SHALL ser los flujos SSE (`GET /api/v1/model/stream`, `GET /api/v1/model/entities/{file}/logs/stream` y `GET /api/v1/jobs/stream`), que son respuestas continuas y no documentos únicos; aun así, el **contenido** de cada evento SHALL reutilizar la envoltura `{data}`.
+Todas las rutas de negocio bajo `/api/v1/` SHALL responder con una envoltura JSON uniforme (un campo con los datos y, cuando proceda, un campo de error), también en los errores. Las **únicas excepciones** SHALL ser los flujos SSE (`GET /api/v1/model/stream`, `GET /api/v1/model/cards/{id}/logs/stream` y `GET /api/v1/jobs/stream`), que son respuestas continuas y no documentos únicos; aun así, el **contenido** de cada evento SHALL reutilizar la envoltura `{data}`.
 
 #### Scenario: Respuesta de negocio correcta
 
@@ -112,11 +112,11 @@ En modo `oidc`, el servidor SHALL servir la superficie de negocio tras un gate q
 
 ### Requirement: Ruta de stream de logs
 
-El servidor SHALL exponer `GET /api/v1/model/entities/{file}/logs/stream` como ruta de negocio bajo `/api/v1/`, devolviendo un flujo `text/event-stream` con los logs del contenedor del servicio cuyo nombre de archivo es `{file}` (ver la capability `registros`). SHALL admitirse únicamente `GET`, y la ruta SHALL quedar bajo la protección del gate como el resto de la superficie de negocio. Un archivo que no sea un servicio descubierto en la raíz —recurso, no soportado o fuera de la raíz— SHALL responder `404` con código `unit_not_found` sin abrir el flujo. Si el servicio no tiene contenedor, SHALL responder un error explícito con la envoltura `{error}` en lugar de abrir el flujo.
+El servidor SHALL exponer `GET /api/v1/model/cards/{id}/logs/stream` como ruta de negocio bajo `/api/v1/`, devolviendo un flujo `text/event-stream` con los logs de journald de la tarjeta cuya identidad es `{id}` (ver la capability `registros`). SHALL admitirse únicamente `GET`, y la ruta SHALL quedar bajo la protección del gate y las guardas SSE como el resto de la superficie de negocio. Una identidad que no sea una tarjeta del modelo SHALL responder `404` con código `unit_not_found` sin abrir el flujo. Sin journal alcanzable SHALL abrirse el flujo con el estado degradado dicho, no un error que tumbe el visor. La ruta por entidad SHALL dejar de existir.
 
 #### Scenario: Stream de logs disponible
 
-- **WHEN** se pide `GET /api/v1/model/entities/{file}/logs/stream` con un servicio descubierto que tiene contenedor
+- **WHEN** se pide `GET /api/v1/model/cards/{id}/logs/stream` con una tarjeta del modelo
 - **THEN** SHALL responder `200` con `Content-Type: text/event-stream`
 
 #### Scenario: Método no permitido
@@ -129,15 +129,15 @@ El servidor SHALL exponer `GET /api/v1/model/entities/{file}/logs/stream` como r
 - **WHEN** en modo `oidc` se pide la ruta de logs sin sesión válida
 - **THEN** SHALL responder `401` con la envoltura `{error}` y NO SHALL abrir el flujo
 
-#### Scenario: Archivo que no es un servicio descubierto
+#### Scenario: Tarjeta desconocida
 
-- **WHEN** se piden los logs de un recurso, de un archivo no soportado o de uno fuera de la raíz
+- **WHEN** se piden los logs de una identidad que no es una tarjeta del modelo
 - **THEN** SHALL responder `404` con código `unit_not_found` sin abrir el flujo
 
-#### Scenario: Servicio sin contenedor
+#### Scenario: Sin journal alcanzable
 
-- **WHEN** se piden los logs de un servicio sin contenedor
-- **THEN** SHALL responder un error explícito con la envoltura `{error}` (no un flujo vacío)
+- **WHEN** se piden los logs de una tarjeta sin journal alcanzable
+- **THEN** el flujo SHALL abrirse con el estado degradado, su motivo y el montaje que falta
 
 ### Requirement: Ruta de stream de trabajos
 

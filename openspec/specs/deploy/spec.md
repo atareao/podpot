@@ -7,16 +7,21 @@ El empaquetado de podpot como contenedor rootless capaz de hablar con el systemd
 
 ### Requirement: Imagen autocontenida
 
-La imagen SHALL incluir todas las dependencias en tiempo de construcción y correr como un usuario no-root cuyo uid coincida con el del host; NUNCA SHALL instalar paquetes en tiempo de ejecución.
+La imagen SHALL incluir todas las dependencias en tiempo de construcción —incluida la herramienta de journal que lee los logs— y correr como un usuario no-root cuyo uid coincida con el del host; NUNCA SHALL instalar paquetes en tiempo de ejecución.
 
 #### Scenario: Arranque de la imagen
 
 - **WHEN** el contenedor arranca con los montajes de producción
 - **THEN** el proceso SHALL iniciarse sin instalar nada y `GET /api/v1/health` SHALL responder `200`
 
+#### Scenario: Herramienta de journal en la imagen
+
+- **WHEN** la imagen se construye
+- **THEN** SHALL traer `journalctl` de la distribución base sin montar el binario del anfitrión
+
 ### Requirement: Montajes del host
 
-El despliegue de referencia SHALL montar el bus de usuario, el directorio de quadlets y el socket de Podman, y SHALL usar `--userns=keep-id` (uid coincidente), sin el cual el bus no responde.
+El despliegue de referencia SHALL montar el bus de usuario, el directorio de quadlets y el socket de Podman, y SHALL usar `--userns=keep-id` (uid coincidente), sin el cual el bus no responde. El ejemplo SHALL ofrecer comentados los montajes en solo lectura de los directorios de journal en la misma ruta, sin adelantar HOME completo; sin ellos los logs SHALL nacer degradados y dichos con el montaje exacto.
 
 #### Scenario: Bus accesible
 
@@ -28,6 +33,11 @@ El despliegue de referencia SHALL montar el bus de usuario, el directorio de qua
 - **WHEN** el contenedor corre sin el bus de usuario montado
 - **THEN** la aplicación SHALL informar de forma explícita de que no puede alcanzar systemd, en vez de fallar de forma opaca
 
+#### Scenario: Journal sin montar
+
+- **WHEN** el contenedor corre sin los directorios de journal montados
+- **THEN** los logs SHALL enseñarse degradados con el montaje exacto que falta, sin volver a otra fuente
+
 ### Requirement: Panel incorporado
 
 La imagen SHALL incorporar el build del panel y servirlo desde el propio backend (un único contenedor autocontenido), sin depender de un servidor web externo.
@@ -36,7 +46,6 @@ La imagen SHALL incorporar el build del panel y servirlo desde el propio backend
 
 - **WHEN** el contenedor arranca con los montajes de producción
 - **THEN** `GET /` SHALL devolver el panel y `GET /api/v1/health` SHALL responder `200`
-
 
 ### Requirement: Línea base de publicación
 
@@ -115,7 +124,6 @@ Un despliegue que escuche fuera de loopback —incluido el `0.0.0.0:8080` de den
 
 - **WHEN** el puerto se publica solo en `127.0.0.1` del anfitrión pero el proceso escucha en `0.0.0.0:8080`
 - **THEN** la cerradura completa SHALL seguir exigiéndose igual
-
 
 ### Requirement: Ejemplo Quadlet como única vía documentada
 

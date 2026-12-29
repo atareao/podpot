@@ -118,12 +118,12 @@ pub fn router(state: AppState) -> Router {
         );
 
     // Los canales en vivo: el del modelo, el de trabajos y el de logs
-    // por archivo. El SSE queda protegido por el mismo *gate* que el
+    // por tarjeta. El SSE queda protegido por el mismo *gate* que el
     // resto: no hay ninguna excepción en el router.
     let canales = Router::new()
         .route("/model/stream", get(modelo::stream))
         .route("/jobs/stream", get(jobs::stream))
-        .route("/model/entities/{file}/logs/stream", get(logs::stream))
+        .route("/model/cards/{id}/logs/stream", get(logs::stream))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             security::mutacion_o_sse,

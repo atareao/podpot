@@ -13,7 +13,8 @@ use tokio::sync::{broadcast, watch};
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
 use podpot::editor::generador::GeneradorQuadlet;
 use podpot::podman::cliente::{PodmanBorrado, PodmanInventario};
-use podpot::registros::podman::PodmanRegistros;
+use podpot::registros::HubDeRegistros;
+use podpot::registros::journal::Journalctl;
 use podpot::state::{AppState, CAPACIDAD_DE_EVENTOS};
 use podpot::systemd::dbus::DbusSystemdClient;
 #[cfg(debug_assertions)]
@@ -65,12 +66,15 @@ async fn main() -> ExitCode {
         }
     };
 
-    // 5. La fuente de registros: el cliente de la API de Podman por su socket. No
-    //    se comprueba que el socket exista —un Podman parado no impide arrancar, y
-    //    el fallo se explica al pedir los registros—, así que aquí no hay rama de
-    //    error: la ruta la resolvió la configuración.
-    let registros = Arc::new(PodmanRegistros::new(config.podman_socket.clone()));
-    // El inventario comparte socket con los registros pero no cliente:
+    // 5. El hub de logs por tarjeta sobre journald. No se comprueba
+    //    que el binario o los directorios existan —un journal sin
+    //    montar no impide arrancar, y el flujo lo dice degradado con
+    //    el montaje que falta—, así que aquí no hay rama de error.
+    let registros = Arc::new(HubDeRegistros::new(Arc::new(Journalctl::new(
+        config.journalctl.clone(),
+        config.journal_dirs.clone(),
+    ))));
+    // El inventario usa el socket de Podman:
     // son dos puertos con ciclos de vida distintos —stream frente a
     // foto— y un socket ausente degrada la capa, no el arranque.
     let inventario = Arc::new(PodmanInventario::new(config.podman_socket.clone()));
