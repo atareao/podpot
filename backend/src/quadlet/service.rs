@@ -1,13 +1,10 @@
-//! Leer la definición y borrar el fichero de una quadlet.
+//! Leer la definición de una quadlet.
 //!
-//! Crear y editar ya no viven aquí: son texto entero por el
-//! pipeline seguro del editor. Quedan la lectura tipada para la
-//! ficha de inspección y el borrado de archivo, que el PR 5 de la
-//! fase 2 convierte en borrado por capas.
+//! Crear, editar y borrar ya no viven aquí: son texto entero y
+//! borrado por capas por el pipeline seguro del editor. Queda la
+//! lectura tipada para la ficha de inspección.
 
 use std::path::Path;
-
-use crate::systemd::SystemdClient;
 
 use super::{Quadlet, QuadletDraft, QuadletError, store};
 
@@ -27,109 +24,15 @@ pub async fn leer(dir: &Path, recurso: &str) -> Result<QuadletDraft, QuadletErro
     Ok(QuadletDraft::parse(&objetivo, &contenido))
 }
 
-/// Borra una quadlet existente: elimina su fichero y recarga systemd.
-///
-/// La identidad es el nombre de fichero `recurso`. El borrado del fichero es lo
-/// que decide si había algo: si no existía, [`store::borrar`] devuelve
-/// [`QuadletError::NotFound`] y **no** se recarga. Si existía, se elimina y se
-/// pide `daemon-reload` para que el gestor olvide la unidad generada.
-///
-/// No se para la unidad antes de borrarla: eso es una acción de control sobre la
-/// unidad ([`crate::systemd::UnitAction`]) y es responsabilidad de quien la pide;
-/// el borrado del fichero se limita a lo que el fichero representa.
-pub async fn borrar(
-    dir: &Path,
-    systemd: &dyn SystemdClient,
-    recurso: &str,
-) -> Result<Quadlet, QuadletError> {
-    let objetivo = Quadlet::from_file_name(recurso)?;
-
-    store::borrar(dir, &objetivo.file_name).await?;
-
-    if let Err(causa) = systemd.reload().await {
-        tracing::warn!(
-            fichero = %objetivo.file_name,
-            error = %causa,
-            "la quadlet se borró pero systemd no recargó: hay que recargar a mano"
-        );
-
-        return Err(QuadletError::Systemd(causa));
-    }
-
-    Ok(objetivo)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use crate::quadlet::QuadletError;
-    use crate::systemd::SystemdError;
-    use crate::systemd::fake::FakeSystemd;
-    use crate::test_support::DobleQueFalla;
 
-    use super::{borrar, leer};
+    use super::leer;
 
     /// Un fichero de quadlet ya escrito, con el contenido que se le dé.
     fn fichero(dir: &std::path::Path, nombre: &str, contenido: &str) {
         std::fs::write(dir.join(nombre), contenido).expect("el fichero de prueba se escribe");
-    }
-
-    /// Escenario «Borrado correcto»: el fichero desaparece y systemd recarga.
-    #[tokio::test]
-    async fn borra_el_fichero_y_recarga_systemd() {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        fichero(dir.path(), "web.container", "[Container]\nImage=nginx\n");
-        let systemd = Arc::new(FakeSystemd::new());
-
-        let quadlet = borrar(dir.path(), systemd.as_ref(), "web.container")
-            .await
-            .expect("el borrado tiene que salir bien");
-
-        assert_eq!(quadlet.file_name, "web.container");
-        assert_eq!(quadlet.unit_name.as_str(), "web.service");
-        assert!(
-            !dir.path().join("web.container").exists(),
-            "el fichero tenía que desaparecer"
-        );
-        assert_eq!(systemd.recargas(), 1, "systemd tiene que recargar una vez");
-    }
-
-    /// Escenario «Borrado de algo inexistente»: `NotFound` sin recargar y sin
-    /// efectos.
-    #[tokio::test]
-    async fn borrar_algo_que_no_existe_es_not_found_y_no_recarga() {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        let systemd = Arc::new(FakeSystemd::new());
-
-        let error = borrar(dir.path(), systemd.as_ref(), "web.container")
-            .await
-            .expect_err("no se puede borrar lo que no existe");
-
-        assert!(
-            matches!(error, QuadletError::NotFound { .. }),
-            "se esperaba «no existe»: {error}"
-        );
-        assert_eq!(systemd.recargas(), 0, "no se recarga si no se borró nada");
-    }
-
-    /// Un fallo de transporte durante la recarga tras borrar se propaga tipado.
-    #[tokio::test]
-    async fn un_fallo_de_transporte_al_borrar_se_propaga() {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        fichero(dir.path(), "web.container", "[Container]\nImage=nginx\n");
-        let systemd = DobleQueFalla::con(|| SystemdError::Transport {
-            causa: Box::new(std::io::Error::other("no hay bus")),
-        });
-
-        let error = borrar(dir.path(), &systemd, "web.container")
-            .await
-            .expect_err("un bus que no contesta no puede dar el borrado por bueno");
-
-        assert!(
-            matches!(error, QuadletError::Systemd(SystemdError::Transport { .. })),
-            "se esperaba un fallo de transporte: {error}"
-        );
     }
 
     /// Escenario «Lectura correcta»: una quadlet existente devuelve su tipo y sus

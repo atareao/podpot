@@ -4,16 +4,13 @@ import { Alert, App, Button, Typography } from 'antd'
 import { useQueryClient } from '@tanstack/react-query'
 import { PanelDelModelo } from '../components/PanelDelModelo/PanelDelModelo'
 import { descripcionDeEtiqueta } from '../components/PanelDelModelo/DialogoEtiqueta'
-import type { ResultadoEtiqueta } from '../types/editor'
+import { descripcionDeBorrado } from '../components/PanelDelModelo/DialogoBorrado'
+import type { ResultadoBorrado, ResultadoEtiqueta } from '../types/editor'
 import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPanel'
 import { ModalDeRegistros } from '../components/ModalDeRegistros/ModalDeRegistros'
 import { ModalDeDetalles } from '../components/ModalDeDetalles/ModalDeDetalles'
 import { identidadDe } from '../identidad'
-import {
-  useBorrarQuadlet,
-  useDetalleDeQuadlet,
-  useVerificarQuadlet,
-} from '../hooks/useQuadlets'
+import { useDetalleDeQuadlet } from '../hooks/useQuadlets'
 import { useAccionDelModelo, useModelo } from '../hooks/useModelo'
 import { claves } from '../hooks/claves'
 import { unidadDeServicio } from '../lib/unidadDelModelo'
@@ -50,12 +47,12 @@ type TipoDeAviso = 'success' | 'error'
  * búsqueda del panel arranca precargada con ese fichero, para enseñar
  * lo creado desde el modelo refrescado sin inventar estado.
  *
- * El borrado exige confirmación en la propia fila y, antes de enviar
- * el `DELETE` destructivo, verifica con un `GET` que el fichero existe
- * (el listado es una foto y el fichero pudo desaparecer fuera del
- * panel). Borrar y reiniciar la unidad propia son delicados: un
- * `reauth_required` salta a reautenticarse con retorno local y al
- * volver nada se reejecuta solo: se confirma de nuevo.
+ * El borrado es por capas con confirmación exacta en el diálogo
+ * del panel: plan del servidor con archivos, unidades a parar,
+ * conservados y objeto real con su casilla sin marcar. Borrar y
+ * reiniciar la unidad propia son delicados: un `reauth_required`
+ * salta a reautenticarse con retorno local y al volver nada se
+ * reejecuta solo: se confirma de nuevo.
  *
  * Aplicar un cambio pendiente reinicia solo los servicios afectados
  * que ya corrían, uno a uno, con el resultado dicho sin resumir de
@@ -82,8 +79,6 @@ export default function Unidades() {
   // del modelo.
   const trabajosEnCurso = useTrabajosEnVivo()
   const accion = useAccionDelModelo()
-  const verificacion = useVerificarQuadlet()
-  const borrado = useBorrarQuadlet()
   // Fichero recién creado en el editor: precarga la búsqueda del panel una
   // sola vez, al montar. La URL se limpia en el efecto de vuelta y la
   // búsqueda queda en manos del usuario.
@@ -93,9 +88,6 @@ export default function Unidades() {
   // Unidad cuyos logs se están viendo en el visor, si hay alguno abierto. El
   // nombre de unidad es lo que alimenta el canal SSE (no el de fichero).
   const [enRegistros, setEnRegistros] = useState<QuadletUnit | null>(null)
-  // Unidad con un borrado en vuelo (verificación o `DELETE`): la operación va por
-  // nombre de fichero, pero la fila a deshabilitar se identifica por unidad.
-  const [enBorrado, setEnBorrado] = useState<QuadletUnit | null>(null)
   // Unidad que se inspecciona: su definición se lee con el endpoint tipado
   // de solo lectura.
   const [enInspeccion, setEnInspeccion] = useState<QuadletUnit | null>(null)
@@ -125,13 +117,11 @@ export default function Unidades() {
   /**
    * Unidad con alguna operación en vuelo, si la hay. Se deriva —nunca se
    * duplica en un `useState` que podría desincronizarse— por orden de
-   * gravedad: una acción de control y un borrado (verificación +
-   * `DELETE`). Los botones de esa fila se deshabilitan para no encadenar
+   * gravedad: una acción de control. Los botones de esa fila se deshabilitan para no encadenar
    * sobre ella una operación destructiva.
    */
   const enCurso: string | null = (() => {
     if (accion.isPending) return accion.variables?.id ?? null
-    if (verificacion.isPending || borrado.isPending) return enBorrado?.name ?? null
     return null
   })()
 
@@ -264,32 +254,16 @@ export default function Unidades() {
     setEnRegistros(unidad)
   }
 
-  const alBorrar = async (unidad: QuadletUnit) => {
-    setEnBorrado(unidad)
-    try {
-      // Antes de un borrado destructivo se confirma que el fichero existe: el
-      // listado es una foto y el fichero pudo desaparecer o cambiar fuera del
-      // panel. Un `404` aquí aborta el `DELETE`.
-      await verificacion.mutateAsync(unidad.file_name)
-    } catch (error) {
-      avisar('error', mensajeDeError(error))
-      setEnBorrado(null)
-      return
-    }
-    try {
-      await borrado.mutateAsync(unidad.file_name)
-      avisar('success', `Quadlet «${identidadDe(unidad)}» borrada.`)
-    } catch (error) {
-      // Sin ventana reciente: a reautenticarse y a confirmar el borrado de
-      // nuevo al volver. El borrado no se reejecuta solo.
-      if (esErrorDeReautenticacion(error)) {
-        irAReautenticar('/?reautenticado=1')
-        return
-      }
-      avisar('error', mensajeDeError(error))
-    } finally {
-      setEnBorrado(null)
-    }
+  /**
+   * Borrado por capas ejecutado: aviso con el desenlace por capas
+   * —parcial dicho parcial— y modelo refrescado.
+   */
+  const alTerminarBorrado = (resultado: ResultadoBorrado) => {
+    avisar(
+      resultado.outcome === 'ok' ? 'success' : 'error',
+      descripcionDeBorrado(resultado),
+    )
+    void queryClient.invalidateQueries({ queryKey: claves.modelo })
   }
 
   return (
@@ -340,7 +314,7 @@ export default function Unidades() {
         onEtiquetaTerminada={alTerminarEtiqueta}
         onReautenticar={() => irAReautenticar('/?reautenticado=1')}
         onVerRegistros={alVerRegistros}
-        onBorrar={(unidad) => void alBorrar(unidad)}
+        onBorradoTerminado={alTerminarBorrado}
         onInspeccionar={setEnInspeccion}
       />
 

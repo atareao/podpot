@@ -23,7 +23,8 @@ use hyperlocal::{UnixConnector, Uri};
 use serde::Deserialize;
 
 use super::{
-    ContenedorReal, FuenteInventario, ImagenReal, Inventario, PodmanError, RedReal, VolumenReal,
+    BorradorPodman, ClaseObjeto, ContenedorReal, FuenteInventario, ImagenReal, Inventario,
+    ObjetoBorrado, PodmanError, RedReal, VolumenReal,
 };
 
 /// La versión de la API compat con la que se habla, la misma que usa
@@ -177,6 +178,152 @@ impl PodmanInventario {
                 ),
             )),
         }
+    }
+}
+
+/// El borrador de objeto real: cliente propio sobre el mismo socket.
+///
+/// Separado del inventario por contrato —la foto no muta nada— aunque
+/// comparta socket, versión de API y plazo. Sin borrado forzado: los
+/// parámetros que Podman ofrece para forzar no se mandan nunca.
+pub struct PodmanBorrado {
+    /// La ruta del socket de la API.
+    socket: PathBuf,
+    /// Cuánto se espera la petición antes de darla por perdida.
+    plazo: Duration,
+    /// El cliente HTTP sobre el socket.
+    cliente: ClienteUnix,
+}
+
+impl fmt::Debug for PodmanBorrado {
+    fn fmt(&self, formateador: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formateador
+            .debug_struct("PodmanBorrado")
+            .field("socket", &self.socket)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PodmanBorrado {
+    /// Un borrador que habla con el socket indicado.
+    pub fn new(socket: PathBuf) -> Self {
+        Self {
+            socket,
+            plazo: PLAZO_DE_PETICION,
+            cliente: Client::builder(TokioExecutor::new()).build(UnixConnector),
+        }
+    }
+
+    /// La ruta del socket con el que habla.
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+}
+
+/// Un segmento de ruta escapado: el nombre de una imagen lleva barras
+/// y dos puntos que no pueden viajar crudos en la ruta.
+fn segmento_escapado(valor: &str) -> String {
+    let mut escapado = String::with_capacity(valor.len());
+    for byte in valor.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                escapado.push(byte as char);
+            }
+            _ => escapado.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    escapado
+}
+
+/// El mensaje de un rechazo de Podman, recortado y publicable.
+///
+/// La API contesta `{message}` o `{cause}`; sin ninguno, un texto
+/// llano con el estado. Se recorta a 500 caracteres: el parcial tiene
+/// que nombrar quién retiene el objeto, no volcar una novela.
+fn mensaje_de_rechazo(estado: hyper::StatusCode, cuerpo: &[u8]) -> String {
+    #[derive(Deserialize)]
+    struct Rechazo {
+        #[serde(default)]
+        message: Option<String>,
+        #[serde(default)]
+        cause: Option<String>,
+    }
+
+    let texto = serde_json::from_slice::<Rechazo>(cuerpo)
+        .ok()
+        .and_then(|rechazo| rechazo.message.or(rechazo.cause))
+        .filter(|mensaje| !mensaje.trim().is_empty())
+        .unwrap_or_else(|| format!("Podman se negó a borrar el objeto ({estado})"));
+    texto.chars().take(500).collect()
+}
+
+#[async_trait]
+impl BorradorPodman for PodmanBorrado {
+    async fn borrar_objeto(
+        &self,
+        clase: ClaseObjeto,
+        nombre_o_id: &str,
+    ) -> Result<ObjetoBorrado, PodmanError> {
+        let coleccion = match clase {
+            ClaseObjeto::Volumen => "volumes",
+            ClaseObjeto::Red => "networks",
+            ClaseObjeto::Imagen => "images",
+        };
+        let ruta = format!("{VERSION}/{coleccion}/{}", segmento_escapado(nombre_o_id));
+        let uri = Uri::new(&self.socket, &ruta);
+        let peticion = Request::delete(uri)
+            .body(Full::new(Bytes::new()))
+            .map_err(|causa| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(causa),
+            })?;
+
+        let respuesta = tokio::time::timeout(self.plazo, self.cliente.request(peticion))
+            .await
+            .map_err(|_| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "la API de Podman no contestó a `{ruta}` en {:?}",
+                        self.plazo
+                    ),
+                )),
+            })?
+            .map_err(|causa| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(causa),
+            })?;
+
+        let estado = respuesta.status();
+        let cuerpo = tokio::time::timeout(self.plazo, respuesta.into_body().collect())
+            .await
+            .map_err(|_| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("la API de Podman no terminó de contestar a `{ruta}`"),
+                )),
+            })?
+            .map(|recogido| recogido.to_bytes())
+            .unwrap_or_default();
+
+        if estado.is_success() {
+            return Ok(ObjetoBorrado::Borrado);
+        }
+        if estado == hyper::StatusCode::NOT_FOUND {
+            return Ok(ObjetoBorrado::YaAusente);
+        }
+        if estado.is_client_error() {
+            return Err(PodmanError::Rechazado {
+                mensaje: mensaje_de_rechazo(estado, &cuerpo),
+            });
+        }
+        Err(PodmanError::Respuesta {
+            causa: Box::new(std::io::Error::other(format!(
+                "la API de Podman contestó `{estado}` a `{ruta}`"
+            ))),
+        })
     }
 }
 
@@ -372,8 +519,8 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::UnixListener;
 
-    use super::super::FuenteInventario;
-    use super::PodmanInventario;
+    use super::super::{BorradorPodman, ClaseObjeto, FuenteInventario, ObjetoBorrado, PodmanError};
+    use super::{PodmanBorrado, PodmanInventario, segmento_escapado};
 
     /// Un Podman de mentira sobre socket efímero que contesta por ruta.
     ///
@@ -469,6 +616,108 @@ mod tests {
             ["docker.io/library/nginx:latest"]
         );
         assert!(inventario.imagenes[1].etiquetas_repo.is_empty());
+    }
+
+    /// Un Podman de mentira que contesta un estado dado al borrado y
+    /// se queda con la línea de petición para afirmarla.
+    async fn servidor_de_borrado(
+        estado: &'static str,
+        cuerpo: &'static str,
+    ) -> (
+        tempfile::TempDir,
+        PathBuf,
+        std::sync::Arc<std::sync::Mutex<String>>,
+    ) {
+        let dir = tempfile::tempdir().expect("directorio temporal");
+        let ruta = dir.path().join("podman.sock");
+        let escucha = UnixListener::bind(&ruta).expect("socket de prueba");
+        let pedida = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let destino = pedida.clone();
+
+        tokio::spawn(async move {
+            let Ok((mut flujo, _)) = escucha.accept().await else {
+                return;
+            };
+            let mut peticion = Vec::new();
+            let mut trozo = [0_u8; 1024];
+            loop {
+                match flujo.read(&mut trozo).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(leidos) => {
+                        peticion.extend_from_slice(&trozo[..leidos]);
+                        if peticion.windows(4).any(|ventana| ventana == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                }
+            }
+            *destino.lock().expect("candado") = String::from_utf8_lossy(&peticion)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            let respuesta = format!(
+                "HTTP/1.1 {estado}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{cuerpo}",
+                cuerpo.len()
+            );
+            let _ = flujo.write_all(respuesta.as_bytes()).await;
+        });
+
+        (dir, ruta, pedida)
+    }
+
+    /// Borrar escapa el nombre, no manda forzado y el 404 es ausencia.
+    #[tokio::test]
+    async fn borrar_objeto_escapa_y_no_fuerza() {
+        assert_eq!(
+            segmento_escapado("docker.io/library/nginx:1.27"),
+            "docker.io%2Flibrary%2Fnginx%3A1.27"
+        );
+
+        let (_dir, socket, pedida) = servidor_de_borrado("204 No Content", "").await;
+        let borrador = PodmanBorrado::new(socket);
+        let desenlace = borrador
+            .borrar_objeto(ClaseObjeto::Imagen, "docker.io/library/nginx:1.27")
+            .await
+            .expect("borra");
+        assert_eq!(desenlace, ObjetoBorrado::Borrado);
+        let linea = pedida.lock().expect("candado").clone();
+        assert!(
+            linea.starts_with("DELETE /v1.40/images/docker.io%2Flibrary%2Fnginx%3A1.27 "),
+            "{linea}"
+        );
+        assert!(!linea.contains("force"), "sin forzado: {linea}");
+
+        let (_dir, socket, _pedida) =
+            servidor_de_borrado("404 Not Found", r#"{"message":"no such volume"}"#).await;
+        let borrador = PodmanBorrado::new(socket);
+        assert_eq!(
+            borrador
+                .borrar_objeto(ClaseObjeto::Volumen, "systemd-datos")
+                .await
+                .expect("ausencia"),
+            ObjetoBorrado::YaAusente
+        );
+    }
+
+    /// La negativa de Podman viaja con su mensaje, sin reintento.
+    #[tokio::test]
+    async fn la_negativa_de_podman_se_ensena() {
+        let (_dir, socket, _pedida) = servidor_de_borrado(
+            "409 Conflict",
+            r#"{"message":"volume systemd-datos is in use"}"#,
+        )
+        .await;
+        let borrador = PodmanBorrado::new(socket);
+
+        let error = borrador
+            .borrar_objeto(ClaseObjeto::Volumen, "systemd-datos")
+            .await
+            .expect_err("se niega");
+        assert!(
+            matches!(error, PodmanError::Rechazado { ref mensaje } if mensaje.contains("in use")),
+            "{error}"
+        );
     }
 
     /// Sin socket, el error es de transporte y la capa se degrada.

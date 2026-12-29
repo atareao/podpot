@@ -35,6 +35,10 @@ vi.mock('../../api/editor', () => ({
   moverServicio: vi.fn(),
   planRenombrarTarjeta: vi.fn(),
   renombrarTarjeta: vi.fn(),
+  planBorrarEntidad: vi.fn(),
+  borrarEntidad: vi.fn(),
+  planBorrarTarjeta: vi.fn(),
+  borrarTarjeta: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -167,7 +171,7 @@ function montar(
             onAccionTarjeta={onAccionTarjeta}
             onEditar={vi.fn()}
             onVerRegistros={vi.fn()}
-            onBorrar={vi.fn()}
+            onBorradoTerminado={vi.fn()}
             onEtiquetaTerminada={conEtiqueta ? onEtiquetaTerminada : undefined}
             onReautenticar={vi.fn()}
             enCurso={null}
@@ -283,6 +287,16 @@ describe('panel del modelo', () => {
     expect(screen.getByRole('button', { name: 'Borrar app.build' })).toBeEnabled()
   })
 
+  it('la tarjeta se borra desde su lista y la propia protegida no', () => {
+    montar()
+    expect(
+      screen.getByRole('button', { name: 'Borrar la tarjeta atareao' }),
+    ).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Borrar la tarjeta solo' }),
+    ).toBeEnabled()
+  })
+
   it('atajos de creación: servicio en la tarjeta etiquetada y recurso en su zona', () => {
     montar()
 
@@ -384,7 +398,7 @@ describe('panel del modelo', () => {
           onAccionTarjeta={vi.fn()}
           onEditar={vi.fn()}
           onVerRegistros={vi.fn()}
-          onBorrar={vi.fn()}
+          onBorradoTerminado={vi.fn()}
           enCurso={null}
           progresoPorUnidad={{}}
         />
@@ -403,7 +417,7 @@ describe('panel del modelo', () => {
           onAccionTarjeta={vi.fn()}
           onEditar={vi.fn()}
           onVerRegistros={vi.fn()}
-          onBorrar={vi.fn()}
+          onBorradoTerminado={vi.fn()}
           enCurso={null}
           progresoPorUnidad={{}}
         />

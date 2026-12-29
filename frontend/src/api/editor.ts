@@ -7,8 +7,10 @@ import type {
   GuardadoReferenciado,
   Huella,
   IdentidadReferencia,
+  PlanDeBorrado,
   PlanDeEtiqueta,
   ReferenciadoAbierto,
+  ResultadoBorrado,
   ResultadoEtiqueta,
 } from '../types/editor'
 
@@ -226,5 +228,67 @@ export function renombrarTarjeta(
         files: plan.files,
       },
     },
+  )
+}
+
+/**
+ * `POST …/entities/{file}/delete/plan`: el plan exacto de borrar un
+ * servicio o un recurso, sin tocar nada. Pide reautenticación
+ * reciente también en el plan.
+ */
+export function planBorrarEntidad(nombre: string): Promise<PlanDeBorrado> {
+  return peticion<PlanDeBorrado>(
+    `/editor/entities/${encodeURIComponent(nombre)}/delete/plan`,
+    { method: 'POST', cuerpo: {} },
+  )
+}
+
+/**
+ * `POST …/entities/{file}/delete`: ejecuta el borrado enseñado con
+ * sus huellas. La casilla de objeto real nace sin marcar y el
+ * volumen real exige su nombre escrito, comprobado en el servidor.
+ */
+export function borrarEntidad(
+  nombre: string,
+  plan: PlanDeBorrado,
+  borrarObjetoReal: boolean,
+  nombreEscrito: string,
+): Promise<ResultadoBorrado> {
+  return peticion<ResultadoBorrado>(
+    `/editor/entities/${encodeURIComponent(nombre)}/delete`,
+    {
+      method: 'POST',
+      cuerpo: {
+        files: plan.files,
+        delete_real_object: borrarObjetoReal,
+        typed_name: nombreEscrito === '' ? undefined : nombreEscrito,
+      },
+    },
+  )
+}
+
+/**
+ * `POST …/cards/{id}/delete/plan`: el plan exacto de borrar una
+ * tarjeta entera conservando sus recursos, sin tocar nada.
+ */
+export function planBorrarTarjeta(tarjetaId: string): Promise<PlanDeBorrado> {
+  return peticion<PlanDeBorrado>(
+    `/editor/cards/${encodeURIComponent(tarjetaId)}/delete/plan`,
+    { method: 'POST', cuerpo: {} },
+  )
+}
+
+/**
+ * `POST …/cards/{id}/delete`: ejecuta el borrado de tarjeta
+ * enseñado: para sus contenedores, borra sus archivos con copia
+ * previa, una recarga y conserva volúmenes, redes e imágenes.
+ */
+export function borrarTarjeta(
+  tarjetaId: string,
+  plan: PlanDeBorrado,
+): Promise<ResultadoBorrado> {
+  return peticion<ResultadoBorrado>(
+    `/editor/cards/${encodeURIComponent(tarjetaId)}/delete`,
+    { method: 'POST', cuerpo: { files: plan.files } },
   )
 }

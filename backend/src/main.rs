@@ -12,7 +12,7 @@ use tokio::sync::{broadcast, watch};
 
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
 use podpot::editor::generador::GeneradorQuadlet;
-use podpot::podman::cliente::PodmanInventario;
+use podpot::podman::cliente::{PodmanBorrado, PodmanInventario};
 use podpot::registros::podman::PodmanRegistros;
 use podpot::state::{AppState, CAPACIDAD_DE_EVENTOS};
 use podpot::systemd::dbus::DbusSystemdClient;
@@ -74,6 +74,10 @@ async fn main() -> ExitCode {
     // son dos puertos con ciclos de vida distintos —stream frente a
     // foto— y un socket ausente degrada la capa, no el arranque.
     let inventario = Arc::new(PodmanInventario::new(config.podman_socket.clone()));
+    // El borrador de objeto real comparte socket pero no puerto con
+    // el inventario: borrar volumen, red o imagen es la única
+    // mutación contra Podman y vive separada de la foto de lectura.
+    let borrado_podman = Arc::new(PodmanBorrado::new(config.podman_socket.clone()));
     // El generador que valida al guardar: la ruta declarada o la
     // búsqueda de rutas conocidas. Sin generador alcanzable no hay
     // rama de error de arranque —abrir y leer sigue funcionando—:
@@ -97,6 +101,7 @@ async fn main() -> ExitCode {
         trabajos,
         registros,
         inventario,
+        borrado_podman,
         generador,
         avisos_modelo,
         apagado,

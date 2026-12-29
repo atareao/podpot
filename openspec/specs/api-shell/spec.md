@@ -31,7 +31,7 @@ Todas las rutas de negocio bajo `/api/v1/` SHALL responder con una envoltura JSO
 
 #### Scenario: Fallbacks preservados en la ruta de una quadlet
 
-- **WHEN** se usa un método distinto de `GET`/`PATCH`/`DELETE` sobre `/api/v1/quadlets/{name}`
+- **WHEN** se usa un método distinto de `GET` sobre `/api/v1/quadlets/{name}`
 - **THEN** la respuesta SHALL ser `405` con la misma envoltura
 
 #### Scenario: El stream del modelo no usa la envoltura de documento único
@@ -90,20 +90,6 @@ El servidor SHALL exponer `GET /api/v1/quadlets/{name}` para leer la definición
 
 - **WHEN** se pide un nombre de fichero que no existe en el directorio configurado
 - **THEN** la respuesta SHALL ser `NotFound` (`not_found`, `404`) con la misma envoltura
-
-### Requirement: Ruta de borrado de quadlets
-
-El servidor SHALL exponer `DELETE /api/v1/quadlets/{name}` para borrar una quadlet existente. La respuesta SHALL usar la envoltura existente `{data}`/`{error}`.
-
-#### Scenario: Borrado correcto
-
-- **WHEN** se envía una petición válida de borrado de una quadlet existente
-- **THEN** SHALL responder `200` con `{data}` confirmando el nombre de fichero borrado
-
-#### Scenario: Error de borrado envuelto
-
-- **WHEN** el borrado falla con un error tipado
-- **THEN** la respuesta SHALL usar `{error:{code,message}}` con el estado HTTP correspondiente al tipo de error
 
 ### Requirement: Partición público/negocio
 
@@ -524,3 +510,35 @@ peor caso de escape. El resto de la API SHALL seguir acotado a
 
 - **WHEN** una ruta del editor recibe más de su límite
 - **THEN** SHALL responder `413` con la envoltura de error
+
+### Requirement: Rutas del borrado por capas
+
+El servidor SHALL exponer el plan y la ejecución del borrado
+por capas como rutas de negocio de mutación, con CSRF,
+Origin y reautenticación reciente también en el plan:
+`POST /api/v1/editor/cards/{id}/delete/plan` y
+`POST /api/v1/editor/cards/{id}/delete` para la tarjeta, y
+`POST /api/v1/editor/entities/{file}/delete/plan` y
+`POST /api/v1/editor/entities/{file}/delete` para servicio y
+recurso. El plan SHALL devolver la lista exacta de archivos
+con su huella, unidades a parar, conservados, objeto real y
+bloqueos. Ejecutar SHALL exigir las huellas enseñadas y, en
+recurso, la casilla de objeto real y el nombre de volumen
+escrito cuando aplique. Un bloqueo de preflight SHALL
+responder con la envoltura `{error}` y detalle estructurado;
+una ejecución con el preflight superado SHALL responder el
+resultado por capas —entero, parcial o fallido— con lo parado,
+lo borrado y sus copias, lo conservado y el objeto real.
+
+#### Scenario: Plan exacto antes de confirmar
+
+- **WHEN** se pide el plan de borrado de una tarjeta
+- **THEN** la respuesta SHALL listar archivos con huella,
+  unidades a parar y recursos conservados, sin tocar nada
+
+#### Scenario: Sin reautenticación reciente nada se toca
+
+- **WHEN** se pide plan o ejecución de borrado con la
+  autenticación de más de 15 minutos
+- **THEN** la respuesta SHALL ser `reauth_required` y nada
+  SHALL pararse ni borrarse

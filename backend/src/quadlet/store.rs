@@ -273,23 +273,6 @@ pub async fn leer(dir: &Path, file_name: &str) -> Result<String, QuadletError> {
     }
 }
 
-/// Borra el fichero del primer nivel de `dir`.
-///
-/// La identidad es el nombre de fichero, así que borrar algo que no existe es un
-/// [`QuadletError::NotFound`] y **no** un borrado sin más: el directorio queda
-/// intacto y quien llama puede distinguir «lo borré» de «no había nada», que es
-/// lo que la API necesita para contestar un `404`. Otro fallo del sistema de
-/// ficheros —permisos, por ejemplo— es un [`QuadletError::WriteFailed`].
-pub async fn borrar(dir: &Path, file_name: &str) -> Result<(), QuadletError> {
-    match tokio::fs::remove_file(dir.join(file_name)).await {
-        Ok(()) => Ok(()),
-        Err(causa) if causa.kind() == std::io::ErrorKind::NotFound => Err(QuadletError::NotFound {
-            file_name: file_name.to_owned(),
-        }),
-        Err(causa) => Err(fallo_de_escritura(file_name, causa)),
-    }
-}
-
 /// Un nombre de fichero temporal, único, para el directorio de quadlets.
 ///
 /// Lleva el `pid` y un contador para que dos procesos —o dos peticiones del mismo
@@ -337,7 +320,7 @@ mod tests {
 
     use crate::quadlet::QuadletError;
 
-    use super::{borrar, escribir, existe, leer, reescribir};
+    use super::{escribir, existe, leer, reescribir};
 
     #[tokio::test]
     async fn escribe_en_el_primer_nivel_del_directorio() {
@@ -595,48 +578,6 @@ mod tests {
             }
             otro => panic!("se esperaba un fallo de escritura: {otro}"),
         }
-    }
-
-    /// Escenario «Borrado correcto» (escritura): el fichero desaparece del primer
-    /// nivel del directorio.
-    #[tokio::test]
-    async fn borra_el_fichero_del_primer_nivel() {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        std::fs::write(dir.path().join("web.container"), "[Container]\n")
-            .expect("el fichero previo se escribe");
-
-        borrar(dir.path(), "web.container")
-            .await
-            .expect("borrar un fichero que existe tiene que salir bien");
-
-        assert_eq!(
-            entradas(dir.path()),
-            Vec::<String>::new(),
-            "el fichero tenía que desaparecer y no queda nada más"
-        );
-    }
-
-    /// Escenario «Borrado de algo inexistente»: `NotFound` y **sin efectos** —el
-    /// directorio queda exactamente como estaba—.
-    #[tokio::test]
-    async fn borrar_algo_que_no_existe_es_not_found_sin_efectos() {
-        let dir = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
-        std::fs::write(dir.path().join("otra.container"), "lo de otra")
-            .expect("el otro fichero se escribe");
-
-        let error = borrar(dir.path(), "web.container")
-            .await
-            .expect_err("no se puede borrar lo que no existe");
-
-        match error {
-            QuadletError::NotFound { file_name } => assert_eq!(file_name, "web.container"),
-            otro => panic!("se esperaba «no existe»: {otro}"),
-        }
-        assert_eq!(
-            entradas(dir.path()),
-            ["otra.container"],
-            "el directorio quedó tocado pese a que el borrado falló"
-        );
     }
 
     /// Escenario «Lectura de una quadlet» (disco): el contenido vuelve tal cual y

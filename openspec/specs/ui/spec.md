@@ -150,34 +150,56 @@ el texto.
 
 ### Requirement: Borrado de quadlets desde el panel
 
-El panel SHALL ofrecer la acción de borrar una quadlet existente, solicitando confirmación antes de ejecutarla (acción destructiva). La confirmación y el aviso de éxito SHALL identificar la quadlet con la misma identidad que la fila y los nombres accesibles, es decir, el nombre de archivo que publica el modelo. Al confirmar con éxito SHALL refrescar el listado; al fallar SHALL mostrar el `error.message` devuelto por la API.
+El panel SHALL ofrecer borrar servicio, tarjeta y recurso
+con confirmación exacta por capas, nunca con un clic
+distraído: antes de confirmar SHALL pedir el plan al
+servidor y enseñar la lista exacta de archivos, unidades
+que se paran, recursos y objetos que se conservan y, en
+recurso, el objeto real con su casilla aparte sin marcar.
+Borrar el volumen real SHALL exigir escribir su nombre
+entero en la confirmación. Un recurso referenciado SHALL
+enseñar el bloqueo diciendo qué servicios y tarjetas lo
+usan, sin botón que lo desbloquee. La tarjeta propia y su
+servicio SHALL enseñar borrar bloqueado con su motivo. Al
+terminar SHALL refrescar el modelo y avisar del desenlace
+por capas con la identidad publicada —nombre de archivo o de
+tarjeta—; un parcial SHALL decirse parcial con lo hecho y
+lo no hecho. Al fallar SHALL mostrar el `error.message`
+devuelto por la API, y la reautenticación SHALL guiarse sin
+reejecutar sola al volver.
 
-#### Scenario: Confirmación antes de borrar
+#### Scenario: Confirmación con la lista exacta
 
-- **WHEN** se pulsa borrar sobre una quadlet
-- **THEN** el panel SHALL pedir confirmación antes de enviar la petición
+- **WHEN** se pulsa borrar sobre una tarjeta
+- **THEN** la confirmación SHALL listar los archivos exactos,
+  las unidades que se paran y los recursos que se conservan
+  antes de enviar la ejecución
 
-#### Scenario: Confirmación con la identidad publicada
+#### Scenario: Casilla de objeto real nace sin marcar
 
-- **WHEN** el panel muestra la confirmación de borrado de una quadlet
-- **THEN** el título y la descripción SHALL identificar la quadlet por su nombre de archivo
-- **AND** NO SHALL usar el nombre de unidad como identidad principal
+- **WHEN** se abre la confirmación de borrar un recurso no
+  referenciado
+- **THEN** la casilla de borrar también el objeto real SHALL
+  nacer sin marcar y confirmar sin tocarla SHALL borrar solo
+  el archivo
 
-#### Scenario: Aviso de borrado con la identidad publicada
+#### Scenario: Nombre de volumen escrito entero
 
-- **WHEN** el borrado se completa con éxito
-- **THEN** el aviso SHALL identificar la quadlet por su nombre de archivo
-- **AND** NO SHALL usar el nombre de unidad como identidad principal
+- **WHEN** se marca borrar el volumen real
+- **THEN** confirmar SHALL quedar bloqueado hasta escribir el
+  nombre exacto del volumen
 
-#### Scenario: Borrado confirmado
+#### Scenario: Recurso referenciado enseña quién lo usa
 
-- **WHEN** el usuario confirma el borrado y la API responde con éxito
-- **THEN** el listado SHALL refrescarse sin la quadlet borrada
+- **WHEN** se pulsa borrar sobre un recurso referenciado
+- **THEN** la confirmación SHALL enseñar el bloqueo con los
+  servicios y tarjetas que lo usan y NO SHALL ofrecer
+  ejecutar
 
 #### Scenario: Borrado cancelado
 
 - **WHEN** el usuario cancela la confirmación
-- **THEN** NO SHALL enviarse petición alguna de borrado
+- **THEN** NO SHALL enviarse petición alguna de ejecución
 
 ### Requirement: Identidad de quadlet para las acciones
 

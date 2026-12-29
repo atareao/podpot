@@ -18,8 +18,8 @@ use tower::ServiceExt;
 use crate::config::Config;
 use crate::editor::generador::ValidadorQuadlet;
 use crate::editor::generador::fake::FakeGenerador;
-use crate::podman::FuenteInventario;
-use crate::podman::fake::FakeInventario;
+use crate::podman::fake::{FakeBorrado, FakeInventario};
+use crate::podman::{BorradorPodman, FuenteInventario};
 use crate::registros::fake::FakeRegistros;
 use crate::secret::SecretString;
 use crate::state::{AppState, CAPACIDAD_DE_EVENTOS};
@@ -181,6 +181,54 @@ pub async fn entorno_con_modelo(
         Arc::new(FakeRegistros::new()),
         inventario,
         Arc::new(FakeGenerador::valida()),
+    )
+    .await
+}
+
+/// Un entorno para el borrado por capas: systemd, inventario y
+/// borrador inyectados, con variables extra para la identidad propia.
+pub async fn entorno_con_borrado(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<dyn FuenteInventario>,
+    borrado: Arc<FakeBorrado>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    montar_con_borrado(
+        systemd,
+        None,
+        extra,
+        Arc::new(FakeRegistros::new()),
+        inventario,
+        Arc::new(FakeGenerador::valida()),
+        borrado,
+    )
+    .await
+}
+
+/// Un entorno en modo `oidc` para el borrado por capas: la puerta de
+/// la reautenticación delicada también en el plan.
+pub async fn entorno_oidc_con_borrado(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<dyn FuenteInventario>,
+    borrado: Arc<FakeBorrado>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    let mut vars: Vec<(&str, &str)> = extra.to_vec();
+    vars.extend([
+        ("PODPOT_OIDC_ISSUER_URL", EMISOR_CAIDO),
+        ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+        ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+        ("PODPOT_SECRET", SECRETO),
+        ("PODPOT_ALLOWED_USERS", SUB),
+    ]);
+    montar_con_borrado(
+        systemd,
+        None,
+        &vars,
+        Arc::new(FakeRegistros::new()),
+        inventario,
+        Arc::new(FakeGenerador::valida()),
+        borrado,
     )
     .await
 }
@@ -409,6 +457,30 @@ async fn montar_con_todo(
     inventario: Arc<dyn FuenteInventario>,
     generador: Arc<dyn ValidadorQuadlet>,
 ) -> Entorno {
+    montar_con_borrado(
+        systemd,
+        panel,
+        extra,
+        registros,
+        inventario,
+        generador,
+        Arc::new(FakeBorrado::new()),
+    )
+    .await
+}
+
+/// Compone el entorno con el borrador de objeto real inyectado: la
+/// puerta del borrado por capas, que programa negativas y ausencias
+/// y afirma la lista exacta de objetos pedidos.
+async fn montar_con_borrado(
+    systemd: Arc<dyn SystemdClient>,
+    panel: Option<&std::path::Path>,
+    extra: &[(&str, &str)],
+    registros: Arc<FakeRegistros>,
+    inventario: Arc<dyn FuenteInventario>,
+    generador: Arc<dyn ValidadorQuadlet>,
+    borrado_podman: Arc<dyn BorradorPodman>,
+) -> Entorno {
     // El directorio de quadlets es temporal: la creación **escribe** en
     // él, así que no puede apuntar al del usuario que compila.
     let quadlets = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
@@ -431,6 +503,7 @@ async fn montar_con_todo(
             trabajos.clone(),
             registros.clone(),
             inventario,
+            borrado_podman,
             generador,
             avisos_modelo,
             apagado,

@@ -47,14 +47,26 @@ Lo que podpot es hoy:
   edita con la misma red, secretos incluidos: reautenticación también
   al abrir, copia, conflicto por huella y guardado atómico, pero sin
   generador ni recarga; un enlace edita su destino y lo dice, y una
-  referencia inalcanzable nombra el montaje exacto que falta. La
-  Quadlet propia se edita validada sin aplicar hasta el siguiente
-  reinicio. La cerradura de la fase 0 sigue intacta: lista permitida,
+  referencia inalcanzable nombra el montaje exacto que falta. Mover
+  un servicio de tarjeta, sacarlo a tarjeta propia quitando la
+  etiqueta y renombrar una tarjeta entera reescriben solo la línea
+  `Label=podpot.stack=...` de cada archivo afectado, byte a byte en
+  el resto: plan exacto con huellas y unión sabida antes de
+  confirmar, validación del conjunto en un contexto, copias de
+  todos, una recarga y nada se reinicia. Borrar es por capas con
+  confirmación exacta: servicio y tarjeta paran sus contenedores,
+  borran solo sus `.container` con copia previa y una recarga, y
+  conservan volúmenes, redes e imágenes; un recurso referenciado
+  no se borra y dice quién lo usa; un recurso libre borra por
+  defecto solo su archivo, y el objeto real exige una casilla
+  aparte sin marcar —el volumen real, además, su nombre escrito
+  entero—. La Quadlet propia se edita validada sin aplicar hasta
+  el siguiente reinicio; pararla y borrarla siguen bloqueados. La cerradura de la fase 0 sigue intacta: lista permitida,
   sesión de 7 días, cabecera CSRF, hosts permitidos y reautenticación
   delicada. Los logs vienen de la API de Podman, por nombre de archivo,
   y el estado en vivo por SSE.
 
-Lo que podpot **todavía no es**: mover o renombrar tarjeta por etiqueta, borrado por capas, Down, Build
+Lo que podpot **todavía no es**: Down, Build
 ni Update de tarjeta, logs de journald, gráficas de consumo, terminal,
 limpieza protegida por referencias —los externos no tienen salida hasta
 entonces— ni auto-update nativo gobernado: `AutoUpdate=` se enseña, no

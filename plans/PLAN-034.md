@@ -21,7 +21,7 @@ expresa).
 | 2 | Editor en el panel y creación que termina en editor | `feature/editor-panel` | hecho en este PR: editor diferido con resaltado propio, creación que termina en editor, copias en la ficha, marca pendiente con botón; fuera formulario tipado, aviso provisional y guarda canónica; tarjeta propia editable |
 | 3 | Archivos referenciados editables | `feature/referenced-files-editor` | hecho en este PR: cualquier ruta referenciada accesible editable resuelta contra el modelo, secretos incluidos, con reauth al abrir, copia/conflicto/atómico sin generador ni recarga, enlace al destino y montaje que falta enseñado |
 | 4 | Mover servicio y renombrar tarjeta | `feature/move-and-rename-card` | hecho en este PR: plan exacto por huellas con unión sabida, reescritura solo de la etiqueta byte a byte en el resto, validación del conjunto en un contexto, copias de todos, una recarga sin reiniciar y parcial restaurado y dicho; tarjeta propia de podpot protegida también aquí |
-| 5 | Borrado por capas | `feature/layered-deletion` | pendiente: servicio, tarjeta y recurso con bloqueos, casilla de recurso real y nombre de volumen escrito |
+| 5 | Borrado por capas | `feature/layered-deletion` | hecho en este PR: plan exacto y preflight entero, servicio y tarjeta paran y borran solo sus `.container` conservando recursos, recurso referenciado bloqueado diciendo quién lo usa, casilla de objeto real sin marcar con nombre de volumen escrito, copias previas de bytes, puerto de borrado de Podman separado sin forzado y parcial por capas dicho parcial; fuera el `DELETE` genérico |
 | 6 | Cierre de la fase 2 | `chore/phase2-closeout` | pendiente: documentación en estado hecho, restos retirados y plan archivado |
 
 ## Decisiones que aplica la fase

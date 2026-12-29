@@ -73,6 +73,31 @@ pub async fn crear(
     huella: &Huella,
     actor: &str,
 ) -> Result<CopiaInfo, EditorError> {
+    crear_bytes(
+        dir,
+        original,
+        file_name,
+        contenido.as_bytes(),
+        huella,
+        actor,
+    )
+    .await
+}
+
+/// Crea la copia previa de unos bytes que van a desaparecer.
+///
+/// La del borrado por capas: el archivo puede no ser UTF-8 o pasar
+/// del límite de edición y aun así tiene que poder retirarse con su
+/// copia. Los bytes se copian tal cual; restaurar por el editor
+/// seguirá exigiendo texto, y la copia queda para la vuelta manual.
+pub async fn crear_bytes(
+    dir: &Path,
+    original: &Path,
+    file_name: &str,
+    contenido: &[u8],
+    huella: &Huella,
+    actor: &str,
+) -> Result<CopiaInfo, EditorError> {
     asegurar_directorio(dir).await?;
 
     static CONTADOR: AtomicU64 = AtomicU64::new(0);
@@ -101,7 +126,7 @@ pub async fn crear(
         })?;
 
     let ruta_contenido = dir.join(format!("{id}.bak"));
-    escribir_cerrado(&ruta_contenido, contenido.as_bytes()).await?;
+    escribir_cerrado(&ruta_contenido, contenido).await?;
     if let Err(error) = escribir_cerrado(&dir.join(format!("{id}.json")), &manifiesto_json).await {
         // Una copia sin manifiesto no se puede listar ni restaurar:
         // no se deja huérfana ocupando sitio con un secreto dentro.

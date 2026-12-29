@@ -12,7 +12,8 @@ import {
 import { unidadDeRecurso, unidadDeServicio } from '../../lib/unidadDelModelo'
 import { CopiasPrevias } from '../CopiasPrevias/CopiasPrevias'
 import { DialogoEtiqueta } from './DialogoEtiqueta'
-import type { ResultadoEtiqueta } from '../../types/editor'
+import { DialogoBorrado } from './DialogoBorrado'
+import type { ResultadoBorrado, ResultadoEtiqueta } from '../../types/editor'
 import type { TrabajosEnCurso } from '../../hooks/useTrabajosEnVivo'
 import type { AccionDeUnidad, QuadletUnit } from '../../types/api'
 import type {
@@ -47,11 +48,15 @@ export interface PanelDelModeloProps {
    * prop no se ofrecen mover ni renombrar.
    */
   onEtiquetaTerminada?: (resultado: ResultadoEtiqueta) => void
-  /** Sin autenticación reciente al mover o renombrar. */
+  /** Sin autenticación reciente al mover, renombrar o borrar. */
   onReautenticar?: () => void
   onVerRegistros: (unidad: QuadletUnit) => void
-  /** Borrado **confirmado**: la confirmación vive aquí. */
-  onBorrar: (unidad: QuadletUnit) => void
+  /**
+   * Borrado por capas ejecutado desde el diálogo del panel: la
+   * página avisa del desenlace por capas y refresca el modelo. Sin
+   * esta prop no se ofrece borrar.
+   */
+  onBorradoTerminado?: (resultado: ResultadoBorrado) => void
   /** Inspección de la definición tipada, cuando el tipo la admite. */
   onInspeccionar?: (unidad: QuadletUnit) => void
   /**
@@ -207,7 +212,8 @@ interface AccionesProps {
   onAccion: PanelDelModeloProps['onAccion']
   onEditar: PanelDelModeloProps['onEditar']
   onVerRegistros: PanelDelModeloProps['onVerRegistros']
-  onBorrar: PanelDelModeloProps['onBorrar']
+  /** Abre el diálogo de borrado por capas de esta entidad. */
+  onBorrarEntidad?: (unidad: QuadletUnit) => void
 }
 
 /**
@@ -229,7 +235,7 @@ function AccionesDeEntidad({
   onAccion,
   onEditar,
   onVerRegistros,
-  onBorrar,
+  onBorrarEntidad,
 }: AccionesProps) {
   const identidad = unidad.file_name
   const kinds = progresoPorUnidad[unidad.name] ?? []
@@ -396,14 +402,7 @@ function AccionesDeEntidad({
             </Button>
           </Tooltip>
         )}
-        <Popconfirm
-          title={`¿Borrar la quadlet «${identidad}»?`}
-          description={`Se borrará el fichero «${identidad}». No se puede deshacer.`}
-          okText="Sí, borrar"
-          cancelText="Cancelar"
-          okButtonProps={{ danger: true }}
-          onConfirm={() => onBorrar(unidad)}
-        >
+        {onBorrarEntidad !== undefined && (
           <Tooltip
             title={
               unidad.protected
@@ -416,11 +415,12 @@ function AccionesDeEntidad({
               danger
               aria-label={borrar(identidad)}
               disabled={operando || unidad.protected}
+              onClick={() => onBorrarEntidad(unidad)}
             >
               {iconoBorrar}
             </Button>
           </Tooltip>
-        </Popconfirm>
+        )}
       </Space>
     </>
   )
@@ -556,6 +556,8 @@ interface AccionesDeTarjetaProps {
   onAplicarPendiente?: PanelDelModeloProps['onAplicarPendiente']
   /** Renombrar la tarjeta por su etiqueta, si se ofrece. */
   onRenombrar?: () => void
+  /** Borrar la tarjeta por capas, si se ofrece. */
+  onBorrarTarjeta?: () => void
 }
 
 /**
@@ -574,6 +576,7 @@ function AccionesDeTarjeta({
   onAccionTarjeta,
   onAplicarPendiente,
   onRenombrar,
+  onBorrarTarjeta,
 }: AccionesDeTarjetaProps) {
   const operando = enCurso === tarjeta.id
   const bloqueado = servicios.find(
@@ -663,6 +666,25 @@ function AccionesDeTarjeta({
           </Button>
         </Tooltip>
       )}
+      {onBorrarTarjeta !== undefined && (
+        <Tooltip
+          title={
+            tarjeta.protected
+              ? 'La tarjeta de podpot no se borra desde el panel'
+              : 'Borra sus servicios conservando volúmenes, redes e imágenes'
+          }
+        >
+          <Button
+            size="small"
+            danger
+            aria-label={`Borrar la tarjeta ${tarjeta.name}`}
+            disabled={operando || tarjeta.protected}
+            onClick={onBorrarTarjeta}
+          >
+            Borrar tarjeta
+          </Button>
+        </Tooltip>
+      )}
       {!tarjeta.own_card && !tarjeta.protected && onRenombrar !== undefined && (
         <Button
           size="small"
@@ -705,10 +727,11 @@ interface FichaProps {
   onRestaurarCopia?: PanelDelModeloProps['onRestaurarCopia']
   onMoverServicio?: (servicio: ServicioDelModelo) => void
   onRenombrarTarjeta?: (tarjeta: TarjetaDelModelo) => void
+  onBorrarTarjeta?: (tarjeta: TarjetaDelModelo) => void
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -739,6 +762,11 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
           onRenombrar={
             onRenombrarTarjeta !== undefined
               ? () => onRenombrarTarjeta(tarjeta)
+              : undefined
+          }
+          onBorrarTarjeta={
+            onBorrarTarjeta !== undefined
+              ? () => onBorrarTarjeta(tarjeta)
               : undefined
           }
         />
@@ -968,7 +996,7 @@ export function PanelDelModelo({
   onEtiquetaTerminada,
   onReautenticar,
   onVerRegistros,
-  onBorrar,
+  onBorradoTerminado,
   onInspeccionar,
   busquedaInicial = '',
   enCurso = null,
@@ -978,6 +1006,11 @@ export function PanelDelModelo({
   const [tipo, setTipo] = useState<string | null>(null)
   const [estado, setEstado] = useState<string | null>(null)
   const [seleccion, setSeleccion] = useState<Seleccion | null>(null)
+  const [dialogoBorrado, setDialogoBorrado] = useState<
+    | { tipo: 'tarjeta'; id: string; nombre: string }
+    | { tipo: 'entidad'; id: string; nombre: string }
+    | null
+  >(null)
   const [dialogoEtiqueta, setDialogoEtiqueta] = useState<
     | { tipo: 'mover'; servicio: ServicioDelModelo }
     | { tipo: 'renombrar'; tarjeta: TarjetaDelModelo }
@@ -1027,7 +1060,15 @@ export function PanelDelModelo({
     onAccion,
     onEditar,
     onVerRegistros,
-    onBorrar,
+    onBorrarEntidad:
+      onBorradoTerminado !== undefined
+        ? (unidad: QuadletUnit) =>
+            setDialogoBorrado({
+              tipo: 'entidad',
+              id: unidad.file_name,
+              nombre: unidad.file_name,
+            })
+        : undefined,
   }
   const hayFiltros = busqueda.trim() !== '' || tipo !== null || estado !== null
   const vacio =
@@ -1149,6 +1190,16 @@ export function PanelDelModelo({
                         onRenombrar={
                           onEtiquetaTerminada !== undefined
                             ? () => setDialogoEtiqueta({ tipo: 'renombrar', tarjeta })
+                            : undefined
+                        }
+                        onBorrarTarjeta={
+                          onBorradoTerminado !== undefined
+                            ? () =>
+                                setDialogoBorrado({
+                                  tipo: 'tarjeta',
+                                  id: tarjeta.id,
+                                  nombre: tarjeta.name,
+                                })
                             : undefined
                         }
                       />
@@ -1436,6 +1487,16 @@ export function PanelDelModelo({
             ? (tarjeta) => setDialogoEtiqueta({ tipo: 'renombrar', tarjeta })
             : undefined
         }
+        onBorrarTarjeta={
+          onBorradoTerminado !== undefined
+            ? (tarjeta) =>
+                setDialogoBorrado({
+                  tipo: 'tarjeta',
+                  id: tarjeta.id,
+                  nombre: tarjeta.name,
+                })
+            : undefined
+        }
       />
 
       {dialogoEtiqueta !== null && onEtiquetaTerminada !== undefined && (
@@ -1462,6 +1523,25 @@ export function PanelDelModelo({
           }}
           alReautenticar={() => {
             setDialogoEtiqueta(null)
+            onReautenticar?.()
+          }}
+        />
+      )}
+
+      {dialogoBorrado !== null && onBorradoTerminado !== undefined && (
+        <DialogoBorrado
+          key={`${dialogoBorrado.tipo}-${dialogoBorrado.id}`}
+          tipo={dialogoBorrado.tipo}
+          id={dialogoBorrado.id}
+          nombre={dialogoBorrado.nombre}
+          alCerrar={() => setDialogoBorrado(null)}
+          alTerminar={(resultado) => {
+            setDialogoBorrado(null)
+            setSeleccion(null)
+            onBorradoTerminado(resultado)
+          }}
+          alReautenticar={() => {
+            setDialogoBorrado(null)
             onReautenticar?.()
           }}
         />

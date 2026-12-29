@@ -55,12 +55,18 @@ What podpot is today:
   every file is backed up, one reload happens and nothing restarts;
   a mid-write failure restores what was written and says partial
   with its list. Podpot's own card cannot be moved, renamed or
-  joined. The phase 0 lock stays
+  joined. Deleting is layered with an exact confirmation: a
+  service or card stops its containers, deletes only its
+  `.container` files with a prior backup and one reload, and keeps
+  volumes, networks and images; a referenced resource cannot be
+  deleted and says who uses it; a free resource deletes only its
+  file by default, and the real object needs a separate unchecked
+  box —a real volume also needs its exact name typed—. The phase 0 lock stays
   intact: allowlist, 7-day session, CSRF header, allowed hosts and
   step-up reauthentication. Logs come from the Podman API, by file
   name, and live state over SSE.
 
-What podpot is **not** yet: layered deletion, Down, Build or Update per card,
+What podpot is **not** yet: Down, Build or Update per card,
 journald logs, usage graphs, terminal, reference-safe cleanup
 —externals have no exit until then— or governed native auto-update
 (`AutoUpdate=` is shown, not governed). Phase 0 (security and
