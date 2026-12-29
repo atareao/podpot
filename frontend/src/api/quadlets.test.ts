@@ -1,4 +1,3 @@
-import { ErrorDeApi } from './envelope'
 import { borrarQuadlet, obtenerQuadlet } from './quadlets'
 
 function respuesta(cuerpo: unknown, status = 201): Response {
