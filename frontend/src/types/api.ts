@@ -99,21 +99,6 @@ export interface DefinicionDeQuadlet {
   file?: string
 }
 
-/**
- * Resultado de `DELETE /api/v1/quadlets/{name}`.
- *
- * Espejo de `QuadletOutcome` (`backend/src/api/quadlets.rs`): el
- * fichero borrado, su nombre de unidad y su tipo.
- */
-export interface QuadletAfectada {
-  /** Nombre del fichero borrado (`web.container`). */
-  file_name: string
-  /** Nombre de unidad afectado (`web.service`). */
-  unit_name: string
-  /** Tipo de la quadlet borrada. */
-  kind: TipoDeQuadlet
-}
-
 /** La definición leída, con el sentido de la lectura en las firmas. */
 export type QuadletDetalle = DefinicionDeQuadlet
 

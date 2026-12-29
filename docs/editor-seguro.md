@@ -156,3 +156,41 @@ contenido editado y la salida del generador nunca van al journal.
 Un referenciado no declarado contesta `reference_not_found` sin leer
 nada; uno declarado pero no editable, `reference_not_editable` con
 motivo, ruta resuelta y montaje que falta si procede.
+
+## Borrado por capas
+
+Borrar distingue archivo, unidad y recurso real, con plan exacto
+antes de confirmar y preflight entero: si algo bloquea —recurso
+referenciado, tarjeta propia protegida, huella cambiada desde el
+plan, copia previa imposible o capa systemd caída con algo que
+parar— no se ejecuta nada y se dice qué y por qué.
+
+- Servicio y tarjeta: paran sus contenedores en marcha con el
+  Stop existente, borran solo sus `.container`, hacen una sola
+  recarga y conservan volúmenes, redes e imágenes, listados como
+  conservados con sus compartidos. Si un Stop falla no se borra
+  ningún archivo y el parcial se dice parcial.
+- Recurso referenciado: bloqueado, diciendo qué servicios y
+  tarjetas lo usan, incluidas las referencias por nombre crudo.
+  Primero se quita la referencia editando; luego se borra.
+- Recurso libre: por defecto solo se borra el archivo. Borrar
+  también el objeto real exige una casilla aparte que nace sin
+  marcar; el volumen real exige además escribir su nombre
+  exacto, comprobado también en el servidor. Sin borrado
+  forzado: si Podman se niega, el resultado lo dice por capas
+  —archivo fuera, objeto todavía presente— sin fingir éxito.
+- Todo archivo borrado deja copia previa de bytes tal cual en el
+  directorio de copias, con manifiesto y la misma retención;
+  también si no es UTF-8 o pasa de 1 MiB, hasta una valla de
+  64 MiB por encima de la cual el borrado se bloquea y el archivo
+  se retira a mano. Sin directorio de copias utilizable no se
+  borra.
+- Down no es esto: el borrado usa el Stop como paso interno y no
+  retira redes. La limpieza de huérfanos es fase 4.
+- Rutas: `POST /api/v1/editor/cards/{id}/delete/plan` y
+  `POST /api/v1/editor/cards/{id}/delete` para la tarjeta;
+  `POST /api/v1/editor/entities/{file}/delete/plan` y
+  `POST /api/v1/editor/entities/{file}/delete` para servicio y
+  recurso. Plan y ejecución son delicados: reautenticación si la
+  última fue hace más de 15 minutos. El antiguo
+  `DELETE /api/v1/quadlets/{name}` ya no existe.

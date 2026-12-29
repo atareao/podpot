@@ -16,7 +16,6 @@ vi.mock('../api/modelo', () => ({
 }))
 
 vi.mock('../api/quadlets', () => ({
-  borrarQuadlet: vi.fn(),
   obtenerQuadlet: vi.fn(),
 }))
 
@@ -36,6 +35,10 @@ vi.mock('../api/editor', () => ({
   moverServicio: vi.fn(),
   planRenombrarTarjeta: vi.fn(),
   renombrarTarjeta: vi.fn(),
+  planBorrarEntidad: vi.fn(),
+  borrarEntidad: vi.fn(),
+  planBorrarTarjeta: vi.fn(),
+  borrarTarjeta: vi.fn(),
 }))
 
 /**

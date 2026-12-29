@@ -30,6 +30,14 @@ use generador::{EstadoGenerador, ValidadorQuadlet};
 /// El límite de edición: 1 MiB de contenido.
 pub const LIMITE_EDICION: u64 = 1024 * 1024;
 
+/// El límite de copia previa al borrar: 64 MiB de bytes.
+///
+/// Borrar no es editar: un archivo mayor que el límite de edición o
+/// no UTF-8 también se retira con su copia de bytes. La valla existe
+/// para que un archivo desbocado no llene el disco de copias; por
+/// encima, el borrado se bloquea con el motivo y se retira a mano.
+pub const LIMITE_COPIA_BORRADO: u64 = 64 * 1024 * 1024;
+
 /// La huella de un contenido en disco: tamaño, fecha y resumen.
 ///
 /// El conflicto se juzga por tamaño y resumen: el mismo contenido
@@ -50,12 +58,17 @@ pub struct Huella {
 impl Huella {
     /// La huella de un contenido con su fecha si se conoce.
     pub fn de(contenido: &str, modificado: Option<SystemTime>) -> Self {
+        Self::de_bytes(contenido.as_bytes(), modificado)
+    }
+
+    /// La huella de unos bytes con su fecha si se conoce.
+    pub fn de_bytes(contenido: &[u8], modificado: Option<SystemTime>) -> Self {
         Self {
             size: contenido.len() as u64,
             modified_at: modificado
                 .and_then(|fecha| fecha.duration_since(SystemTime::UNIX_EPOCH).ok())
                 .map(|duracion| duracion.as_secs()),
-            digest: resumen(contenido.as_bytes()),
+            digest: resumen(contenido),
         }
     }
 
@@ -237,6 +250,66 @@ pub enum EditorError {
         #[source]
         causa: Box<SystemdError>,
     },
+
+    /// Borrar se bloquea antes de tocar nada: referencia que lo usa,
+    /// protección, membresía que ya no es la del plan o nombre de
+    /// volumen que no casa. El detalle dice quién y por qué.
+    #[error("{motivo}")]
+    BloqueoBorrado {
+        /// El archivo que bloquea, si es uno concreto.
+        file_name: Option<String>,
+        /// Por qué se bloquea, en lenguaje llano.
+        motivo: String,
+        /// Quién usa el recurso bloqueado, si el bloqueo es por uso.
+        usados: Vec<UsoQueBloquea>,
+    },
+
+    /// Borrar archivos falló a mitad: lo borrado y lo que queda se
+    /// listan con sus copias y si la recarga llegó a pedirse. En
+    /// caja para que el error entero no pese en cada `Result`.
+    #[error("el borrado quedó parcial: {0:?}")]
+    ParcialBorrado(Box<ParcialDeBorrado>),
+
+    /// La recarga falló con los archivos ya borrados.
+    #[error("los archivos quedaron borrados pero la recarga de systemd falló: {causa}")]
+    RecargaFallidaBorrado {
+        /// Archivos ya borrados.
+        borrados: Vec<String>,
+        /// Las copias previas, por archivo.
+        copias: Vec<(String, String)>,
+        /// El fallo de systemd.
+        #[source]
+        causa: Box<SystemdError>,
+    },
+}
+
+/// El detalle de un borrado de archivos que quedó a mitad.
+#[derive(Debug)]
+pub struct ParcialDeBorrado {
+    /// El archivo cuyo borrado falló.
+    pub fallo: String,
+    /// Por qué falló, sin rutas del despliegue.
+    pub motivo: String,
+    /// Archivos ya borrados.
+    pub borrados: Vec<String>,
+    /// Archivos que quedan en disco.
+    pub quedan: Vec<String>,
+    /// Las copias previas creadas, por archivo.
+    pub copias: Vec<(String, String)>,
+    /// Si la recarga se pidió para que systemd olvide lo borrado.
+    pub recargada: bool,
+}
+
+/// Quién usa un recurso cuyo borrado se bloquea.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UsoQueBloquea {
+    /// Archivo del servicio o recurso que lo usa.
+    pub entity_id: String,
+    /// Tarjeta de ese servicio, si es un servicio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_name: Option<String>,
+    /// Si enlaza por nombre crudo, sin dependencia systemd.
+    pub by_name: bool,
 }
 
 /// Un Quadlet abierto para editar.
@@ -343,6 +416,24 @@ pub struct ResultadoEtiqueta {
     pub unchanged: bool,
 }
 
+/// Un archivo ya borrado por capas, con su copia previa.
+#[derive(Debug, Clone, Serialize)]
+pub struct ArchivoBorrado {
+    /// El nombre del archivo borrado.
+    pub file_name: String,
+    /// La copia previa creada antes de borrarlo.
+    pub backup_id: String,
+}
+
+/// El resultado de borrar los archivos de un plan que llegó a término.
+#[derive(Debug, Clone, Serialize)]
+pub struct ResultadoArchivosBorrados {
+    /// Los archivos borrados, con su copia.
+    pub files: Vec<ArchivoBorrado>,
+    /// Si se pidió la única recarga de systemd.
+    pub reloaded: bool,
+}
+
 /// Un candidato del conjunto: lo que hay, lo que habría y su huella.
 struct CandidatoEtiqueta {
     file_name: String,
@@ -418,6 +509,10 @@ pub struct GuardadoSeguro<'a> {
     /// medir el parcial restaurado sin trucos de permisos.
     #[cfg(test)]
     fallo_al_escribir: Option<String>,
+    /// Solo en tests: el archivo cuyo borrado debe fallar, para
+    /// medir el parcial por capas sin trucos de permisos.
+    #[cfg(test)]
+    fallo_al_borrar: Option<String>,
 }
 
 impl<'a> GuardadoSeguro<'a> {
@@ -435,6 +530,8 @@ impl<'a> GuardadoSeguro<'a> {
             systemd,
             #[cfg(test)]
             fallo_al_escribir: None,
+            #[cfg(test)]
+            fallo_al_borrar: None,
         }
     }
 
@@ -975,6 +1072,219 @@ impl<'a> GuardadoSeguro<'a> {
         }
     }
 
+    /// Las huellas de los archivos de un plan de borrado, sin tocar
+    /// disco, y si la copia previa sería posible.
+    ///
+    /// Lee bytes, no texto: un archivo no UTF-8 o mayor que el
+    /// límite de edición también se puede borrar con su copia. Lo
+    /// que bloquea aquí es no ser archivo regular, no existir o
+    /// pasar del límite de copia de borrado, cada uno con su error.
+    pub async fn huellas_borrado(
+        &self,
+        archivos: &[String],
+    ) -> Result<Vec<ArchivoDelPlan>, EditorError> {
+        // La copia tiene que ser posible antes de enseñar el plan
+        // como ejecutable: sin directorio utilizable no se borra.
+        self.dir_copias()?;
+        let mut plan = Vec::new();
+        for file_name in archivos {
+            let (_bytes, huella) = self.leer_bytes_actual(file_name).await?;
+            plan.push(ArchivoDelPlan {
+                file_name: file_name.clone(),
+                fingerprint: huella,
+            });
+        }
+        Ok(plan)
+    }
+
+    /// Borra los archivos de un plan enseñado, con copia de todos
+    /// antes de borrar ninguno y una sola recarga.
+    ///
+    /// El orden es el contrato de la capa de archivos: huellas del
+    /// plan contra disco, copias de todos, huellas otra vez, borrado
+    /// en orden fijo y recarga. Si un borrado falla a mitad, la
+    /// recarga se intenta igualmente para que systemd olvide lo ya
+    /// borrado y el parcial lista borrados, quedan y copias. Parar
+    /// unidades y borrar el objeto real son capas de quien llama:
+    /// aquí solo vive el archivo.
+    pub async fn borrar_archivos(
+        &self,
+        plan: &[ArchivoDelPlan],
+        actor: &str,
+    ) -> Result<ResultadoArchivosBorrados, EditorError> {
+        if plan.is_empty() {
+            return Err(EditorError::BloqueoBorrado {
+                file_name: None,
+                motivo: "no hay ningún archivo que borrar".to_owned(),
+                usados: Vec::new(),
+            });
+        }
+
+        let mut contenidos: Vec<(String, Vec<u8>, Huella)> = Vec::new();
+        for del_plan in plan {
+            let (bytes, huella) = self.leer_bytes_actual(&del_plan.file_name).await?;
+            if !del_plan.fingerprint.coincide_con(&huella) {
+                return Err(EditorError::ConflictoConjunto {
+                    file_name: del_plan.file_name.clone(),
+                    motivo: "el archivo cambió en disco desde el plan".to_owned(),
+                    huella: Box::new(huella),
+                });
+            }
+            contenidos.push((del_plan.file_name.clone(), bytes, huella));
+        }
+
+        let dir_copias = self.dir_copias()?;
+        let mut copias: Vec<(String, String)> = Vec::new();
+        for (file_name, bytes, huella) in &contenidos {
+            let copia = copias::crear_bytes(
+                dir_copias,
+                &self.raiz.join(file_name),
+                file_name,
+                bytes,
+                huella,
+                actor,
+            )
+            .await?;
+            copias.push((file_name.clone(), copia.id));
+        }
+
+        // Huellas otra vez antes de borrar: la lista ejecutada es la
+        // confirmada, no una foto que envejeció copiando.
+        for (file_name, _bytes, huella) in &contenidos {
+            let (_bytes, actual) = self.leer_bytes_actual(file_name).await?;
+            if !huella.coincide_con(&actual) {
+                return Err(EditorError::ConflictoConjunto {
+                    file_name: file_name.clone(),
+                    motivo: "el archivo cambió en disco desde el plan".to_owned(),
+                    huella: Box::new(actual),
+                });
+            }
+        }
+
+        let mut borrados: Vec<String> = Vec::new();
+        for (indice, (file_name, _bytes, _huella)) in contenidos.iter().enumerate() {
+            #[cfg(test)]
+            let resultado = if self.fallo_al_borrar.as_deref() == Some(file_name.as_str()) {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "fallo de borrado programado en el test",
+                ))
+            } else {
+                tokio::fs::remove_file(self.raiz.join(file_name)).await
+            };
+            #[cfg(not(test))]
+            let resultado = tokio::fs::remove_file(self.raiz.join(file_name)).await;
+
+            if let Err(causa) = resultado {
+                tracing::error!(
+                    fichero = %file_name,
+                    error = %causa,
+                    "el borrado de archivos falló a mitad"
+                );
+                let quedan: Vec<String> = contenidos[indice..]
+                    .iter()
+                    .map(|(nombre, _, _)| nombre.clone())
+                    .collect();
+                // systemd tiene que olvidar lo ya borrado aunque el
+                // resto quede: la recarga se intenta y se dice.
+                let recargada = if borrados.is_empty() {
+                    false
+                } else {
+                    self.systemd.reload().await.is_ok()
+                };
+                return Err(EditorError::ParcialBorrado(Box::new(ParcialDeBorrado {
+                    fallo: file_name.clone(),
+                    motivo: "no se pudo borrar el archivo".to_owned(),
+                    borrados,
+                    quedan,
+                    copias,
+                    recargada,
+                })));
+            }
+            borrados.push(file_name.clone());
+        }
+
+        for (file_name, copia) in &copias {
+            if let Err(error) = copias::podar(dir_copias, &self.raiz.join(file_name), copia).await {
+                tracing::warn!(
+                    error = %error,
+                    "no se pudieron podar las copias previas tras borrar"
+                );
+            }
+        }
+
+        match self.systemd.reload().await {
+            Ok(()) => Ok(ResultadoArchivosBorrados {
+                files: copias
+                    .into_iter()
+                    .map(|(file_name, backup_id)| ArchivoBorrado {
+                        file_name,
+                        backup_id,
+                    })
+                    .collect(),
+                reloaded: true,
+            }),
+            Err(causa) => Err(EditorError::RecargaFallidaBorrado {
+                borrados,
+                copias,
+                causa: Box::new(causa),
+            }),
+        }
+    }
+
+    /// Lee los bytes actuales con su huella, sin seguir enlaces y
+    /// sin exigir texto: la lectura del borrado, no la del editor.
+    async fn leer_bytes_actual(&self, file_name: &str) -> Result<(Vec<u8>, Huella), EditorError> {
+        let quadlet = Quadlet::from_file_name(file_name)?;
+        let _ = quadlet;
+        let ruta = self.raiz.join(file_name);
+        let metadatos = tokio::fs::symlink_metadata(&ruta).await.map_err(|causa| {
+            if causa.kind() == std::io::ErrorKind::NotFound {
+                EditorError::from(QuadletError::NotFound {
+                    file_name: file_name.to_owned(),
+                })
+            } else {
+                EditorError::from(QuadletError::ReadFailed {
+                    file_name: file_name.to_owned(),
+                    causa,
+                })
+            }
+        })?;
+
+        if !metadatos.is_file() {
+            return Err(EditorError::NoEsArchivoRegular {
+                file_name: file_name.to_owned(),
+            });
+        }
+        if metadatos.len() > LIMITE_COPIA_BORRADO {
+            return Err(EditorError::BloqueoBorrado {
+                file_name: Some(file_name.to_owned()),
+                motivo: format!(
+                    "{file_name} ocupa {} bytes y la copia previa al borrar                      admite hasta {LIMITE_COPIA_BORRADO}: retíralo a mano",
+                    metadatos.len()
+                ),
+                usados: Vec::new(),
+            });
+        }
+
+        let bytes = tokio::fs::read(&ruta).await.map_err(|causa| {
+            EditorError::from(QuadletError::ReadFailed {
+                file_name: file_name.to_owned(),
+                causa,
+            })
+        })?;
+        if bytes.len() as u64 > LIMITE_COPIA_BORRADO {
+            return Err(EditorError::BloqueoBorrado {
+                file_name: Some(file_name.to_owned()),
+                motivo: format!("{file_name} creció por encima del límite de copia al borrar"),
+                usados: Vec::new(),
+            });
+        }
+        let huella = Huella::de_bytes(&bytes, metadatos.modified().ok());
+
+        Ok((bytes, huella))
+    }
+
     /// Los candidatos del conjunto leídos de disco y reescritos.
     ///
     /// Cada archivo tiene que ser `.container`, llevar la etiqueta
@@ -1266,7 +1576,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::generador::fake::FakeGenerador;
-    use super::{EditorError, GuardadoSeguro, Huella, resumen};
+    use super::{EditorError, GuardadoSeguro, Huella, ParcialDeBorrado, resumen};
     use crate::modelo::{Referencia, ReferenciadoResuelto};
     use crate::systemd::fake::FakeSystemd;
 
@@ -2080,5 +2390,79 @@ mod tests {
         assert!(!resultado.reloaded);
         assert_eq!(entorno.systemd.recargas(), 0);
         assert_eq!(entorno.generador.llamadas(), 0, "sin cambios no valida");
+    }
+    /// Borrar archivos: copia de todos antes, una recarga y el
+    /// parcial a mitad lista borrados y quedan con sus copias.
+    #[tokio::test]
+    async fn borrar_archivos_copia_recarga_y_parcial_dicho() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        entorno.escribir("db.container", "[Container]\nImage=db\n");
+        let archivos = vec!["web.container".to_owned(), "db.container".to_owned()];
+        let plan = entorno
+            .pipeline()
+            .huellas_borrado(&archivos)
+            .await
+            .expect("huellas");
+
+        let mut pipeline = entorno.pipeline();
+        pipeline.fallo_al_borrar = Some("db.container".to_owned());
+        let error = pipeline
+            .borrar_archivos(&plan, "usuario-1")
+            .await
+            .expect_err("parcial");
+        match error {
+            EditorError::ParcialBorrado(parcial) => {
+                let ParcialDeBorrado {
+                    fallo,
+                    borrados,
+                    quedan,
+                    copias,
+                    recargada,
+                    ..
+                } = *parcial;
+                assert_eq!(fallo, "db.container");
+                assert_eq!(borrados, ["web.container"]);
+                assert_eq!(quedan, ["db.container"]);
+                assert_eq!(copias.len(), 2, "copia de todos antes de borrar ninguno");
+                assert!(recargada, "systemd olvida lo ya borrado");
+            }
+            otro => panic!("se esperaba parcial de borrado: {otro:?}"),
+        }
+        assert!(!entorno.raiz.join("web.container").exists());
+        assert!(entorno.raiz.join("db.container").exists());
+        assert_eq!(entorno.systemd.recargas(), 1);
+    }
+
+    /// Un archivo no UTF-8 también se borra con su copia de bytes:
+    /// el límite de edición no lo convierte en imposible de retirar.
+    #[tokio::test]
+    async fn borrar_no_utf8_con_copia_de_bytes() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        std::fs::write(
+            entorno.raiz.join("raro.container"),
+            [0xff, 0xfe, 0x00, 0x01],
+        )
+        .expect("fixture binario");
+        let archivos = vec!["raro.container".to_owned()];
+        let plan = entorno
+            .pipeline()
+            .huellas_borrado(&archivos)
+            .await
+            .expect("huellas de bytes");
+
+        let resultado = entorno
+            .pipeline()
+            .borrar_archivos(&plan, "usuario-1")
+            .await
+            .expect("borra");
+        assert!(resultado.reloaded);
+        assert!(!entorno.raiz.join("raro.container").exists());
+        let copia = std::fs::read(
+            entorno
+                .copias
+                .join(format!("{}.bak", resultado.files[0].backup_id)),
+        )
+        .expect("copia de bytes");
+        assert_eq!(copia, [0xff, 0xfe, 0x00, 0x01]);
     }
 }

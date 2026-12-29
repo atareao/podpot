@@ -9,6 +9,7 @@
 //! cliente—. Sin panel, lo que no es de la API es un `404` con la envoltura.
 
 pub mod auth;
+pub mod borrado;
 pub mod editor;
 pub mod health;
 pub mod jobs;
@@ -134,7 +135,6 @@ pub fn router(state: AppState) -> Router {
             "/model/entities/{file}/{action}",
             post(modelo::accionar_entidad),
         )
-        .route("/quadlets/{name}", axum::routing::delete(quadlets::borrar))
         .route(
             "/editor/quadlets/{file}/content",
             axum::routing::put(editor::guardar).post(editor::crear),
@@ -158,6 +158,19 @@ pub fn router(state: AppState) -> Router {
             post(editor::plan_renombrar),
         )
         .route("/editor/cards/{id}/rename", post(editor::renombrar))
+        .route(
+            "/editor/cards/{id}/delete/plan",
+            post(borrado::plan_borrar_tarjeta),
+        )
+        .route("/editor/cards/{id}/delete", post(borrado::borrar_tarjeta))
+        .route(
+            "/editor/entities/{file}/delete/plan",
+            post(borrado::plan_borrar_entidad),
+        )
+        .route(
+            "/editor/entities/{file}/delete",
+            post(borrado::borrar_entidad),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             security::mutacion_o_sse,

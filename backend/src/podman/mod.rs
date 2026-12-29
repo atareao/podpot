@@ -3,8 +3,11 @@
 //! Podpot gobierna lo declarado en archivos, pero la realidad de si el
 //! contenedor o el recurso existe la dice Podman. Este módulo lista
 //! contenedores, volúmenes, redes e imágenes por la API compat, por el
-//! mismo socket que ya usan los registros. Solo inventario: consumo,
-//! terminal y limpieza son fases posteriores y no nacen aquí.
+//! mismo socket que ya usan los registros. El inventario es de solo
+//! lectura y el borrado de objeto real vive en un puerto separado
+//! —[`BorradorPodman`]— para no convertir la foto en un cliente que
+//! todo lo puede. Consumo, terminal y limpieza son fases posteriores
+//! y no nacen aquí.
 //!
 //! La capa es degradable por contrato: si el socket no responde, el
 //! error viaja como dato para que el modelo se sirva con la capa
@@ -112,6 +115,63 @@ pub enum PodmanError {
         #[source]
         causa: Box<dyn std::error::Error + Send + Sync>,
     },
+    /// Podman se negó a borrar el objeto: algo lo usa todavía.
+    ///
+    /// El mensaje es el de Podman recortado, publicable: nombra el
+    /// objeto y quién lo retiene, que es justo lo que el parcial por
+    /// capas tiene que enseñar. Nunca se reintenta forzando.
+    #[error("{mensaje}")]
+    Rechazado {
+        /// Por qué se negó Podman, en su propio texto recortado.
+        mensaje: String,
+    },
+}
+
+/// La clase de objeto real que el borrado por capas puede retirar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaseObjeto {
+    /// Un volumen, con sus datos.
+    Volumen,
+    /// Una red.
+    Red,
+    /// Una imagen.
+    Imagen,
+}
+
+impl ClaseObjeto {
+    /// La clase como texto estable para la API y el registro.
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Volumen => "volume",
+            Self::Red => "network",
+            Self::Imagen => "image",
+        }
+    }
+}
+
+/// El desenlace de borrar un objeto real.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObjetoBorrado {
+    /// Podman lo borró ahora.
+    Borrado,
+    /// Ya no existía: el estado pedido ya era ese, no es parcial.
+    YaAusente,
+}
+
+/// El puerto de borrado de objeto real, separado del inventario.
+///
+/// Solo sabe borrar volumen, red e imagen por el nombre o id que el
+/// modelo resolvió, sin borrado forzado: si algo usa el objeto,
+/// Podman se niega y el error se enseña tal cual. La limpieza de
+/// huérfanos es fase 4 y no nace aquí.
+#[async_trait]
+pub trait BorradorPodman: Send + Sync + fmt::Debug {
+    /// Borra el objeto real, o dice por qué Podman se negó.
+    async fn borrar_objeto(
+        &self,
+        clase: ClaseObjeto,
+        nombre_o_id: &str,
+    ) -> Result<ObjetoBorrado, PodmanError>;
 }
 
 /// El puerto del inventario: lo único que el modelo conoce de Podman.

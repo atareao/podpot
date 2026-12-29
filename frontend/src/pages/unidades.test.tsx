@@ -14,8 +14,14 @@ import type { UnidadDePrueba } from '../../tests/fixtures'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { ErrorDeApi } from '../api/envelope'
 import { accionDeEntidad, accionDeTarjeta, obtenerModelo } from '../api/modelo'
-import { borrarQuadlet, obtenerQuadlet } from '../api/quadlets'
-import { listarCopias } from '../api/editor'
+import { obtenerQuadlet } from '../api/quadlets'
+import {
+  borrarEntidad,
+  borrarTarjeta,
+  listarCopias,
+  planBorrarEntidad,
+  planBorrarTarjeta,
+} from '../api/editor'
 import { irAReautenticar } from '../api/sesion'
 import Unidades from './unidades'
 
@@ -27,7 +33,6 @@ vi.mock('../api/modelo', () => ({
 }))
 
 vi.mock('../api/quadlets', () => ({
-  borrarQuadlet: vi.fn(),
   obtenerQuadlet: vi.fn(),
 }))
 
@@ -47,6 +52,10 @@ vi.mock('../api/editor', () => ({
   moverServicio: vi.fn(),
   planRenombrarTarjeta: vi.fn(),
   renombrarTarjeta: vi.fn(),
+  planBorrarEntidad: vi.fn(),
+  borrarEntidad: vi.fn(),
+  planBorrarTarjeta: vi.fn(),
+  borrarTarjeta: vi.fn(),
 }))
 
 // El salto a reautenticarse es una navegación: se dobla para medir el
@@ -72,6 +81,43 @@ const cargarUnidades = {
     vi.mocked(obtenerModelo).mockRejectedValueOnce(error)
     return cargarUnidades
   },
+}
+
+/** El plan exacto de borrado que devuelve el servidor de mentira. */
+function planDeBorrado(archivo: string, extra: Record<string, unknown> = {}) {
+  return {
+    target_type: 'service',
+    target_id: archivo,
+    target_name: archivo,
+    files: [
+      {
+        file_name: archivo,
+        fingerprint: { size: 10, modified_at: 1, digest: 'abc' },
+      },
+    ],
+    units_to_stop: [],
+    preserved: [],
+    blockers: [],
+    executable: true,
+    ...extra,
+  }
+}
+
+/** El resultado por capas de un borrado que salió entero. */
+function resultadoDeBorrado(archivo: string, extra: Record<string, unknown> = {}) {
+  return {
+    target_type: 'service',
+    target_id: archivo,
+    target_name: archivo,
+    outcome: 'ok',
+    stopped: [],
+    files: [{ file_name: archivo, status: 'deleted', backup_id: 'copia-1' }],
+    reloaded: true,
+    preserved: [],
+    message:
+      'contenedores parados, archivos borrados con copia previa y una recarga: volúmenes, redes e imágenes se conservan',
+    ...extra,
+  }
 }
 
 function montar() {
@@ -254,8 +300,8 @@ describe('pantalla de quadlets', () => {
   })
 })
 
-describe('identidad publicada por la API', () => {
-  it('borra usando el file_name publicado, sin invertir el nombre de unidad', async () => {
+describe('borrado por capas desde el panel', () => {
+  it('borra usando el file_name publicado, con plan exacto confirmado', async () => {
     const usuario = userEvent.setup()
     cargarUnidades
       .mockResolvedValueOnce([
@@ -266,165 +312,261 @@ describe('identidad publicada por la API', () => {
         }),
       ])
       .mockResolvedValueOnce([])
-    vi.mocked(obtenerQuadlet).mockResolvedValue({
-      name: 'web-volume',
-      kind: 'container',
-      image: 'nginx',
-    })
-    vi.mocked(borrarQuadlet).mockResolvedValue({
-      file_name: 'web-volume.container',
-      unit_name: 'web-volume.service',
-      kind: 'container',
-    })
-
-    montar()
-
-    await usuario.click(await screen.findByRole('button', { name: 'Borrar web-volume.container' }))
-    await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
-
-    expect(await screen.findByText(/«web-volume.container» borrada/i)).toBeInTheDocument()
-    expect(vi.mocked(obtenerQuadlet)).toHaveBeenCalledWith(
-      'web-volume.container',
-      expect.anything(),
+    vi.mocked(planBorrarEntidad).mockResolvedValue(
+      planDeBorrado('web-volume.container', {
+        units_to_stop: [
+          { service_id: 'web-volume.container', unit: 'web-volume.service' },
+        ],
+        preserved: [
+          { id: 'datos.volume', kind: 'volume', shared: true, shared_with: ['api'] },
+        ],
+      }) as never,
     )
-    expect(vi.mocked(borrarQuadlet)).toHaveBeenCalledWith('web-volume.container')
-  })
-})
-
-describe('borrado de quadlets desde el panel', () => {
-  it('pide confirmación antes de borrar y no envía petición si se cancela', async () => {
-    const usuario = userEvent.setup()
-    cargarUnidades.mockResolvedValue([
-      unidad({ name: 'web.service', unit_file_state: 'generated' }),
-    ])
-
-    montar()
-
-    await usuario.click(await screen.findByRole('button', { name: 'Borrar web.container' }))
-
-    expect(await screen.findByText('¿Borrar la quadlet «web.container»?')).toBeInTheDocument()
-
-    await usuario.click(screen.getByRole('button', { name: 'Cancelar' }))
-
-    // Ni verificación ni borrado: cancelar no sale de la fila.
-    expect(vi.mocked(obtenerQuadlet)).not.toHaveBeenCalled()
-    expect(vi.mocked(borrarQuadlet)).not.toHaveBeenCalled()
-    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
-  })
-
-  it('verifica la identidad con un GET antes de enviar el DELETE, y luego borra', async () => {
-    const usuario = userEvent.setup()
-    cargarUnidades
-      .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
-      .mockResolvedValueOnce([])
-    vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
-    vi.mocked(borrarQuadlet).mockResolvedValue({
-      file_name: 'web.container',
-      unit_name: 'web.service',
-      kind: 'container',
-    })
-
-    montar()
-
-    await usuario.click(await screen.findByRole('button', { name: 'Borrar web.container' }))
-    await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
-
-    expect(await screen.findByText(/«web.container» borrada/i)).toBeInTheDocument()
-    expect(vi.mocked(obtenerQuadlet)).toHaveBeenCalledWith('web.container', expect.anything())
-    expect(vi.mocked(borrarQuadlet)).toHaveBeenCalledWith('web.container')
-    // Primero la verificación, después el borrado: nunca al revés.
-    expect(vi.mocked(obtenerQuadlet).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(borrarQuadlet).mock.invocationCallOrder[0] ?? 0,
-    )
-  })
-
-  it('si la verificación falla no envía el DELETE y muestra el error', async () => {
-    const usuario = userEvent.setup()
-    cargarUnidades.mockResolvedValue([
-      unidad({
-        name: 'web-volume.service',
-        file_name: 'web-volume.container',
-        unit_file_state: 'generated',
-      }),
-    ])
-    // El fichero publicado no existe (se borró fuera del panel): el DELETE no sale.
-    vi.mocked(obtenerQuadlet).mockRejectedValue(
-      new ErrorDeApi(404, 'not_found', 'no existe la quadlet «web-volume.container»'),
+    vi.mocked(borrarEntidad).mockResolvedValue(
+      resultadoDeBorrado('web-volume.container') as never,
     )
 
     montar()
 
-    await usuario.click(await screen.findByRole('button', { name: 'Borrar web-volume.container' }))
-    await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
+    await usuario.click(
+      await screen.findByRole('button', { name: 'Borrar web-volume.container' }),
+    )
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText('Borrar «web-volume.container»'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByRole('list', { name: 'Archivos que se borran' }),
+    ).toHaveTextContent('web-volume.container')
+    expect(
+      within(dialogo).getByRole('list', { name: 'Unidades que se paran' }),
+    ).toHaveTextContent('web-volume.service')
+    expect(
+      within(dialogo).getByRole('list', { name: 'Recursos que se conservan' }),
+    ).toHaveTextContent('datos.volume (compartido con api)')
+
+    await usuario.click(within(dialogo).getByRole('button', { name: 'Sí, borrar' }))
 
     expect(
-      await screen.findByText('no existe la quadlet «web-volume.container»'),
+      await screen.findByText(
+        '«web-volume.container»: contenedores parados, archivos borrados con copia previa y una recarga: volúmenes, redes e imágenes se conservan',
+      ),
     ).toBeInTheDocument()
-    expect(vi.mocked(borrarQuadlet)).not.toHaveBeenCalled()
-    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
-  })
-
-  it('borra al confirmar y refresca el listado sin la quadlet', async () => {
-    const usuario = userEvent.setup()
-    cargarUnidades
-      .mockResolvedValueOnce([unidad({ name: 'web.service', unit_file_state: 'generated' })])
-      .mockResolvedValueOnce([])
-    vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
-    vi.mocked(borrarQuadlet).mockResolvedValue({
-      file_name: 'web.container',
-      unit_name: 'web.service',
-      kind: 'container',
-    })
-
-    montar()
-
-    await usuario.click(await screen.findByRole('button', { name: 'Borrar web.container' }))
-    await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
-
-    expect(await screen.findByText(/«web.container» borrada/i)).toBeInTheDocument()
-    expect(vi.mocked(borrarQuadlet)).toHaveBeenCalledWith('web.container')
+    expect(vi.mocked(planBorrarEntidad)).toHaveBeenCalledWith('web-volume.container')
+    expect(vi.mocked(borrarEntidad)).toHaveBeenCalledWith(
+      'web-volume.container',
+      expect.objectContaining({ target_id: 'web-volume.container' }),
+      false,
+      '',
+    )
     await waitFor(() => expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(2))
-    expect(await screen.findByText('No hay quadlets')).toBeInTheDocument()
   })
 
-  it('un error de borrado muestra el mensaje de la API y no refresca el listado', async () => {
+  it('cancelar la confirmación no ejecuta ningún borrado', async () => {
     const usuario = userEvent.setup()
     cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
-    vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
-    vi.mocked(borrarQuadlet).mockRejectedValue(
-      new ErrorDeApi(404, 'not_found', 'no existe la quadlet «web.container»'),
+    vi.mocked(planBorrarEntidad).mockResolvedValue(planDeBorrado('web.container') as never)
+
+    montar()
+
+    await usuario.click(await screen.findByRole('button', { name: 'Borrar web.container' }))
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByRole('list', { name: 'Archivos que se borran' }),
+    ).toHaveTextContent('web.container')
+    await usuario.click(within(dialogo).getByRole('button', { name: 'Cancelar' }))
+
+    expect(vi.mocked(borrarEntidad)).not.toHaveBeenCalled()
+    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
+  })
+
+  it('un recurso referenciado enseña quién lo usa y no ofrece ejecutar', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(obtenerModelo).mockResolvedValue(
+      modeloDelPanel({
+        services: [servicioDelModelo({ id: 'web.container' })],
+        resources: [
+          recursoDelModelo({
+            id: 'datos.volume',
+            used_by: [
+              { service_id: 'web.container', card_id: 'own:web.container', card_name: 'web' },
+            ],
+          }),
+        ],
+      }),
+    )
+    vi.mocked(planBorrarEntidad).mockResolvedValue(
+      planDeBorrado('datos.volume', {
+        target_type: 'resource',
+        executable: false,
+        blockers: [
+          {
+            code: 'resource_in_use',
+            message:
+              'datos.volume está referenciado por web.container (web): quita la referencia editando y luego bórralo',
+            file_name: 'datos.volume',
+            used_by: [
+              { entity_id: 'web.container', card_name: 'web', by_name: true },
+            ],
+          },
+        ],
+        real_object: {
+          kind: 'volume',
+          name: 'systemd-datos',
+          present: true,
+          requires_typed_name: true,
+          ambiguous: false,
+        },
+      }) as never,
+    )
+
+    montar()
+
+    await usuario.click(await screen.findByRole('button', { name: 'Borrar datos.volume' }))
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText(
+        'datos.volume está referenciado por web.container (web): quita la referencia editando y luego bórralo',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialogo).getByText('Lo usan: web.container (web).')).toBeInTheDocument()
+    expect(within(dialogo).getByRole('button', { name: 'Sí, borrar' })).toBeDisabled()
+    expect(vi.mocked(borrarEntidad)).not.toHaveBeenCalled()
+  })
+
+  it('la casilla del volumen nace sin marcar y exige su nombre exacto', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(obtenerModelo).mockResolvedValue(
+      modeloDelPanel({ resources: [recursoDelModelo({ id: 'datos.volume' })] }),
+    )
+    vi.mocked(planBorrarEntidad).mockResolvedValue(
+      planDeBorrado('datos.volume', {
+        target_type: 'resource',
+        real_object: {
+          kind: 'volume',
+          name: 'systemd-datos',
+          present: true,
+          requires_typed_name: true,
+          ambiguous: false,
+        },
+      }) as never,
+    )
+    vi.mocked(borrarEntidad).mockResolvedValue(
+      resultadoDeBorrado('datos.volume', {
+        target_type: 'resource',
+        real_object: { kind: 'volume', name: 'systemd-datos', status: 'deleted' },
+        message: 'archivo borrado con su copia previa y objeto real borrado',
+      }) as never,
+    )
+
+    montar()
+
+    await usuario.click(await screen.findByRole('button', { name: 'Borrar datos.volume' }))
+    const dialogo = await screen.findByRole('dialog')
+    const casilla = within(dialogo).getByRole('checkbox', {
+      name: 'Borrar también el objeto real, con sus datos',
+    })
+    expect(casilla).not.toBeChecked()
+    expect(
+      within(dialogo).getByText(
+        'Sin marcar, solo se borra el archivo y el objeto real se conserva.',
+      ),
+    ).toBeInTheDocument()
+
+    await usuario.click(casilla)
+    const confirmar = within(dialogo).getByRole('button', { name: 'Sí, borrar' })
+    expect(confirmar).toBeDisabled()
+    await usuario.type(
+      within(dialogo).getByLabelText(
+        'Escribe el nombre exacto del volumen: systemd-datos',
+      ),
+      'systemd-datos',
+    )
+    expect(confirmar).toBeEnabled()
+    await usuario.click(confirmar)
+
+    expect(
+      await screen.findByText(
+        '«datos.volume»: archivo borrado con su copia previa y objeto real borrado',
+      ),
+    ).toBeInTheDocument()
+    expect(vi.mocked(borrarEntidad)).toHaveBeenCalledWith(
+      'datos.volume',
+      expect.objectContaining({ target_id: 'datos.volume' }),
+      true,
+      'systemd-datos',
+    )
+  })
+
+  it('borrar la tarjeta entera conserva sus recursos', async () => {
+    const usuario = userEvent.setup()
+    cargarUnidades.mockResolvedValue([
+      unidad({ name: 'web.service', tarjeta: 'web', unit_file_state: 'generated' }),
+    ])
+    vi.mocked(planBorrarTarjeta).mockResolvedValue(
+      planDeBorrado('web.container', {
+        target_type: 'card',
+        target_id: 'label:web',
+        target_name: 'web',
+        preserved: [
+          { id: 'app.network', kind: 'network', shared: false, shared_with: [] },
+        ],
+      }) as never,
+    )
+    vi.mocked(borrarTarjeta).mockResolvedValue(
+      resultadoDeBorrado('web.container', {
+        target_type: 'card',
+        target_id: 'label:web',
+        target_name: 'web',
+      }) as never,
+    )
+
+    montar()
+
+    await usuario.click(
+      await screen.findByRole('button', { name: 'Borrar la tarjeta web' }),
+    )
+    const dialogo = await screen.findByRole('dialog')
+    expect(within(dialogo).getByText('Borrar la tarjeta web')).toBeInTheDocument()
+    expect(
+      within(dialogo).getByRole('list', { name: 'Recursos que se conservan' }),
+    ).toHaveTextContent('app.network')
+    await usuario.click(within(dialogo).getByRole('button', { name: 'Sí, borrar' }))
+
+    expect(
+      await screen.findByText(
+        'Tarjeta web: contenedores parados, archivos borrados con copia previa y una recarga: volúmenes, redes e imágenes se conservan',
+      ),
+    ).toBeInTheDocument()
+    expect(vi.mocked(planBorrarTarjeta)).toHaveBeenCalledWith('label:web')
+    expect(vi.mocked(borrarTarjeta)).toHaveBeenCalledWith(
+      'label:web',
+      expect.objectContaining({ target_id: 'label:web' }),
+    )
+  })
+
+  it('un error al ejecutar muestra el mensaje de la API y no refresca', async () => {
+    const usuario = userEvent.setup()
+    cargarUnidades.mockResolvedValue([
+      unidad({ name: 'web.service', unit_file_state: 'generated' }),
+    ])
+    vi.mocked(planBorrarEntidad).mockResolvedValue(planDeBorrado('web.container') as never)
+    vi.mocked(borrarEntidad).mockRejectedValue(
+      new ErrorDeApi(409, 'delete_blocked', 'el objetivo cambió desde el plan'),
     )
 
     montar()
 
     await usuario.click(await screen.findByRole('button', { name: 'Borrar web.container' }))
-    await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
+    const dialogo = await screen.findByRole('dialog')
+    await usuario.click(within(dialogo).getByRole('button', { name: 'Sí, borrar' }))
 
-    expect(await screen.findByText('no existe la quadlet «web.container»')).toBeInTheDocument()
+    expect(
+      await within(dialogo).findByText('el objetivo cambió desde el plan'),
+    ).toBeInTheDocument()
     expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
-  })
-
-  it('el aviso de borrado usa la identidad del modelo, el nombre de archivo', async () => {
-    const usuario = userEvent.setup()
-    cargarUnidades
-      .mockResolvedValueOnce([unidad({ name: 'web.service', file_name: 'web.container' })])
-      .mockResolvedValueOnce([])
-    vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
-    vi.mocked(borrarQuadlet).mockResolvedValue({
-      file_name: 'web.container',
-      unit_name: 'web.service',
-      kind: 'container',
-    })
-
-    montar()
-
-    await usuario.click(await screen.findByRole('button', { name: 'Borrar web.container' }))
-    await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
-
-    expect(await screen.findByText('Quadlet «web.container» borrada.')).toBeInTheDocument()
-    expect(vi.mocked(borrarQuadlet)).toHaveBeenCalledWith('web.container')
   })
 })
 
@@ -537,20 +679,19 @@ describe('reautenticación delicada en el panel', () => {
     cargarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
     ])
-    vi.mocked(obtenerQuadlet).mockResolvedValue({ name: 'web', kind: 'container' })
-    vi.mocked(borrarQuadlet).mockRejectedValue(
+    vi.mocked(planBorrarEntidad).mockRejectedValue(
       new ErrorDeApi(403, 'reauth_required', 'hace más de 15 minutos'),
     )
 
     montar()
 
     await usuario.click(await screen.findByRole('button', { name: 'Borrar web.container' }))
-    await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
 
     await waitFor(() =>
       expect(vi.mocked(irAReautenticar)).toHaveBeenCalledWith('/?reautenticado=1'),
     )
-    expect(vi.mocked(borrarQuadlet)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(planBorrarEntidad)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(borrarEntidad)).not.toHaveBeenCalled()
   })
 
   it('al volver reautenticado avisa de confirmar de nuevo y no borra solo', async () => {
@@ -564,7 +705,8 @@ describe('reautenticación delicada en el panel', () => {
     expect(
       await screen.findByText(/confirma de nuevo la acción delicada/i),
     ).toBeInTheDocument()
-    expect(vi.mocked(borrarQuadlet)).not.toHaveBeenCalled()
+    expect(vi.mocked(planBorrarEntidad)).not.toHaveBeenCalled()
+    expect(vi.mocked(borrarEntidad)).not.toHaveBeenCalled()
     expect(window.location.search).toBe('')
   })
 })

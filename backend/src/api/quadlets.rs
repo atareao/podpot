@@ -1,78 +1,24 @@
-//! Las rutas de lectura y borrado de quadlets.
+//! La ruta de lectura de quadlets.
 //!
 //! `GET /api/v1/quadlets/{name}` lee la definición de una quadlet
-//! existente por su nombre de fichero para la ficha de inspección, y
-//! `DELETE` sobre la misma ruta borra el fichero. Crear y editar ya
-//! no viven aquí: son texto entero por la API de contenido del
-//! editor, y la vía tipada de escritura murió con el formulario.
-//! Ninguna ruta renombra.
-//!
-//! El borrado es acción delicada: la Quadlet propia está protegida y
-//! exige autenticación reciente, antes de tocar el fichero. El
-//! borrado por capas llega en el PR 5 de la fase 2.
+//! existente por su nombre de fichero para la ficha de inspección.
+//! Crear y editar son texto entero por la API de contenido del
+//! editor, y borrar es el borrado por capas de
+//! [`crate::api::borrado`]: el `DELETE` genérico que solo se llevaba
+//! el fichero murió en el PR 5 de la fase 2. Ninguna ruta renombra.
 
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use serde::Serialize;
 
 use crate::api::response::ApiResponse;
-use crate::api::{avisar_modelo, registrar_accion};
-use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::error::AppError;
-use crate::quadlet::{Quadlet, QuadletDraft, QuadletKind, service};
+use crate::quadlet::{QuadletDraft, service};
 use crate::state::AppState;
-use crate::systemd::UnitName;
-
-/// Lo que devuelve un borrado correcto.
-///
-/// Lleva el nombre de fichero, el de unidad y el tipo, y **no** la ruta
-/// escrita: dónde vive la quadlet es un detalle del sistema de ficheros
-/// del usuario y la API no lo publica.
-#[derive(Debug, Serialize)]
-pub struct QuadletOutcome {
-    /// El nombre del fichero borrado (`web.container`).
-    file_name: String,
-    /// El nombre de la unidad que systemd genera (`web.service`).
-    unit_name: UnitName,
-    /// El tipo de quadlet borrada.
-    kind: QuadletKind,
-}
-
-impl From<Quadlet> for QuadletOutcome {
-    fn from(quadlet: Quadlet) -> Self {
-        Self {
-            file_name: quadlet.file_name,
-            unit_name: quadlet.unit_name,
-            kind: quadlet.kind,
-        }
-    }
-}
-
-/// Las guardas de borrar una Quadlet.
-///
-/// Primero la identidad propia —absoluta: ni reautenticando se borra
-/// la Quadlet de podpot; editarla validada sí se permite por el
-/// editor— y después la autenticación reciente, que es lo que
-/// convierte el rechazo en un step-up y no en un callejón.
-fn guarda_de_borrado(
-    state: &AppState,
-    identidad: Option<&Extension<SessionIdentity>>,
-    nombre: &str,
-    verbo: &str,
-) -> Result<(), AppError> {
-    if state.config.es_quadlet_propia(nombre) {
-        return Err(AppError::ProtectedUnit(format!(
-            "esta es la Quadlet de podpot y no se puede {verbo} desde el panel"
-        )));
-    }
-
-    exigir_autenticacion_reciente(identidad.map(|Extension(i)| i))
-}
 
 /// `GET /api/v1/quadlets/{name}` — lee una quadlet existente.
 ///
-/// El nombre de la ruta es el **nombre de fichero** (`web.container`),
-/// igual que en el borrado. La respuesta es el objeto plano de campos
+/// El nombre de la ruta es el **nombre de fichero** (`web.container`).
+/// La respuesta es el objeto plano de campos
 /// —`name`, `kind` y los suyos— para la ficha de inspección. Los
 /// opcionales ausentes no viajan y el contenido del fichero nunca se
 /// publica por esta ruta: el texto entero vive en la API del editor.
@@ -85,58 +31,12 @@ pub async fn leer(
     Ok((StatusCode::OK, ApiResponse::new(draft)))
 }
 
-/// `DELETE /api/v1/quadlets/{name}` — borra una quadlet existente.
-///
-/// Acción delicada: exige autenticación reciente (`reauth_required` si
-/// no) y la Quadlet propia está protegida (`protected_unit`).
-///
-/// El nombre de la ruta es el nombre de fichero y también la
-/// identidad: no hay cuerpo, porque el recurso ya está en la ruta. Un
-/// `200` con la misma envoltura confirma el nombre de fichero borrado.
-pub async fn borrar(
-    State(state): State<AppState>,
-    identidad: Option<Extension<SessionIdentity>>,
-    Path(nombre): Path<String>,
-) -> Result<(StatusCode, ApiResponse<QuadletOutcome>), AppError> {
-    // Propia protegida y borrado delicado con autenticación
-    // reciente, antes de tocar el fichero.
-    let guarda = guarda_de_borrado(&state, identidad.as_ref(), &nombre, "borrar");
-    if let Err(error) = guarda {
-        registrar_accion(
-            identidad.as_ref().map(|Extension(i)| i),
-            "delete",
-            &nombre,
-            "error",
-        );
-        return Err(error);
-    }
-
-    let resultado =
-        service::borrar(&state.config.quadlet_dir, state.systemd.as_ref(), &nombre).await;
-    registrar_accion(
-        identidad.as_ref().map(|Extension(i)| i),
-        "delete",
-        &nombre,
-        if resultado.is_ok() { "ok" } else { "error" },
-    );
-    let quadlet = resultado?;
-    avisar_modelo(&state);
-
-    Ok((StatusCode::OK, ApiResponse::new(quadlet.into())))
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use axum::http::{Method, StatusCode};
     use serde_json::json;
 
-    use crate::systemd::fake::FakeSystemd;
-    use crate::test_support::{
-        EMISOR_CAIDO, cookie_de_sesion_con_auth_time_hace, entorno, entorno_oidc_con_extra,
-        peticion, peticion_con_cookie, peticion_texto,
-    };
+    use crate::test_support::{entorno, peticion, peticion_texto};
 
     /// La vía tipada de escritura murió: `POST /api/v1/quadlets` ya
     /// no existe y contesta el `404` de la casa con su envoltura.
@@ -157,10 +57,10 @@ mod tests {
             .expect("el fichero de prueba se escribe");
     }
 
-    /// Escenario «Borrado correcto»: `200` con `{data}` confirmando el nombre de
-    /// fichero borrado, y el fichero desaparece.
+    /// El `DELETE` genérico murió con el borrado por capas: sobre la
+    /// ruta de lectura contesta el `405` de la casa y no toca nada.
     #[tokio::test]
-    async fn borrar_una_quadlet_existente_da_200() {
+    async fn el_delete_generico_ya_no_existe() {
         let entorno = entorno().await;
         con_fichero(entorno.quadlet_dir());
 
@@ -171,12 +71,11 @@ mod tests {
         )
         .await;
 
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(cuerpo["data"]["file_name"], "web.container");
-        assert_eq!(cuerpo["data"]["unit_name"], "web.service");
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(cuerpo["error"]["code"], "method_not_allowed");
         assert!(
-            !entorno.quadlet_dir().join("web.container").exists(),
-            "el fichero tenía que desaparecer"
+            entorno.quadlet_dir().join("web.container").exists(),
+            "el fichero sigue ahí"
         );
     }
 
@@ -321,7 +220,7 @@ mod tests {
                 .expect("el directorio se puede leer")
                 .count(),
             1,
-            "un nombre codificado no puede crear ni borrar nada"
+            "un nombre codificado no puede crear nada"
         );
         assert_eq!(
             std::fs::read_to_string(entorno.quadlet_dir().join("web.container"))
@@ -351,15 +250,15 @@ mod tests {
         assert!(cuerpo.get("data").is_none());
     }
 
-    /// Escenario «Fallbacks preservados en las rutas de lectura y borrado»: un
+    /// Escenario «Fallbacks preservados en la ruta de lectura»: un
     /// método que no esté declarado sobre `/api/v1/quadlets/{name}` da `405` con
-    /// la envoltura —incluido el fallback del panel—. `GET` y `DELETE`
-    /// están declarados; el `PATCH` tipado murió con el formulario.
+    /// la envoltura —incluido el fallback del panel—. Solo `GET` está
+    /// declarado; el `DELETE` genérico murió con el borrado por capas.
     #[tokio::test]
     async fn un_metodo_no_permitido_sobre_quadlets_name_da_405() {
         let entorno = entorno().await;
 
-        for metodo in [Method::POST, Method::PUT, Method::PATCH] {
+        for metodo in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
             let (status, cuerpo) = peticion(
                 &entorno.app(),
                 metodo.clone(),
@@ -396,80 +295,5 @@ mod tests {
 
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(cuerpo["error"]["code"], "not_found");
-    }
-
-    /// Escenario «Acción delicada con autenticación vieja»: borrar
-    /// con `auth_time` de 16 minutos da `reauth_required` sin tocar
-    /// el fichero; con 14 minutos ejecuta.
-    #[tokio::test]
-    async fn borrar_exige_autenticacion_reciente() {
-        let entorno =
-            entorno_oidc_con_extra(Arc::new(FakeSystemd::demo()), EMISOR_CAIDO, &[]).await;
-        con_fichero(entorno.quadlet_dir());
-        let vieja = cookie_de_sesion_con_auth_time_hace(16 * 60);
-        let reciente = cookie_de_sesion_con_auth_time_hace(14 * 60);
-
-        let (status, cuerpo) = peticion_con_cookie(
-            &entorno.app(),
-            Method::DELETE,
-            "/api/v1/quadlets/web.container",
-            &vieja,
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(cuerpo["error"]["code"], "reauth_required");
-        assert_eq!(
-            std::fs::read_to_string(entorno.quadlet_dir().join("web.container"))
-                .expect("el fichero sigue"),
-            "[Container]\nImage=vieja\n",
-            "sin step-up no se toca el fichero"
-        );
-
-        let (status, _) = peticion_con_cookie(
-            &entorno.app(),
-            Method::DELETE,
-            "/api/v1/quadlets/web.container",
-            &reciente,
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "con 14 minutos el borrado ejecuta");
-        assert!(!entorno.quadlet_dir().join("web.container").exists());
-    }
-
-    /// Escenario «Quadlet propia protegida»: ni con autenticación
-    /// reciente se borra la Quadlet declarada de podpot. Editarla
-    /// validada sí se permite, por la API del editor.
-    #[tokio::test]
-    async fn la_quadlet_propia_no_se_borra() {
-        let entorno = entorno_oidc_con_extra(
-            Arc::new(FakeSystemd::demo()),
-            EMISOR_CAIDO,
-            &[
-                ("PODPOT_SELF_UNIT", "podpot.service"),
-                ("PODPOT_SELF_QUADLET", "podpot.container"),
-            ],
-        )
-        .await;
-        std::fs::write(
-            entorno.quadlet_dir().join("podpot.container"),
-            "[Container]\nImage=podpot\n",
-        )
-        .expect("la quadlet propia se escribe");
-        let reciente = cookie_de_sesion_con_auth_time_hace(60);
-
-        let (status, cuerpo) = peticion_con_cookie(
-            &entorno.app(),
-            Method::DELETE,
-            "/api/v1/quadlets/podpot.container",
-            &reciente,
-        )
-        .await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
-        assert_eq!(cuerpo["error"]["code"], "protected_unit");
-        assert_eq!(
-            std::fs::read_to_string(entorno.quadlet_dir().join("podpot.container"))
-                .expect("la quadlet propia sigue"),
-            "[Container]\nImage=podpot\n"
-        );
     }
 }

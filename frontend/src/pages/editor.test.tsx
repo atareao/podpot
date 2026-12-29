@@ -35,6 +35,10 @@ vi.mock('../api/editor', () => ({
   moverServicio: vi.fn(),
   planRenombrarTarjeta: vi.fn(),
   renombrarTarjeta: vi.fn(),
+  planBorrarEntidad: vi.fn(),
+  borrarEntidad: vi.fn(),
+  planBorrarTarjeta: vi.fn(),
+  borrarTarjeta: vi.fn(),
 }))
 
 vi.mock('../api/sesion', () => ({

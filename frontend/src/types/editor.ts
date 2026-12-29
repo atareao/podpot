@@ -186,3 +186,73 @@ export interface DetalleParcialEtiqueta {
   not_restored: string[]
   backups: { file_name: string; backup_id: string }[]
 }
+
+/** Quién usa un recurso cuyo borrado se bloquea. */
+export interface UsoQueBloquea {
+  entity_id: string
+  card_name?: string
+  by_name: boolean
+}
+
+/** Un bloqueo del preflight de borrado, con quién lo usa si es por uso. */
+export interface BloqueoDeBorrado {
+  code: string
+  message: string
+  file_name?: string
+  used_by?: UsoQueBloquea[]
+}
+
+/** Un recurso que el borrado conserva, dicho como tal. */
+export interface ConservadoEnBorrado {
+  id: string
+  kind: string
+  shared: boolean
+  shared_with: string[]
+}
+
+/** El objeto real de un recurso, resuelto contra el modelo. */
+export interface ObjetoRealDelPlan {
+  kind: string
+  name: string
+  present: boolean | null
+  requires_typed_name: boolean
+  ambiguous: boolean
+}
+
+/**
+ * El plan exacto de un borrado por capas: archivos con huella,
+ * unidades a parar, conservados, objeto real y bloqueos. Con algún
+ * bloqueo, ejecutar no toca nada.
+ */
+export interface PlanDeBorrado {
+  target_type: string
+  target_id: string
+  target_name: string
+  files: ArchivoDelPlan[]
+  units_to_stop: { service_id: string; unit: string }[]
+  preserved: ConservadoEnBorrado[]
+  real_object?: ObjetoRealDelPlan
+  blockers: BloqueoDeBorrado[]
+  executable: boolean
+}
+
+/** El resultado de ejecutar un borrado, por capas y sin resumir de más. */
+export interface ResultadoBorrado {
+  target_type: string
+  target_id: string
+  target_name: string
+  outcome: string
+  stopped: { service_id: string; unit: string; status: string; message?: string }[]
+  files: { file_name: string; status: string; backup_id?: string }[]
+  reloaded: boolean
+  preserved: ConservadoEnBorrado[]
+  real_object?: { kind: string; name: string; status: string; message?: string }
+  message: string
+}
+
+/** Detalle de `delete_blocked`: motivo y quién usa el recurso. */
+export interface DetalleBloqueoBorrado {
+  reason: string
+  file_name?: string
+  used_by?: UsoQueBloquea[]
+}

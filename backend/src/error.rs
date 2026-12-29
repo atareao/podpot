@@ -170,6 +170,17 @@ const CODE_CARD_MOVE_BLOCKED: &str = "card_move_blocked";
 /// restauró —o se intentó— y el detalle trae las listas exactas.
 const CODE_PARTIAL_CARD_MOVE: &str = "partial_card_move";
 
+/// El código de un borrado bloqueado antes de tocar nada; el detalle
+/// trae el motivo y quién usa el recurso si el bloqueo es por uso.
+const CODE_DELETE_BLOCKED: &str = "delete_blocked";
+
+/// El código de un borrado parcial por capas; el detalle trae lo
+/// borrado, lo que queda y las copias previas.
+const CODE_PARTIAL_DELETE: &str = "partial_delete";
+
+/// El código de una recarga fallida con los archivos ya borrados.
+const CODE_RELOAD_FAILED_AFTER_DELETE: &str = "reload_failed_after_delete";
+
 /// El mensaje con el que el cliente recibe que su identidad no tiene acceso.
 ///
 /// Genérico a propósito: no revela qué usuarios o grupos sí están permitidos.
@@ -625,6 +636,95 @@ fn traducir_editor(causa: EditorError) -> ErrorResponse {
                     "reason": motivo,
                     "restored": restaurados,
                     "not_restored": no_restaurados,
+                    "backups": copias
+                        .iter()
+                        .map(|(file_name, backup_id)| serde_json::json!({
+                            "file_name": file_name,
+                            "backup_id": backup_id,
+                        }))
+                        .collect::<Vec<_>>(),
+                }),
+            )
+        }
+        EditorError::BloqueoBorrado {
+            file_name,
+            motivo,
+            usados,
+        } => {
+            tracing::debug!(motivo = %motivo, "borrado bloqueado");
+            let mut detalle = serde_json::Map::new();
+            detalle.insert(
+                "reason".to_owned(),
+                serde_json::Value::String(motivo.clone()),
+            );
+            if let Some(file_name) = file_name {
+                detalle.insert("file_name".to_owned(), serde_json::Value::String(file_name));
+            }
+            if !usados.is_empty() {
+                detalle.insert(
+                    "used_by".to_owned(),
+                    serde_json::to_value(&usados).unwrap_or(serde_json::Value::Null),
+                );
+            }
+            ErrorResponse::con_detalle(
+                StatusCode::CONFLICT,
+                CODE_DELETE_BLOCKED,
+                motivo,
+                serde_json::Value::Object(detalle),
+            )
+        }
+        EditorError::ParcialBorrado(parcial) => {
+            let crate::editor::ParcialDeBorrado {
+                fallo,
+                motivo,
+                borrados,
+                quedan,
+                copias,
+                recargada,
+            } = *parcial;
+            tracing::error!(
+                fichero = %fallo,
+                borrados = ?borrados,
+                quedan = ?quedan,
+                "borrado de archivos parcial"
+            );
+            ErrorResponse::con_detalle(
+                StatusCode::BAD_GATEWAY,
+                CODE_PARTIAL_DELETE,
+                format!(
+                    "el borrado quedó parcial al fallar {fallo}: las copias previas                      quedaron listadas"
+                ),
+                serde_json::json!({
+                    "failed_file": fallo,
+                    "reason": motivo,
+                    "deleted": borrados,
+                    "remaining": quedan,
+                    "reloaded": recargada,
+                    "backups": copias
+                        .iter()
+                        .map(|(file_name, backup_id)| serde_json::json!({
+                            "file_name": file_name,
+                            "backup_id": backup_id,
+                        }))
+                        .collect::<Vec<_>>(),
+                }),
+            )
+        }
+        EditorError::RecargaFallidaBorrado {
+            borrados,
+            copias,
+            causa,
+        } => {
+            tracing::error!(
+                error = %causa,
+                "la recarga falló con los archivos ya borrados"
+            );
+            ErrorResponse::con_detalle(
+                StatusCode::BAD_GATEWAY,
+                CODE_RELOAD_FAILED_AFTER_DELETE,
+                "los archivos quedaron borrados pero la recarga de systemd falló:                  las copias previas quedaron listadas",
+                serde_json::json!({
+                    "deleted": borrados,
                     "backups": copias
                         .iter()
                         .map(|(file_name, backup_id)| serde_json::json!({

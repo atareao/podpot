@@ -1,4 +1,4 @@
-import { borrarQuadlet, obtenerQuadlet } from './quadlets'
+import { obtenerQuadlet } from './quadlets'
 
 function respuesta(cuerpo: unknown, status = 201): Response {
   return {
@@ -11,7 +11,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('api de lectura y borrado de quadlets', () => {
+describe('api de lectura de quadlets', () => {
   it('obtenerQuadlet pide GET a /api/v1/quadlets/{fichero} y devuelve su definición', async () => {
     const fetch = vi.fn().mockResolvedValue(
       respuesta({
@@ -51,36 +51,5 @@ describe('api de lectura y borrado de quadlets', () => {
     })
   })
 
-  it('borrarQuadlet hace DELETE a /api/v1/quadlets/{fichero} sin cuerpo ni content-type', async () => {
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(
-        respuesta({
-          data: { file_name: 'web.container', unit_name: 'web.service', kind: 'container' },
-        }),
-      )
-    vi.stubGlobal('fetch', fetch)
 
-    const afectada = await borrarQuadlet('web.container')
-
-    expect(afectada.file_name).toBe('web.container')
-    const [url, init] = fetch.mock.calls[0] as [string, RequestInit]
-    expect(url).toBe('/api/v1/quadlets/web.container')
-    expect(init.method).toBe('DELETE')
-    expect(init.body).toBeUndefined()
-    expect((init.headers as Record<string, string>)['content-type']).toBeUndefined()
-  })
-
-  it('un fallo de borrado (404) llega desenvuelto como ErrorDeApi', async () => {
-    const fetch = vi.fn().mockResolvedValue(
-      respuesta({ error: { code: 'not_found', message: 'no existe la quadlet «x.volume»' } }, 404),
-    )
-    vi.stubGlobal('fetch', fetch)
-
-    await expect(borrarQuadlet('x.volume')).rejects.toMatchObject({
-      status: 404,
-      code: 'not_found',
-      message: 'no existe la quadlet «x.volume»',
-    })
-  })
 })
