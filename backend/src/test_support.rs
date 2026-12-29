@@ -130,7 +130,22 @@ pub async fn entorno_con(systemd: Arc<dyn SystemdClient>) -> Entorno {
 /// —con su cola inicial o fingiendo una unidad sin contenedor— y la prueba lo
 /// sigue manejando después para emitir líneas con la conexión ya abierta.
 pub async fn entorno_con_registros(registros: Arc<FakeRegistros>) -> Entorno {
-    montar_con_vars(Arc::new(FakeSystemd::demo()), None, &[], registros).await
+    let entorno = montar_con_vars(Arc::new(FakeSystemd::demo()), None, &[], registros).await;
+    escribir_demo(&entorno);
+    entorno
+}
+
+/// Escribe los archivos de las quadlets de muestra en la raíz del
+/// entorno: con la guarda de raíz, accionarlas o pedir sus logs exige
+/// que estén descubiertas, como en una instalación de verdad.
+pub fn escribir_demo(entorno: &Entorno) {
+    for nombre in ["podpot-demo-db.container", "podpot-demo-web.container"] {
+        std::fs::write(
+            entorno.quadlet_dir().join(nombre),
+            "[Container]\nImage=nginx\n",
+        )
+        .expect("fixture de muestra");
+    }
 }
 
 /// Un entorno con systemd e inventario de Podman inyectados.
@@ -254,7 +269,7 @@ pub async fn entorno_oidc_con_hosts(hosts: &str, redirect: &str) -> Entorno {
 /// Es la puerta del canal de logs bajo el *gate*: con sesión, el flujo se abre y
 /// las líneas del doble tienen que llegar por él.
 pub async fn entorno_oidc_con_registros(registros: Arc<FakeRegistros>) -> Entorno {
-    montar_con_vars(
+    let entorno = montar_con_vars(
         Arc::new(FakeSystemd::demo()),
         None,
         &[
@@ -266,7 +281,9 @@ pub async fn entorno_oidc_con_registros(registros: Arc<FakeRegistros>) -> Entorn
         ],
         registros,
     )
-    .await
+    .await;
+    escribir_demo(&entorno);
+    entorno
 }
 
 /// Un entorno con el cliente de systemd y las variables extra que se le den.

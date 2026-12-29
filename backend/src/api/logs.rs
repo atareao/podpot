@@ -23,6 +23,7 @@ use axum::response::sse::{Event, KeepAlive};
 use futures_util::stream::{self, Stream};
 use tokio::sync::{mpsc, watch};
 
+use crate::api::modelo::exigir_descubierta;
 use crate::api::response::ApiResponse;
 use crate::error::AppError;
 use crate::registros::{COLA_INICIAL, LineaDeRegistro};
@@ -73,9 +74,10 @@ pub async fn stream(
 ) -> Result<Sse<impl Stream<Item = Result<Event, std::io::Error>> + Send + 'static>, AppError> {
     let unidad = UnitName::parse(&nombre)?;
 
-    // Solo Quadlets reconocidas: una unidad que systemd conoce pero que no
-    // salió de una Quadlet contesta `unit_not_found` sin abrir el flujo ni
-    // preguntar a Podman por un contenedor que no es de podpot gobernar.
+    // Solo lo descubierto en la raíz: una unidad generada desde otra
+    // ruta contesta `unit_not_found` sin abrir el flujo ni preguntar a
+    // Podman por un contenedor que no es de podpot gobernar.
+    exigir_descubierta(&state, &unidad).await?;
     let estado = state.systemd.status(&unidad).await?;
     exigir_quadlet(&estado)?;
 

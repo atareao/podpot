@@ -136,16 +136,38 @@ El tipo de job NO viaja en esas señales (la firma real de `JobNew` es `(uos)`; 
 
 ### Requirement: Acciones solo sobre Quadlets reconocidas
 
-La capa de systemd SHALL comprobar que la unidad es una Quadlet reconocida —generada y con fichero de origen de Quadlet— antes de accionar: si no lo es, SHALL contestar la unidad como no encontrada (`unit_not_found`, `404`) sin llamar a `StartUnit`, `StopUnit` ni `RestartUnit`, aunque el gestor conozca la unidad. La comprobación SHALL vivir en la capa systemd —cliente D-Bus y doble fake con la misma regla— y no solo en la API, para que ningún llamador pueda accionar una unidad ajena a las Quadlets. El doble fake SHALL compilar solo en tests o debug: en release NO SHALL estar disponible como backend.
 
-#### Scenario: Acción sobre unidad de escritorio o transitoria
+Solo SHALL accionarse lo descubierto en la raíz: la unidad SHALL
+ser la esperada por un archivo descubierto en
+`~/.config/containers/systemd` —o el directorio que resuelva la
+configuración— y su procedencia SHALL casar con ese archivo. Una
+unidad generada desde otra ruta SHALL contestarse como no
+encontrada (`unit_not_found`, `404`) sin llamar a `StartUnit`,
+`StopUnit` ni `RestartUnit`, aunque systemd la conozca; lo mismo
+SHALL aplicar a pedir sus logs. Debajo, la capa de systemd SHALL
+seguir comprobando que la unidad es una Quadlet reconocida —generada
+y con fichero de origen de Quadlet— antes de accionar, con la misma
+regla en el cliente D-Bus y en el doble fake, para que ningún
+llamador pueda accionar una unidad ajena. El doble fake SHALL
+compilar solo en tests o debug: en release NO SHALL estar disponible
+como backend.
 
-- **WHEN** se acciona una unidad generada sin fichero de Quadlet o con fichero ajeno
-- **THEN** la capa SHALL contestar `unit_not_found` sin pedir la operación al gestor
+#### Scenario: Acción sobre unidad de otra ruta
 
-#### Scenario: Acción sobre Quadlet reconocida
+- **WHEN** se acciona una unidad generada desde un archivo fuera de
+  la raíz descubierta
+- **THEN** SHALL contestarse `unit_not_found` sin pedir la operación
+  al gestor
 
-- **WHEN** se acciona una unidad generada desde un fichero de Quadlet
+#### Scenario: Logs de unidad de otra ruta
+
+- **WHEN** se piden los logs de esa unidad
+- **THEN** SHALL contestarse `unit_not_found` sin abrir el flujo
+
+#### Scenario: Acción sobre Quadlet descubierta
+
+- **WHEN** se acciona la unidad de un archivo descubierto en la raíz
+  con procedencia que casa
 - **THEN** la operación SHALL pedirse al gestor como hasta ahora
 
 ### Requirement: Lectura de unidades para el modelo

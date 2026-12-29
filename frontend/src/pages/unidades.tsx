@@ -8,14 +8,13 @@ import { identidadDe } from '../identidad'
 import { FormularioDeCreacion } from '../components/FormularioDeCreacion/FormularioDeCreacion'
 import type { ValoresDeFormulario } from '../components/FormularioDeCreacion/FormularioDeCreacion'
 import {
-  useAccionDeUnidad,
   useBorrarQuadlet,
   useCrearQuadlet,
   useDetalleDeQuadlet,
   useEditarQuadlet,
   useVerificarQuadlet,
 } from '../hooks/useUnits'
-import { useModelo } from '../hooks/useModelo'
+import { useAccionDelModelo, useModelo } from '../hooks/useModelo'
 import { unidadDeServicio, unidadesDelModelo } from '../lib/unidadDelModelo'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
 import type { TrabajosEnCurso } from '../hooks/useTrabajosEnVivo'
@@ -30,6 +29,10 @@ import type {
   QuadletDetalle,
   QuadletUnit,
 } from '../types/api'
+import type {
+  ResultadoDeAccionDelModelo,
+  TarjetaDelModelo,
+} from '../types/modelo'
 
 /** Duración de las notificaciones de éxito y error. */
 const DURACION_DE_AVISO_S = 3
@@ -124,7 +127,7 @@ export default function Unidades() {
   // la acción sigue por su cauce (API + notificación) y el estado, por el canal
   // del modelo.
   const trabajosEnCurso = useTrabajosEnVivo()
-  const accion = useAccionDeUnidad()
+  const accion = useAccionDelModelo()
   const creacion = useCrearQuadlet()
   const edicion = useEditarQuadlet()
   const verificacion = useVerificarQuadlet()
@@ -209,7 +212,7 @@ export default function Unidades() {
    * `isPending`, así que la edición solo cuenta cuando hay una edición abierta.
    */
   const enCurso: string | null = (() => {
-    if (accion.isPending) return accion.variables?.name ?? null
+    if (accion.isPending) return accion.variables?.id ?? null
     if (verificacion.isPending || borrado.isPending) return enBorrado?.name ?? null
     if (enEdicion !== null && (lectura.isPending || edicion.isPending)) {
       return enEdicion.name
@@ -219,13 +222,66 @@ export default function Unidades() {
 
   const progresoPorUnidad: TrabajosEnCurso = trabajosEnCurso
 
+  /**
+   * Enseña el resultado por elemento sin resumir de más: un parcial o
+   * un bloqueo se dice tal cual, con el motivo de cada elemento. Si
+   * el bloqueo es reautenticación, a reautenticarse y a confirmar de
+   * nuevo al volver, sin reejecutar nada solo.
+   */
+  const ensenarResultado = (
+    resultado: ResultadoDeAccionDelModelo,
+    nombre: string,
+    tipo: AccionDeUnidad,
+  ) => {
+    if (resultado.results.some((elemento) => elemento.code === 'reauth_required')) {
+      irAReautenticar('/?reautenticado=1')
+      return
+    }
+    if (resultado.outcome === 'ok') {
+      avisar('success', `«${nombre}» ${VERBOS[tipo]}.`)
+      return
+    }
+    const detalle = resultado.results
+      .map((elemento) =>
+        elemento.status === 'ok'
+          ? `${elemento.id}: bien`
+          : `${elemento.id}: ${elemento.message ?? elemento.status}`,
+      )
+      .join('; ')
+    avisar(
+      'error',
+      resultado.outcome === 'partial'
+        ? `«${nombre}» quedó a medias: ${detalle}.`
+        : `«${nombre}» no se accionó: ${detalle}.`,
+    )
+  }
+
   const alAccionar = async (unidad: QuadletUnit, tipo: AccionDeUnidad) => {
     try {
-      const resultado = await accion.mutateAsync({ name: unidad.name, accion: tipo })
-      avisar('success', `Quadlet «${identidadDe(unidad)}» ${VERBOS[tipo]} (${resultado.active_state}).`)
+      const resultado = await accion.mutateAsync({
+        tipo: 'entidad',
+        id: unidad.file_name,
+        accion: tipo,
+      })
+      ensenarResultado(resultado, identidadDe(unidad), tipo)
     } catch (error) {
-      // Reiniciar la unidad propia sin ventana reciente: a reautenticarse
-      // y a confirmar de nuevo al volver, sin reejecutar nada solo.
+      if (esErrorDeReautenticacion(error)) {
+        irAReautenticar('/?reautenticado=1')
+        return
+      }
+      avisar('error', mensajeDeError(error))
+    }
+  }
+
+  const alAccionarTarjeta = async (tarjeta: TarjetaDelModelo, tipo: AccionDeUnidad) => {
+    try {
+      const resultado = await accion.mutateAsync({
+        tipo: 'tarjeta',
+        id: tarjeta.id,
+        accion: tipo,
+      })
+      ensenarResultado(resultado, `Tarjeta ${tarjeta.name}`, tipo)
+    } catch (error) {
       if (esErrorDeReautenticacion(error)) {
         irAReautenticar('/?reautenticado=1')
         return
@@ -405,6 +461,7 @@ export default function Unidades() {
         enCurso={enCurso}
         progresoPorUnidad={progresoPorUnidad}
         onAccion={(unidad, tipo) => void alAccionar(unidad, tipo)}
+        onAccionTarjeta={(tarjeta, tipo) => void alAccionarTarjeta(tarjeta, tipo)}
         onEditar={alEditar}
         onVerRegistros={alVerRegistros}
         onBorrar={(unidad) => void alBorrar(unidad)}

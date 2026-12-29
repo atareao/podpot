@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Alert, Badge, Button, Empty, Modal, Popconfirm, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd'
 import { etiquetaDeAccionEnCurso } from '../../acciones'
 import { etiquetaDeAccion, iconoYAccion } from '../../acciones-icono'
@@ -16,6 +17,7 @@ import type {
   RecursoDelModelo,
   ReferenciaDelModelo,
   ServicioDelModelo,
+  TarjetaDelModelo,
 } from '../../types/modelo'
 
 export interface PanelDelModeloProps {
@@ -24,6 +26,8 @@ export interface PanelDelModeloProps {
   cargando: boolean
   /** Acción individual solicitada sobre un servicio o recurso. */
   onAccion: (unidad: QuadletUnit, accion: AccionDeUnidad) => void
+  /** Acción de tarjeta: solo sus servicios, nunca los recursos. */
+  onAccionTarjeta: (tarjeta: TarjetaDelModelo, accion: AccionDeUnidad) => void
   onEditar: (unidad: QuadletUnit) => void
   onVerRegistros: (unidad: QuadletUnit) => void
   /** Borrado **confirmado**: la confirmación vive aquí. */
@@ -39,10 +43,6 @@ type Seleccion =
   | { tipo: 'tarjeta'; id: string }
   | { tipo: 'servicio'; id: string }
   | { tipo: 'recurso'; id: string }
-
-/** Motivo visible del lote desactivado: regresión temporal del PR 3. */
-export const MOTIVO_LOTE =
-  'Acciones de tarjeta en lote desactivadas hasta el PR 4, que las adapta al modelo sin tocar recursos compartidos. Las individuales siguen disponibles.'
 
 const ETIQUETAS_DE_ESTADO: Record<string, { status: 'success' | 'processing' | 'default' | 'error' | 'warning'; etiqueta: string }> = {
   running: { status: 'success', etiqueta: 'En ejecución' },
@@ -109,6 +109,8 @@ interface AccionesProps {
   cargada: boolean | null
   archivoValido: boolean
   esServicio: boolean
+  /** Afectados si es un recurso compartido: se listan al confirmar. */
+  afectados?: string[]
   enCurso: string | null
   progresoPorUnidad: TrabajosEnCurso
   onAccion: PanelDelModeloProps['onAccion']
@@ -130,6 +132,7 @@ function AccionesDeEntidad({
   cargada,
   archivoValido,
   esServicio,
+  afectados,
   enCurso,
   progresoPorUnidad,
   onAccion,
@@ -139,14 +142,16 @@ function AccionesDeEntidad({
 }: AccionesProps) {
   const identidad = unidad.file_name
   const kinds = progresoPorUnidad[unidad.name] ?? []
-  const operando = enCurso === unidad.name || kinds.length > 0
+  const operando = enCurso === unidad.name || enCurso === identidad || kinds.length > 0
   const enMarcha = ['running', 'starting', 'restarting'].includes(estado) ||
     (kind !== 'container' && unidad.active_state === 'active')
-  const motivoBloqueo = bloqueado
-    ? 'Bloqueado por una discrepancia: resuélvela antes de actuar'
-    : cargada === false
-      ? 'La unidad no está cargada en systemd: pendiente de daemon-reload'
-      : null
+  const motivoBloqueo = !archivoValido
+    ? 'El archivo tiene errores: no se actúa sobre datos no fiables'
+    : bloqueado
+      ? 'Bloqueado por una discrepancia: resuélvela antes de actuar'
+      : cargada === false
+        ? 'La unidad no está cargada en systemd: pendiente de daemon-reload'
+        : null
   const motivoTipo =
     kind === 'image' || kind === 'build'
       ? `Editar y borrar .${kind} llega con la página de creación (PR 5)`
@@ -158,6 +163,24 @@ function AccionesDeEntidad({
   const { nombre: editar, icono: iconoEditar } = iconoYAccion('edit')
   const { nombre: logs, icono: iconoLogs } = iconoYAccion('logs')
   const { nombre: borrar, icono: iconoBorrar } = iconoYAccion('borrar')
+
+  // Un recurso compartido se acciona desde su ficha listando antes
+  // las tarjetas y servicios afectados: nadie toca lo compartido sin
+  // ver a quién más afecta.
+  const conConfirmacion = (accion: AccionDeUnidad, boton: ReactNode) =>
+    afectados !== undefined && afectados.length > 0 ? (
+      <Popconfirm
+        title={`¿${etiquetaDeAccion(accion)} el recurso compartido «${identidad}»?`}
+        description={`Afecta a: ${afectados.join(', ')}.`}
+        okText="Sí"
+        cancelText="Cancelar"
+        onConfirm={() => onAccion(unidad, accion)}
+      >
+        {boton}
+      </Popconfirm>
+    ) : (
+      boton
+    )
 
   return (
     <>
@@ -178,19 +201,28 @@ function AccionesDeEntidad({
         </div>
       )}
       <Space size="small" wrap className="podpot-tarjeta__acciones">
-        <Tooltip title={motivoBloqueo ?? etiquetaDeAccion('start')}>
+        {conConfirmacion(
+          'start',
+          <Tooltip title={motivoBloqueo ?? etiquetaDeAccion('start')}>
           <Button
             size="small"
             aria-label={arrancar(identidad)}
             disabled={operando || motivoBloqueo !== null || enMarcha}
-            onClick={() => onAccion(unidad, 'start')}
+            onClick={
+              afectados !== undefined && afectados.length > 0
+                ? undefined
+                : () => onAccion(unidad, 'start')
+            }
           >
             {iconoArrancar}
           </Button>
-        </Tooltip>
-        <Tooltip
-          title={
-            unidad.protected
+          </Tooltip>,
+        )}
+        {conConfirmacion(
+          'stop',
+          <Tooltip
+            title={
+              unidad.protected
               ? 'La unidad de podpot no se puede parar desde el panel'
               : (motivoBloqueo ?? etiquetaDeAccion('stop'))
           }
@@ -199,11 +231,16 @@ function AccionesDeEntidad({
             size="small"
             aria-label={parar(identidad)}
             disabled={operando || unidad.protected || motivoBloqueo !== null || !enMarcha}
-            onClick={() => onAccion(unidad, 'stop')}
+            onClick={
+              afectados !== undefined && afectados.length > 0
+                ? undefined
+                : () => onAccion(unidad, 'stop')
+            }
           >
             {iconoParar}
           </Button>
-        </Tooltip>
+          </Tooltip>,
+        )}
         {unidad.protected ? (
           <Popconfirm
             title={`¿Reiniciar la unidad de podpot «${identidad}»?`}
@@ -223,16 +260,23 @@ function AccionesDeEntidad({
             </Tooltip>
           </Popconfirm>
         ) : (
-          <Tooltip title={motivoBloqueo ?? etiquetaDeAccion('restart')}>
+          conConfirmacion(
+            'restart',
+            <Tooltip title={motivoBloqueo ?? etiquetaDeAccion('restart')}>
             <Button
               size="small"
               aria-label={reiniciar(identidad)}
               disabled={operando || motivoBloqueo !== null}
-              onClick={() => onAccion(unidad, 'restart')}
+              onClick={
+                afectados !== undefined && afectados.length > 0
+                  ? undefined
+                  : () => onAccion(unidad, 'restart')
+              }
             >
               {iconoReiniciar}
             </Button>
-          </Tooltip>
+            </Tooltip>,
+          )
         )}
         <Tooltip
           title={
@@ -352,17 +396,137 @@ function Referencias({
   )
 }
 
+
+interface AccionesDeTarjetaProps {
+  tarjeta: TarjetaDelModelo
+  servicios: ServicioDelModelo[]
+  recursosPorId: Map<string, RecursoDelModelo>
+  enCurso: string | null
+  onAccionTarjeta: PanelDelModeloProps['onAccionTarjeta']
+}
+
+/**
+ * Acciones de tarjeta: solo sus servicios, nunca los recursos.
+ *
+ * Parar pide confirmación listando los servicios y los recursos
+ * compartidos que se respetan; la propia protegida no se para y su
+ * reinicio avisa del corte. Si un servicio está bloqueado, el lote
+ * se desactiva con el motivo: el backend tampoco ejecutaría nada.
+ */
+function AccionesDeTarjeta({
+  tarjeta,
+  servicios,
+  recursosPorId,
+  enCurso,
+  onAccionTarjeta,
+}: AccionesDeTarjetaProps) {
+  const operando = enCurso === tarjeta.id
+  const bloqueado = servicios.find(
+    (servicio) =>
+      servicio.blocked || !servicio.file.valid || servicio.systemd.loaded === false,
+  )
+  const motivoBloqueo =
+    bloqueado !== undefined
+      ? `${bloqueado.id} está bloqueado: resuelve su discrepancia antes de accionar la tarjeta`
+      : null
+  const enMarcha = servicios.filter((servicio) =>
+    ['running', 'starting', 'restarting'].includes(servicio.state),
+  ).length
+  const compartidos = tarjeta.shared_resource_ids.map((id) => {
+    const recurso = recursosPorId.get(id)
+    return recurso !== undefined && recurso.shared_with.length > 0
+      ? `${id} (compartido con ${recurso.shared_with.join(', ')})`
+      : id
+  })
+
+  return (
+    <Space size="small" wrap className="podpot-grupo__acciones">
+      <Tooltip title={motivoBloqueo ?? 'Arranca solo los servicios de la tarjeta'}>
+        <Button
+          size="small"
+          aria-label={`Arrancar todo en la tarjeta ${tarjeta.name}`}
+          disabled={operando || motivoBloqueo !== null || enMarcha === servicios.length}
+          onClick={() => onAccionTarjeta(tarjeta, 'start')}
+        >
+          Arrancar todo
+        </Button>
+      </Tooltip>
+      <Popconfirm
+        title={`¿Parar la tarjeta «${tarjeta.name}»?`}
+        description={`Se paran sus servicios: ${tarjeta.service_ids.join(', ')}.${
+          compartidos.length > 0
+            ? ` Se respetan los recursos compartidos: ${compartidos.join(', ')}.`
+            : ' Los recursos referenciados no se tocan.'
+        }`}
+        okText="Sí, parar"
+        cancelText="Cancelar"
+        onConfirm={() => onAccionTarjeta(tarjeta, 'stop')}
+      >
+        <Tooltip
+          title={
+            tarjeta.protected
+              ? 'La tarjeta de podpot no se puede parar desde el panel'
+              : (motivoBloqueo ?? 'Para solo los servicios de la tarjeta')
+          }
+        >
+          <Button
+            size="small"
+            aria-label={`Parar todo en la tarjeta ${tarjeta.name}`}
+            disabled={operando || tarjeta.protected || motivoBloqueo !== null || enMarcha === 0}
+          >
+            Parar todo
+          </Button>
+        </Tooltip>
+      </Popconfirm>
+      {tarjeta.protected ? (
+        <Popconfirm
+          title={`¿Reiniciar la tarjeta de podpot «${tarjeta.name}»?`}
+          description="El panel se cortará mientras podpot reinicia y volverá solo. Pedirá reautenticación si hace más de 15 minutos."
+          okText="Sí, reiniciar"
+          cancelText="Cancelar"
+          onConfirm={() => onAccionTarjeta(tarjeta, 'restart')}
+        >
+          <Tooltip title={motivoBloqueo ?? 'Reinicia solo los servicios de la tarjeta'}>
+            <Button
+              size="small"
+              aria-label={`Reiniciar todo en la tarjeta ${tarjeta.name}`}
+              disabled={operando || motivoBloqueo !== null}
+            >
+              Reiniciar todo
+            </Button>
+          </Tooltip>
+        </Popconfirm>
+      ) : (
+        <Tooltip title={motivoBloqueo ?? 'Reinicia solo los servicios de la tarjeta'}>
+          <Button
+            size="small"
+            aria-label={`Reiniciar todo en la tarjeta ${tarjeta.name}`}
+            disabled={operando || motivoBloqueo !== null}
+            onClick={() => onAccionTarjeta(tarjeta, 'restart')}
+          >
+            Reiniciar todo
+          </Button>
+        </Tooltip>
+      )}
+      {motivoBloqueo !== null && (
+        <Typography.Text type="secondary">{motivoBloqueo}</Typography.Text>
+      )}
+    </Space>
+  )
+}
+
 interface FichaProps {
   seleccion: Seleccion | null
   modelo: InstantaneaDelModelo
   alCerrar: () => void
   alSeleccionar: (seleccion: Seleccion) => void
-  acciones: Omit<AccionesProps, 'unidad' | 'kind' | 'estado' | 'bloqueado' | 'cargada' | 'archivoValido' | 'esServicio'>
+  acciones: Omit<AccionesProps, 'unidad' | 'kind' | 'estado' | 'bloqueado' | 'cargada' | 'archivoValido' | 'esServicio' | 'afectados'>
+  onAccionTarjeta: PanelDelModeloProps['onAccionTarjeta']
   onInspeccionar?: PanelDelModeloProps['onInspeccionar']
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onInspeccionar }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -383,7 +547,13 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onInspecc
           {tarjeta.own_card && <Tag>Tarjeta propia sin etiqueta</Tag>}
           {tarjeta.protected && <Tag color="gold">Unidad de podpot · protegida</Tag>}
         </Space>
-        <Typography.Paragraph type="secondary">{MOTIVO_LOTE}</Typography.Paragraph>
+        <AccionesDeTarjeta
+          tarjeta={tarjeta}
+          servicios={modelo.services.filter((servicio) => servicio.card_id === tarjeta.id)}
+          recursosPorId={recursosPorId}
+          enCurso={acciones.enCurso}
+          onAccionTarjeta={onAccionTarjeta}
+        />
         <Typography.Text strong>Servicios</Typography.Text>
         <ul className="podpot-referencias">
           {tarjeta.service_ids.map((id) => (
@@ -534,6 +704,11 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onInspecc
         cargada={entidad.systemd.loaded}
         archivoValido={entidad.file.valid}
         esServicio={esServicio}
+        afectados={
+          recurso?.shared === true
+            ? recurso.used_by.map((uso) => `${uso.service_id} (${uso.card_name})`)
+            : undefined
+        }
       />
       {onInspeccionar !== undefined && unidad.kind !== null && (
         <Button
@@ -553,14 +728,15 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onInspecc
  * La casa según el modelo: tarjetas, recursos, externos y no
  * gobernados, con filtros en una línea y capas degradadas a la vista.
  *
- * Presentacional: no habla con la API. Las acciones individuales se
- * delegan a la página; el lote de tarjeta está desactivado con motivo
- * hasta el PR 4.
+ * Presentacional: no habla con la API. Las acciones individuales y
+ * de tarjeta se delegan a la página; la tarjeta solo acciona sus
+ * servicios, nunca los recursos referenciados.
  */
 export function PanelDelModelo({
   modelo,
   cargando,
   onAccion,
+  onAccionTarjeta,
   onEditar,
   onVerRegistros,
   onBorrar,
@@ -726,36 +902,15 @@ export function PanelDelModelo({
                           <Tag color="gold">Unidad de podpot · protegida</Tag>
                         )}
                       </Space>
-                      <Space size="small" wrap className="podpot-grupo__acciones">
-                        <Tooltip title={MOTIVO_LOTE}>
-                          <Button
-                            size="small"
-                            aria-label={`Arrancar todo en la tarjeta ${tarjeta.name}`}
-                            disabled
-                          >
-                            Arrancar todo
-                          </Button>
-                        </Tooltip>
-                        <Tooltip title={MOTIVO_LOTE}>
-                          <Button
-                            size="small"
-                            aria-label={`Parar todo en la tarjeta ${tarjeta.name}`}
-                            disabled
-                          >
-                            Parar todo
-                          </Button>
-                        </Tooltip>
-                        <Tooltip title={MOTIVO_LOTE}>
-                          <Button
-                            size="small"
-                            aria-label={`Reiniciar todo en la tarjeta ${tarjeta.name}`}
-                            disabled
-                          >
-                            Reiniciar todo
-                          </Button>
-                        </Tooltip>
-                      </Space>
-                      <Typography.Text type="secondary">{MOTIVO_LOTE}</Typography.Text>
+                      <AccionesDeTarjeta
+                        tarjeta={tarjeta}
+                        servicios={modelo.services.filter(
+                          (servicio) => servicio.card_id === tarjeta.id,
+                        )}
+                        recursosPorId={recursosPorId}
+                        enCurso={enCurso}
+                        onAccionTarjeta={onAccionTarjeta}
+                      />
                       {/* Solo las de la tarjeta: las de cada servicio van en su ficha de la lista. */}
                       <Discrepancias
                         discrepancias={tarjeta.discrepancies.filter(
@@ -895,6 +1050,13 @@ export function PanelDelModelo({
                       cargada={recurso.systemd.loaded}
                       archivoValido={recurso.file.valid}
                       esServicio={false}
+                      afectados={
+                        recurso.shared
+                          ? recurso.used_by.map(
+                              (uso) => `${uso.service_id} (${uso.card_name})`,
+                            )
+                          : undefined
+                      }
                     />
                   </article>
                 ))}
@@ -967,6 +1129,7 @@ export function PanelDelModelo({
         alCerrar={() => setSeleccion(null)}
         alSeleccionar={setSeleccion}
         acciones={acciones}
+        onAccionTarjeta={onAccionTarjeta}
         onInspeccionar={onInspeccionar}
       />
     </div>

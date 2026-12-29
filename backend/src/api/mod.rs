@@ -123,6 +123,11 @@ pub fn router(state: AppState) -> Router {
 
     let mutaciones = Router::new()
         .route("/units/{name}/{action}", post(units::accionar))
+        .route("/model/cards/{id}/{action}", post(modelo::accionar_tarjeta))
+        .route(
+            "/model/entities/{file}/{action}",
+            post(modelo::accionar_entidad),
+        )
         .route("/quadlets", post(quadlets::crear))
         .route(
             "/quadlets/{name}",

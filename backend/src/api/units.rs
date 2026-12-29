@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use axum::extract::{Extension, Path, State};
 use serde::Serialize;
 
+use crate::api::modelo::exigir_descubierta;
 use crate::api::response::ApiResponse;
 use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
@@ -180,6 +181,11 @@ pub async fn accionar(
         ))
     })?;
 
+    // Guarda de raíz: solo se acciona lo descubierto en la raíz; una
+    // unidad generada desde otra ruta es no encontrada aunque systemd
+    // la conozca, sin llamar a Start, Stop ni Restart.
+    exigir_descubierta(&state, &unidad).await?;
+
     // Guardas de la unidad propia declarada, antes de tocar systemd:
     // pararla está bloqueado ni reautenticando, y reiniciarla es delicado
     // —autenticación reciente o `reauth_required`—. Arrancarla es
@@ -237,7 +243,7 @@ mod tests {
     };
     use crate::test_support::{
         DobleQueFalla, EMISOR_CAIDO, cookie_de_sesion_con_auth_time_hace, entorno, entorno_con,
-        entorno_con_extra, entorno_oidc_con_extra, peticion, peticion_con_cookie,
+        entorno_con_extra, entorno_oidc_con_extra, escribir_demo, peticion, peticion_con_cookie,
     };
 
     /// Escenario «Hay quadlets instaladas»: el listado trae cada quadlet con sus
@@ -564,6 +570,7 @@ mod tests {
     #[tokio::test]
     async fn arrancar_una_unidad_contesta_el_estado_en_el_que_queda() {
         let entorno = entorno().await;
+        escribir_demo(&entorno);
 
         let (status, cuerpo) = peticion(
             &entorno.app(),
@@ -589,6 +596,7 @@ mod tests {
     #[tokio::test]
     async fn parar_una_unidad_contesta_que_queda_parada() {
         let entorno = entorno().await;
+        escribir_demo(&entorno);
 
         let (_, cuerpo) = peticion(
             &entorno.app(),
@@ -873,7 +881,7 @@ mod tests {
     async fn la_unidad_propia_no_se_para_y_reiniciarla_pide_step_up() {
         let fake = Arc::new(FakeSystemd::con([quadlet_activa(
             "podpot.service",
-            "/home/lorenzo/.config/containers/systemd/podpot.container",
+            "podpot.container",
         )]));
         let entorno = entorno_oidc_con_extra(
             fake.clone(),
@@ -884,6 +892,11 @@ mod tests {
             ],
         )
         .await;
+        std::fs::write(
+            entorno.quadlet_dir().join("podpot.container"),
+            "[Container]\nImage=podpot\n",
+        )
+        .expect("fixture");
         let reciente = cookie_de_sesion_con_auth_time_hace(60);
         let vieja = cookie_de_sesion_con_auth_time_hace(16 * 60);
 
@@ -939,12 +952,14 @@ mod tests {
                 unit_file_state: UnitFileState::Enabled,
                 origin: UnitOrigin::desde("/usr/lib/systemd/system/cron.service"),
             },
-            quadlet_activa(
-                "podpot.service",
-                "/home/lorenzo/.config/containers/systemd/podpot.container",
-            ),
+            quadlet_activa("podpot.service", "podpot.container"),
         ]));
         let entorno = entorno_con_extra(fake.clone(), &[]).await;
+        std::fs::write(
+            entorno.quadlet_dir().join("podpot.container"),
+            "[Container]\nImage=podpot\n",
+        )
+        .expect("fixture");
 
         for accion in ["start", "stop", "restart"] {
             let (status, cuerpo) = peticion(

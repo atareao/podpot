@@ -8,7 +8,7 @@ import {
   servicioDelModelo,
 } from '../../../tests/fixtures'
 import type { InstantaneaDelModelo } from '../../types/modelo'
-import { MOTIVO_LOTE, PanelDelModelo } from './PanelDelModelo'
+import { PanelDelModelo } from './PanelDelModelo'
 
 const referenciaADatos = {
   key: 'Volume',
@@ -74,12 +74,14 @@ function modeloCompleto(): InstantaneaDelModelo {
 
 function montar(modelo: InstantaneaDelModelo = modeloCompleto()) {
   const onAccion = vi.fn()
+  const onAccionTarjeta = vi.fn()
   const vista = render(
     <AppDeAntd>
       <PanelDelModelo
         modelo={modelo}
         cargando={false}
         onAccion={onAccion}
+        onAccionTarjeta={onAccionTarjeta}
         onEditar={vi.fn()}
         onVerRegistros={vi.fn()}
         onBorrar={vi.fn()}
@@ -88,7 +90,7 @@ function montar(modelo: InstantaneaDelModelo = modeloCompleto()) {
       />
     </AppDeAntd>,
   )
-  return { onAccion, ...vista }
+  return { onAccion, onAccionTarjeta, ...vista }
 }
 
 describe('panel del modelo', () => {
@@ -140,19 +142,46 @@ describe('panel del modelo', () => {
     expect(within(viejo).queryAllByRole('button')).toHaveLength(0)
   })
 
-  it('el lote está desactivado con motivo y lo individual sigue vivo', async () => {
+  it('parar la tarjeta confirma listando servicios y compartidos respetados', async () => {
     const usuario = userEvent.setup()
-    const { onAccion } = montar()
+    const { onAccion, onAccionTarjeta } = montar()
 
-    expect(
-      screen.getByRole('button', { name: 'Arrancar todo en la tarjeta atareao' }),
-    ).toBeDisabled()
-    expect(screen.getAllByText(MOTIVO_LOTE).length).toBeGreaterThan(0)
+    await usuario.click(screen.getByRole('button', { name: 'Parar todo en la tarjeta atareao' }))
+
+    // La confirmación lista los servicios y el recurso compartido que
+    // se respeta: la tarjeta no toca recursos por la puerta de atrás.
+    expect(await screen.findByText(/Se paran sus servicios: web\.container, db\.container/)).toBeInTheDocument()
+    expect(screen.getByText(/Se respetan los recursos compartidos: datos\.volume/)).toBeInTheDocument()
+    expect(onAccionTarjeta).not.toHaveBeenCalled()
+
+    await usuario.click(screen.getByRole('button', { name: 'Sí, parar' }))
+    expect(onAccionTarjeta).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'label:atareao' }),
+      'stop',
+    )
 
     await usuario.click(screen.getByRole('button', { name: 'Parar web.container' }))
     expect(onAccion).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'web.service', file_name: 'web.container' }),
       'stop',
+    )
+  })
+
+  it('accionar un recurso compartido lista los afectados antes de confirmar', async () => {
+    const usuario = userEvent.setup()
+    const { onAccion } = montar()
+
+    await usuario.click(screen.getByRole('button', { name: 'Reiniciar datos.volume' }))
+
+    expect(
+      await screen.findByText(/Afecta a: web\.container \(atareao\), db\.container \(atareao\)/),
+    ).toBeInTheDocument()
+    expect(onAccion).not.toHaveBeenCalled()
+
+    await usuario.click(screen.getByRole('button', { name: 'Sí' }))
+    expect(onAccion).toHaveBeenCalledWith(
+      expect.objectContaining({ file_name: 'datos.volume' }),
+      'restart',
     )
   })
 
@@ -218,6 +247,7 @@ describe('panel del modelo', () => {
           modelo={undefined}
           cargando
           onAccion={vi.fn()}
+          onAccionTarjeta={vi.fn()}
           onEditar={vi.fn()}
           onVerRegistros={vi.fn()}
           onBorrar={vi.fn()}
@@ -234,6 +264,7 @@ describe('panel del modelo', () => {
           modelo={modeloDelPanel()}
           cargando={false}
           onAccion={vi.fn()}
+          onAccionTarjeta={vi.fn()}
           onEditar={vi.fn()}
           onVerRegistros={vi.fn()}
           onBorrar={vi.fn()}
