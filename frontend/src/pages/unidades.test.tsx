@@ -570,7 +570,7 @@ describe('borrado por capas desde el panel', () => {
 })
 
 describe('visor de logs desde el panel', () => {
-  it('abre el visor de la unidad al pulsar «Logs» y se suscribe a su canal', async () => {
+  it('abre el visor de la tarjeta filtrado al pulsar «Logs» del servicio', async () => {
     const usuario = userEvent.setup()
     cargarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
@@ -578,11 +578,32 @@ describe('visor de logs desde el panel', () => {
 
     await usuario.click(await screen.findByRole('button', { name: 'Logs web.container' }))
 
-    expect(await screen.findByText('Registros de web.service')).toBeInTheDocument()
-    // El canal de logs usa el nombre de unidad; la última suscripción es la suya
+    expect(
+      await screen.findByText('Registros de la tarjeta web'),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Filtrar por servicio')).toHaveValue('web.container')
+    // Un solo canal, el de la tarjeta; la última suscripción es la suya
     // (la primera es la del listado en vivo, abierta al montar la pantalla).
     const fuente = EventSourceFalso.instancias.at(-1)!
-    expect(fuente.url).toBe('/api/v1/model/entities/web.container/logs/stream')
+    expect(fuente.url).toBe('/api/v1/model/cards/own%3Aweb.container/logs/stream')
+  })
+
+  it('abre el visor de la tarjeta entera desde su botón «Logs»', async () => {
+    const usuario = userEvent.setup()
+    cargarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
+
+    montar()
+
+    await usuario.click(
+      await screen.findByRole('button', { name: 'Logs de la tarjeta web' }),
+    )
+
+    expect(
+      await screen.findByText('Registros de la tarjeta web'),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Filtrar por servicio')).toHaveValue('')
+    const fuente = EventSourceFalso.instancias.at(-1)!
+    expect(fuente.url).toBe('/api/v1/model/cards/own%3Aweb.container/logs/stream')
   })
 })
 

@@ -511,38 +511,36 @@ pub async fn accionar_entidad(
     }))
 }
 
-/// La unidad de un servicio descubierto, para pedir sus logs.
+/// Las unidades de una tarjeta del modelo, para pedir sus logs.
 ///
-/// Solo un servicio del modelo —por nombre de archivo— tiene logs:
-/// un recurso, un archivo no soportado o uno fuera de la raíz
-/// contesta `unit_not_found` sin abrir el flujo. Si la unidad
-/// cargada viene de otra ruta, tampoco es la suya: mismo
-/// `unit_not_found`, aunque systemd la conozca. Con la capa systemd
-/// degradada se devuelve la esperada y la llamada al gestor fallará
-/// como indisponible, que es el desenlace honesto.
-pub(crate) async fn unidad_para_logs(
+/// Solo una tarjeta del modelo —por su identidad— tiene flujo: una
+/// identidad desconocida contesta `unit_not_found` sin abrirlo. Un
+/// servicio cuya unidad cargada viene de otra ruta queda fuera del
+/// lector con el mismo criterio que la guarda de raíz de acciones:
+/// su journal no es el de esta casa. Con la capa systemd degradada
+/// se devuelven las unidades esperadas: journald sobrevive al
+/// contenedor y al gestor que no contesta.
+pub(crate) async fn tarjeta_para_logs(
     state: &AppState,
-    archivo: &str,
-) -> Result<UnitName, AppError> {
+    tarjeta: &str,
+) -> Result<Vec<crate::registros::UnidadDeTarjeta>, AppError> {
     let foto = construir(state).await;
-    let servicio = foto
-        .services
-        .iter()
-        .find(|servicio| servicio.id == archivo)
-        .ok_or_else(|| {
-            AppError::from(SystemdError::UnitNotFound {
-                unit: archivo.to_owned(),
-            })
-        })?;
-
-    if servicio.systemd.origin_matches == Some(false) {
+    if !foto.cards.iter().any(|candidata| candidata.id == tarjeta) {
         return Err(SystemdError::UnitNotFound {
-            unit: servicio.systemd.expected_unit.clone(),
+            unit: tarjeta.to_owned(),
         }
         .into());
     }
-
-    Ok(UnitName::parse(&servicio.systemd.expected_unit)?)
+    Ok(foto
+        .services
+        .iter()
+        .filter(|servicio| servicio.card_id == tarjeta)
+        .filter(|servicio| servicio.systemd.origin_matches != Some(false))
+        .map(|servicio| crate::registros::UnidadDeTarjeta {
+            file: servicio.id.clone(),
+            unit: servicio.systemd.expected_unit.clone(),
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -1009,8 +1007,9 @@ mod tests {
     }
 
     /// Guarda de raíz: la API vieja ya no existe, accionar por el
-    /// modelo lo bloqueado no ejecuta y los logs de un archivo cuya
-    /// unidad viene de otra ruta dan `unit_not_found`.
+    /// modelo lo bloqueado no ejecuta, los logs de una tarjeta cuya
+    /// única unidad viene de otra ruta abren degradados sin leerla y
+    /// una tarjeta desconocida da `unit_not_found`.
     #[tokio::test]
     async fn unidad_fuera_de_la_raiz_no_se_acciona_ni_da_logs() {
         let fake = Arc::new(FakeSystemd::con([
@@ -1054,16 +1053,37 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{cuerpo}");
         assert_eq!(cuerpo["data"]["outcome"], "blocked", "{cuerpo}");
-        // Y sus logs, como los de un archivo fuera de la raíz, dan
-        // `unit_not_found` sin abrir el flujo.
-        for ruta in [
-            "/api/v1/model/entities/web.container/logs/stream",
-            "/api/v1/model/entities/ajena.container/logs/stream",
-        ] {
-            let (status, cuerpo) = peticion(&entorno.app(), Method::GET, ruta).await;
-            assert_eq!(status, StatusCode::NOT_FOUND, "{ruta}: {cuerpo}");
-            assert_eq!(cuerpo["error"]["code"], "unit_not_found");
+        // Y sus logs: la tarjeta existe pero su única unidad viene de
+        // otra ruta, así que el flujo abre degradado sin leerla; una
+        // tarjeta desconocida da `unit_not_found` sin abrir el flujo.
+        let respuesta = peticion_cruda(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/model/cards/own%3Aweb.container/logs/stream",
+        )
+        .await;
+        assert_eq!(respuesta.status(), StatusCode::OK);
+        let mut cuerpo = respuesta.into_body().into_data_stream();
+        let mut degradado = String::new();
+        for _ in 0..4 {
+            degradado = leer_cuadro(&mut cuerpo).await;
+            if degradado.contains("degraded") {
+                break;
+            }
         }
+        assert!(
+            degradado.contains("degraded"),
+            "sin unidad gobernada el flujo degrada dicho: {degradado:?}"
+        );
+        drop(cuerpo);
+        let (status, cuerpo) = peticion(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/model/cards/label%3Aajena/logs/stream",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "unit_not_found");
         assert_eq!(fake.acciones(), 0, "fuera de la raíz no se ejecuta");
     }
 

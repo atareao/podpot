@@ -1,4 +1,4 @@
-# podpot — ejemplo Quadlet de despliegue (fase 0)
+# podpot — ejemplo Quadlet de despliegue
 #
 # Única vía documentada de despliegue. Copia este archivo a
 # ~/.config/containers/systemd/podpot.container, sustituye TODOS los
@@ -9,7 +9,8 @@
 #   systemctl --user start podpot.service
 #
 # Guía completa: docs/migracion-fase-0.md en el repositorio. El
-# guardado seguro y sus montajes mínimos: docs/editor-seguro.md.
+# guardado seguro y sus montajes mínimos: docs/editor-seguro.md. Los
+# logs de journald y su montaje: docs/logs-journald.md.
 #
 # Ojo, cerradura de exposición: dentro del contenedor podpot escucha en
 # 0.0.0.0:8080, así que OIDC completo es obligatorio aunque el puerto se
@@ -59,6 +60,15 @@ Volume=%t:%t
 # misma ruta dentro y fuera. Sin él —ni HOME— guardar se bloquea: sin
 # copia previa no hay guardado.
 Volume=%h/.local/state/podpot/backups:%h/.local/state/podpot/backups
+# Directorios de journal del anfitrión, en solo lectura y en la misma
+# ruta: de ahí salen los logs por tarjeta, leídos con el journalctl
+# de la imagen. Descomenta los que existan en tu máquina —volátil en
+# /run, persistente en /var—; sin ninguno montado los logs nacen
+# degradados y dichos con este montaje, sin volver a otra fuente. El
+# permiso de lectura depende de tu distribución: tu journal de
+# usuario se lee con keep-id; el del sistema puede pedir grupo.
+# Volume=/run/log/journal:/run/log/journal:ro
+# Volume=/var/log/journal:/var/log/journal:ro
 
 # Secretos de Podman montados como archivos. Créalos antes de arrancar,
 # sin escribirlos aquí ni en el historial del shell:
@@ -78,6 +88,11 @@ Environment=PODPOT_STATIC_DIR=/app/static
 # Environment=PODPOT_QUADLET_GENERATOR=/usr/lib/systemd/user-generators/podman-user-generator
 # Environment=PODPOT_QUADLET_GENERATOR=/usr/libexec/podman/quadlet
 Environment=PODPOT_BACKUP_DIR=%h/.local/state/podpot/backups
+# Journal de logs: por defecto el journalctl de la imagen y los dos
+# directorios conocidos si existen. Descomenta solo si tu despliegue
+# lee de otro sitio.
+# Environment=PODPOT_JOURNALCTL=/usr/bin/journalctl
+# Environment=PODPOT_JOURNAL_DIRS=/run/log/journal:/var/log/journal
 
 # OIDC genérico completo. Sustituye los valores de ejemplo por los de tu
 # proveedor (PocketID o cualquier otro) y registra en él el redirect
@@ -94,8 +109,9 @@ Environment=PODPOT_ALLOWED_USERS=replace-with-your-sub
 # El host que ve el navegador, tal como lo preserva tu proxy inverso.
 Environment=PODPOT_ALLOWED_HOSTS=podpot.example.com
 
-# Identidad propia declarada: esta unidad no se para ni se edita o borra
-# desde el panel, y reiniciarla pide reautenticación reciente.
+# Identidad propia declarada: esta unidad no se para, no se baja ni
+# se borra desde el panel; reiniciarla pide reautenticación reciente
+# y su Quadlet se edita validada, sin aplicar hasta el reinicio.
 Environment=PODPOT_SELF_UNIT=podpot.service
 Environment=PODPOT_SELF_QUADLET=podpot.container
 

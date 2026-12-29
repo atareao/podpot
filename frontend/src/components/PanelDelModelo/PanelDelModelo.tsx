@@ -52,6 +52,12 @@ export interface PanelDelModeloProps {
   onReautenticar?: () => void
   onVerRegistros: (unidad: QuadletUnit) => void
   /**
+   * Abre el visor de logs de la tarjeta entera. Sin esta prop no se
+   * ofrece el botón de tarjeta; el de servicio abre el mismo visor
+   * filtrado.
+   */
+  onVerRegistrosTarjeta?: (tarjeta: TarjetaDelModelo) => void
+  /**
    * Borrado por capas ejecutado desde el diálogo del panel: la
    * página avisa del desenlace por capas y refresca el modelo. Sin
    * esta prop no se ofrece borrar.
@@ -558,6 +564,8 @@ interface AccionesDeTarjetaProps {
   onRenombrar?: () => void
   /** Borrar la tarjeta por capas, si se ofrece. */
   onBorrarTarjeta?: () => void
+  /** Abrir el visor de logs de la tarjeta, si se ofrece. */
+  onVerRegistrosTarjeta?: () => void
 }
 
 /**
@@ -577,6 +585,7 @@ function AccionesDeTarjeta({
   onAplicarPendiente,
   onRenombrar,
   onBorrarTarjeta,
+  onVerRegistrosTarjeta,
 }: AccionesDeTarjetaProps) {
   const operando = enCurso === tarjeta.id
   const bloqueado = servicios.find(
@@ -666,6 +675,15 @@ function AccionesDeTarjeta({
           </Button>
         </Tooltip>
       )}
+      {onVerRegistrosTarjeta !== undefined && (
+        <Button
+          size="small"
+          aria-label={`Logs de la tarjeta ${tarjeta.name}`}
+          onClick={onVerRegistrosTarjeta}
+        >
+          Logs
+        </Button>
+      )}
       {onBorrarTarjeta !== undefined && (
         <Tooltip
           title={
@@ -728,10 +746,11 @@ interface FichaProps {
   onMoverServicio?: (servicio: ServicioDelModelo) => void
   onRenombrarTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onBorrarTarjeta?: (tarjeta: TarjetaDelModelo) => void
+  onVerRegistrosTarjeta?: PanelDelModeloProps['onVerRegistrosTarjeta']
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onVerRegistrosTarjeta }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -767,6 +786,11 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
           onBorrarTarjeta={
             onBorrarTarjeta !== undefined
               ? () => onBorrarTarjeta(tarjeta)
+              : undefined
+          }
+          onVerRegistrosTarjeta={
+            onVerRegistrosTarjeta !== undefined
+              ? () => onVerRegistrosTarjeta(tarjeta)
               : undefined
           }
         />
@@ -996,6 +1020,7 @@ export function PanelDelModelo({
   onEtiquetaTerminada,
   onReautenticar,
   onVerRegistros,
+  onVerRegistrosTarjeta,
   onBorradoTerminado,
   onInspeccionar,
   busquedaInicial = '',
@@ -1200,6 +1225,11 @@ export function PanelDelModelo({
                                   id: tarjeta.id,
                                   nombre: tarjeta.name,
                                 })
+                            : undefined
+                        }
+                        onVerRegistrosTarjeta={
+                          onVerRegistrosTarjeta !== undefined
+                            ? () => onVerRegistrosTarjeta(tarjeta)
                             : undefined
                         }
                       />
@@ -1487,6 +1517,7 @@ export function PanelDelModelo({
             ? (tarjeta) => setDialogoEtiqueta({ tipo: 'renombrar', tarjeta })
             : undefined
         }
+        onVerRegistrosTarjeta={onVerRegistrosTarjeta}
         onBorrarTarjeta={
           onBorradoTerminado !== undefined
             ? (tarjeta) =>

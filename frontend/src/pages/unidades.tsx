@@ -85,9 +85,13 @@ export default function Unidades() {
   const [busquedaInicial] = useState(
     () => new URLSearchParams(window.location.search).get('creada') ?? '',
   )
-  // Unidad cuyos logs se están viendo en el visor, si hay alguno abierto. El
-  // nombre de unidad es lo que alimenta el canal SSE (no el de fichero).
-  const [enRegistros, setEnRegistros] = useState<QuadletUnit | null>(null)
+  // Tarjeta cuyos logs se están viendo en el visor, si hay alguno
+  // abierto, y el servicio con el que arranca el filtro si se abrió
+  // desde él. Un solo visor y un solo canal por tarjeta.
+  const [enRegistros, setEnRegistros] = useState<{
+    tarjeta: TarjetaDelModelo
+    servicioInicial: string | null
+  } | null>(null)
   // Unidad que se inspecciona: su definición se lee con el endpoint tipado
   // de solo lectura.
   const [enInspeccion, setEnInspeccion] = useState<QuadletUnit | null>(null)
@@ -249,9 +253,25 @@ export default function Unidades() {
     void queryClient.invalidateQueries({ queryKey: claves.modelo })
   }
 
-  /** Abre el visor de logs de una unidad (nombre de unidad, no de fichero). */
+  /**
+   * Abre el visor de logs de la tarjeta del servicio, filtrado a él.
+   * La tarjeta y el servicio salen del modelo; sin modelo no hay
+   * visor que abrir.
+   */
   const alVerRegistros = (unidad: QuadletUnit) => {
-    setEnRegistros(unidad)
+    const servicio = modelo.data?.services.find(
+      (candidato) => candidato.id === unidad.file_name,
+    )
+    const tarjeta = modelo.data?.cards.find(
+      (candidata) => candidata.id === servicio?.card_id,
+    )
+    if (servicio === undefined || tarjeta === undefined) return
+    setEnRegistros({ tarjeta, servicioInicial: servicio.id })
+  }
+
+  /** Abre el visor de logs de la tarjeta entera, sin filtro. */
+  const alVerRegistrosTarjeta = (tarjeta: TarjetaDelModelo) => {
+    setEnRegistros({ tarjeta, servicioInicial: null })
   }
 
   /**
@@ -314,6 +334,7 @@ export default function Unidades() {
         onEtiquetaTerminada={alTerminarEtiqueta}
         onReautenticar={() => irAReautenticar('/?reautenticado=1')}
         onVerRegistros={alVerRegistros}
+        onVerRegistrosTarjeta={alVerRegistrosTarjeta}
         onBorradoTerminado={alTerminarBorrado}
         onInspeccionar={setEnInspeccion}
       />
@@ -321,7 +342,11 @@ export default function Unidades() {
       {enRegistros !== null && (
         <ModalDeRegistros
           abierto
-          unidad={enRegistros}
+          tarjeta={enRegistros.tarjeta}
+          servicios={(modelo.data?.services ?? []).filter(
+            (servicio) => servicio.card_id === enRegistros.tarjeta.id,
+          )}
+          servicioInicial={enRegistros.servicioInicial}
           onCerrar={() => setEnRegistros(null)}
         />
       )}

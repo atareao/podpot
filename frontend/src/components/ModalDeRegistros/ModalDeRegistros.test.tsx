@@ -1,51 +1,60 @@
-/**
- * Contrato que fijan estos tests para GREEN:
- * - `ModalDeRegistros({ abierto, unidad, onCerrar })`. Con `abierto` y `unidad`
- *   abre `useRegistrosDeUnidad(unidad.file_name)`; al cerrar se da de baja el canal.
- * - Muestra cada línea con su origen (`stdout`/`stderr`), busca con
- *   `aria-label="Buscar en registros"` y autodesplaza solo si el usuario está
- *   pegado al fondo del contenedor `role="log"`.
- * - Un evento `error` del canal se comunica sin tumbar el panel.
- */
-
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { EventSourceFalso } from '../../../tests/eventSourceFalso'
-import { unidad } from '../../../tests/fixtures'
+import { servicioDelModelo, tarjetaDelModelo } from '../../../tests/fixtures'
+import type { LineaDeRegistro } from '../../types/api'
 import { ModalDeRegistros } from './ModalDeRegistros'
 
-const unidadDePrueba = unidad({ name: 'web.service', file_name: 'web.container' })
+/**
+ * Contrato del visor de tarjeta: un solo canal por tarjeta, líneas
+ * con servicio y origen, filtro por servicio, búsqueda sobre lo
+ * cargado, descarga de lo visible, degradado y `LogDriver=` dichos.
+ */
 
-function montar(abierto = true) {
+const tarjeta = tarjetaDelModelo({
+  id: 'label:atareao',
+  name: 'atareao',
+  service_ids: ['web.container', 'db.container'],
+})
+const servicios = [
+  servicioDelModelo({ id: 'web.container', card_id: 'label:atareao', card_name: 'atareao' }),
+  servicioDelModelo({
+    id: 'db.container',
+    card_id: 'label:atareao',
+    card_name: 'atareao',
+    log_driver: 'k8s-file',
+  }),
+]
+
+function linea(
+  sequence: number,
+  service_file: string,
+  texto: string,
+  origin: LineaDeRegistro['origin'] = 'journal',
+): LineaDeRegistro {
+  return {
+    sequence,
+    timestamp_ms: 1_767_139_200_000,
+    service_file,
+    unit: service_file.replace('.container', '.service'),
+    origin,
+    line: texto,
+    truncated: false,
+  }
+}
+
+function montar(servicioInicial: string | null = null) {
   const onCerrar = vi.fn()
   const vista = render(
-    <ModalDeRegistros abierto={abierto} unidad={unidadDePrueba} onCerrar={onCerrar} />,
+    <ModalDeRegistros
+      abierto
+      tarjeta={tarjeta}
+      servicios={servicios}
+      servicioInicial={servicioInicial}
+      onCerrar={onCerrar}
+    />,
   )
-  return { ...vista, onCerrar }
-}
-
-function emitir(fuente: EventSourceFalso, lineas: Array<{ line: string; stream: 'stdout' | 'stderr' }>) {
-  act(() => {
-    for (const linea of lineas) fuente.emitir('log', { data: linea })
-  })
-}
-
-function medirScroll(registro: HTMLElement, distanciaAlFondo: number): void {
-  Object.defineProperty(registro, 'scrollHeight', { value: 1000, configurable: true })
-  Object.defineProperty(registro, 'clientHeight', { value: 100, configurable: true })
-  Object.defineProperty(registro, 'scrollTop', {
-    value: 900 - distanciaAlFondo,
-    configurable: true,
-    writable: true,
-  })
-  fireEvent.scroll(registro)
-}
-
-function doblarScroll(): { desplazar: ReturnType<typeof vi.fn>; restaurar: () => void } {
-  const original = Element.prototype.scrollIntoView
-  const desplazar = vi.fn()
-  Element.prototype.scrollIntoView = desplazar as unknown as Element['scrollIntoView']
-  return { desplazar, restaurar: () => (Element.prototype.scrollIntoView = original) }
+  return { onCerrar, ...vista }
 }
 
 beforeEach(() => {
@@ -53,98 +62,136 @@ beforeEach(() => {
 })
 
 describe('ModalDeRegistros', () => {
-  it('abre el canal de la unidad y muestra las líneas con su origen', async () => {
+  it('abre el canal de la tarjeta y pinta líneas con servicio y origen', async () => {
     montar()
+    expect(
+      await screen.findByText('Registros de la tarjeta atareao'),
+    ).toBeInTheDocument()
     const fuente = EventSourceFalso.instancias.at(-1)!
-    expect(fuente.url).toBe('/api/v1/model/entities/web.container/logs/stream')
-
-    emitir(fuente, [
-      { line: 'servidor listo', stream: 'stdout' },
-      { line: 'fallo de red', stream: 'stderr' },
-    ])
-
-    expect(await screen.findByText(/servidor listo/)).toBeInTheDocument()
-    expect(screen.getByText(/fallo de red/)).toBeInTheDocument()
-    const registro = screen.getByRole('log')
-    expect(registro).toHaveTextContent(/stdout/)
-    expect(registro).toHaveTextContent(/stderr/)
+    expect(fuente.url).toBe('/api/v1/model/cards/label%3Aatareao/logs/stream')
+    act(() => {
+      fuente.emitir('log-state', { data: { state: 'ok' } })
+      fuente.emitir('log', { data: linea(1, 'web.container', 'arranca web') })
+      fuente.emitir('log', { data: linea(2, 'db.container', 'arranca db') })
+      fuente.emitir('log', { data: linea(3, 'web.container', 'Pulling image', 'action') })
+    })
+    const registro = await screen.findByRole('log', {
+      name: 'Registros de la tarjeta atareao',
+    })
+    expect(await within(registro).findByText('arranca web')).toBeInTheDocument()
+    expect(within(registro).getByText('arranca db')).toBeInTheDocument()
+    expect(within(registro).getByText('Pulling image')).toBeInTheDocument()
+    expect(within(registro).getByText('acción · web.container')).toBeInTheDocument()
   })
 
-  it('añade líneas nuevas mientras está abierto', async () => {
-    montar()
-    const fuente = EventSourceFalso.instancias.at(-1)!
-    emitir(fuente, [{ line: 'primera', stream: 'stdout' }])
-    expect(await screen.findByText(/primera/)).toBeInTheDocument()
-
-    emitir(fuente, [{ line: 'segunda', stream: 'stdout' }])
-    expect(await screen.findByText(/segunda/)).toBeInTheDocument()
-    expect(screen.getByText(/primera/)).toBeInTheDocument()
-  })
-
-  it('busca líneas por texto', async () => {
+  it('filtra por servicio y busca sobre lo cargado', async () => {
     const usuario = userEvent.setup()
     montar()
     const fuente = EventSourceFalso.instancias.at(-1)!
-    emitir(fuente, [
-      { line: 'conexion aceptada', stream: 'stdout' },
-      { line: 'sin disco', stream: 'stderr' },
-    ])
-    expect(await screen.findByText(/conexion aceptada/)).toBeInTheDocument()
+    act(() => {
+      fuente.emitir('log', { data: linea(1, 'web.container', 'arranca web') })
+      fuente.emitir('log', { data: linea(2, 'db.container', 'arranca db') })
+    })
+    const registro = await screen.findByRole('log', {
+      name: 'Registros de la tarjeta atareao',
+    })
+    expect(await within(registro).findByText('arranca db')).toBeInTheDocument()
 
-    await usuario.type(screen.getByRole('textbox', { name: 'Buscar en registros' }), 'disco')
-
-    expect(screen.getByText(/sin disco/)).toBeInTheDocument()
-    expect(screen.queryByText(/conexion aceptada/)).not.toBeInTheDocument()
-  })
-
-  it('autodesplaza al llegar líneas solo si el usuario está al fondo', async () => {
-    const { desplazar, restaurar } = doblarScroll()
-    try {
-      montar()
-      const fuente = EventSourceFalso.instancias.at(-1)!
-      emitir(fuente, [{ line: 'inicio', stream: 'stdout' }])
-      const registro = await screen.findByRole('log')
-      desplazar.mockClear()
-
-      medirScroll(registro, 0)
-      emitir(fuente, [{ line: 'al fondo', stream: 'stdout' }])
-      await waitFor(() => expect(desplazar).toHaveBeenCalled())
-
-      desplazar.mockClear()
-      medirScroll(registro, 100)
-      emitir(fuente, [{ line: 'leyendo arriba', stream: 'stdout' }])
-      await screen.findByText(/leyendo arriba/)
-      expect(desplazar).not.toHaveBeenCalled()
-    } finally {
-      restaurar()
-    }
-  })
-
-  it('no abre el canal si el modal está cerrado y se da de baja al cerrarlo', async () => {
-    const vista = montar(false)
-    expect(EventSourceFalso.instancias).toHaveLength(0)
-
-    vista.rerender(
-      <ModalDeRegistros abierto unidad={unidadDePrueba} onCerrar={vista.onCerrar} />,
+    await usuario.selectOptions(
+      screen.getByLabelText('Filtrar por servicio'),
+      'web.container',
     )
-    expect(EventSourceFalso.instancias).toHaveLength(1)
-    const fuente = EventSourceFalso.instancias[0]!
+    expect(within(registro).getByText('arranca web')).toBeInTheDocument()
+    expect(within(registro).queryByText('arranca db')).not.toBeInTheDocument()
 
-    vista.rerender(
-      <ModalDeRegistros abierto={false} unidad={unidadDePrueba} onCerrar={vista.onCerrar} />,
+    await usuario.selectOptions(screen.getByLabelText('Filtrar por servicio'), '')
+    await usuario.type(screen.getByLabelText('Buscar en registros'), 'db')
+    expect(within(registro).queryByText('arranca web')).not.toBeInTheDocument()
+    expect(within(registro).getByText('arranca db')).toBeInTheDocument()
+  })
+
+  it('abierto desde un servicio arranca filtrado a él', async () => {
+    montar('db.container')
+    const fuente = EventSourceFalso.instancias.at(-1)!
+    act(() => {
+      fuente.emitir('log', { data: linea(1, 'web.container', 'arranca web') })
+      fuente.emitir('log', { data: linea(2, 'db.container', 'arranca db') })
+    })
+    const registro = await screen.findByRole('log', {
+      name: 'Registros de la tarjeta atareao',
+    })
+    expect(await within(registro).findByText('arranca db')).toBeInTheDocument()
+    expect(within(registro).queryByText('arranca web')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Filtrar por servicio')).toHaveValue('db.container')
+  })
+
+  it('enseña el degradado con el montaje y la marca de LogDriver', async () => {
+    montar()
+    const fuente = EventSourceFalso.instancias.at(-1)!
+    act(() => {
+      fuente.emitir('log-state', {
+        data: {
+          state: 'degraded',
+          reason: 'no se encontró ningún directorio de journal',
+          missing_mount: 'Volume=/run/log/journal:/run/log/journal:ro',
+        },
+      })
+    })
+    expect(
+      await screen.findByText('no se encontró ningún directorio de journal'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Volume=/run/log/journal:/run/log/journal:ro'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/db\.container \(LogDriver=k8s-file\)/),
+    ).toBeInTheDocument()
+  })
+
+  it('descarga lo visible generado en el cliente', async () => {
+    const usuario = userEvent.setup()
+    const crearUrl = vi.fn(() => 'blob:registros')
+    const revocarUrl = vi.fn()
+    vi.stubGlobal('URL', { ...URL, createObjectURL: crearUrl, revokeObjectURL: revocarUrl })
+    const clic = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined)
+    montar()
+    const fuente = EventSourceFalso.instancias.at(-1)!
+    act(() => {
+      fuente.emitir('log', { data: linea(1, 'web.container', 'arranca web') })
+    })
+    expect(await screen.findByText('arranca web')).toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: 'Descargar lo visible' }))
+    expect(crearUrl).toHaveBeenCalledTimes(1)
+    expect(clic).toHaveBeenCalledTimes(1)
+    clic.mockRestore()
+    vi.unstubAllGlobals()
+  })
+
+  it('cerrado no abre canal y al cerrar se da de baja', async () => {
+    const { rerender } = render(
+      <ModalDeRegistros
+        abierto={false}
+        tarjeta={tarjeta}
+        servicios={servicios}
+        onCerrar={vi.fn()}
+      />,
+    )
+    expect(EventSourceFalso.instancias).toHaveLength(0)
+    rerender(
+      <ModalDeRegistros abierto tarjeta={tarjeta} servicios={servicios} onCerrar={vi.fn()} />,
+    )
+    const fuente = EventSourceFalso.instancias.at(-1)!
+    expect(fuente.cerrado).toBe(false)
+    rerender(
+      <ModalDeRegistros
+        abierto={false}
+        tarjeta={tarjeta}
+        servicios={servicios}
+        onCerrar={vi.fn()}
+      />,
     )
     expect(fuente.cerrado).toBe(true)
-  })
-
-  it('muestra el error del canal sin afectar al resto del panel', async () => {
-    const vista = montar()
-    const fuente = EventSourceFalso.instancias.at(-1)!
-
-    act(() => {
-      fuente.emitir('error', new Event('error'))
-    })
-
-    expect(await screen.findByText(/no se pudieron leer los registros/i)).toBeInTheDocument()
-    expect(vista.onCerrar).not.toHaveBeenCalled()
   })
 })

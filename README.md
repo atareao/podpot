@@ -63,11 +63,15 @@ What podpot is today:
   file by default, and the real object needs a separate unchecked
   box —a real volume also needs its exact name typed—. The phase 0 lock stays
   intact: allowlist, 7-day session, CSRF header, allowed hosts and
-  step-up reauthentication. Logs come from the Podman API, by file
-  name, and live state over SSE.
+  step-up reauthentication. Logs come from journald per card —one
+  shared reader, ring buffer, resume without duplicates, filter,
+  search and download in the viewer; without the journal mounted
+  they open degraded and say the exact mount that is missing, with
+  no fallback to the Podman API—, and live state over SSE. See
+  [`docs/logs-journald.md`](docs/logs-journald.md) (Spanish).
 
-What podpot is **not** yet, each with its phase: Down, Build or
-Update per card and journald logs (phase 3), usage graphs,
+What podpot is **not** yet, each with its phase: action jobs, Down,
+Build or Update per card (rest of phase 3), usage graphs,
 terminal and reference-safe cleanup —externals have no exit until
 then— (phase 4), governed native auto-update and settings
 (`AutoUpdate=` is shown, not governed) (phase 5), and the full

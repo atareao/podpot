@@ -56,10 +56,16 @@ RUN find backend/src -type f -exec touch {} + \
 # ── Etapa 3: runtime mínimo ────────────────────────────────────────────────
 FROM debian:bookworm-slim AS runtime
 
-# Solo lo que el HEALTHCHECK necesita (curl + CA raíz). Se instala en BUILD,
-# NUNCA en runtime: es la regla «imagen autocontenida» del spec.
+# Solo lo que hace falta: el HEALTHCHECK (curl + CA raíz) y el lector
+# de journald. `journalctl` vive en el paquete `systemd` de Debian
+# —no hay paquete suelto— y con su librería privada instalada suma
+# unos 15 MB en bookworm amd64 (systemd 9,7 MB + libsystemd-shared
+# 5,4 MB, medido en packages.debian.org): es el precio dicho de leer
+# el journal sin montar el binario del anfitrión ni enlazar
+# libsystemd. Se instala en BUILD, NUNCA en runtime: es la regla
+# «imagen autocontenida» del spec.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && apt-get install -y --no-install-recommends curl ca-certificates systemd \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

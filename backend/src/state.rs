@@ -17,7 +17,7 @@ use crate::auth::AuthState;
 use crate::config::Config;
 use crate::editor::generador::ValidadorQuadlet;
 use crate::podman::{BorradorPodman, FuenteInventario};
-use crate::registros::FuenteDeRegistros;
+use crate::registros::HubDeRegistros;
 use crate::systemd::{ProgresoDeTrabajos, SystemdClient};
 
 /// Cuántos avisos caben en el canal del modelo antes de perder el más viejo.
@@ -46,13 +46,12 @@ pub struct AppState {
     /// implementación real o el doble entran por aquí. Es un **trazo del mismo
     /// objeto** que `systemd`: en el cliente real los dos son el mismo `DbusSystemdClient`.
     pub trabajos: Arc<dyn ProgresoDeTrabajos>,
-    /// La fuente de los registros del contenedor de una quadlet.
+    /// El hub de logs por tarjeta sobre journald.
     ///
-    /// Va detrás de un `Arc<dyn …>` por la misma razón que el cliente de systemd:
-    /// las pruebas no pueden depender de que haya un Podman con su socket en pie,
-    /// así que la capa API sólo conoce el puerto —[`FuenteDeRegistros`]— y la
-    /// implementación real o el doble entran por aquí.
-    pub registros: Arc<dyn FuenteDeRegistros>,
+    /// Concreto y compartido: un lector por tarjeta, anillo acotado y
+    /// apagado sin suscriptores viven en él; la fuente de journal
+    /// —real o doble— entra al construirlo.
+    pub registros: Arc<HubDeRegistros>,
     /// El inventario de Podman: la capa de realidad del modelo.
     ///
     /// Detrás de un `Arc<dyn …>` como los registros: en producción el
@@ -118,7 +117,7 @@ impl AppState {
         config: Config,
         systemd: Arc<dyn SystemdClient>,
         trabajos: Arc<dyn ProgresoDeTrabajos>,
-        registros: Arc<dyn FuenteDeRegistros>,
+        registros: Arc<HubDeRegistros>,
         inventario: Arc<dyn FuenteInventario>,
         borrado_podman: Arc<dyn BorradorPodman>,
         generador: Arc<dyn ValidadorQuadlet>,

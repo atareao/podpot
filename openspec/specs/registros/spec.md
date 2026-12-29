@@ -1,68 +1,97 @@
 # registros Specification
 
 ## Purpose
-El canal que lleva al panel los logs del contenedor de una quadlet, leídos de la API de Podman por su socket y servidos por SSE.
+El canal que lleva al panel los logs de una tarjeta, leídos de journald por unidad con la CLI canónica, mezclados con la salida de acciones y servidos por SSE.
 
 ## Requirements
 
 ### Requirement: Canal SSE de logs de una quadlet
 
-El servidor SHALL exponer `GET /api/v1/model/entities/{file}/logs/stream` como un flujo `text/event-stream`, donde `{file}` es el nombre de archivo del servicio descubierto. Al establecer la conexión SHALL enviar primero las últimas líneas del contenedor (cola configurable) y después, mientras la conexión siga abierta, cada nueva línea según se produzca. Cada línea SHALL emitirse como un evento `log` cuyo contenido SHALL indicar la línea y su origen (salida estándar o error estándar). El flujo SHALL indicar un `retry` y SHALL enviar latidos; SHALL emitir un evento terminal cuando el stream de logs termine; y SHALL cerrarse cuando el servidor se apague. Un archivo que no sea un servicio descubierto SHALL contestarse `404` con código `unit_not_found` sin abrir el flujo.
+El servidor SHALL exponer `GET /api/v1/model/cards/{id}/logs/stream` como un flujo `text/event-stream`, donde `{id}` es la identidad de tarjeta que publica el modelo. Al establecer la conexión SHALL enviar el estado del journal y la cola inicial de las unidades de los servicios de la tarjeta —las últimas 200 líneas— y después, mientras la conexión siga abierta, cada línea nueva según se produzca. Cada línea SHALL emitirse como un evento `log` con su secuencia como `id` y contenido con hora, archivo del servicio si casa, unidad, origen —journal o acción—, prioridad si viene, texto y marca de recorte. El flujo SHALL indicar un `retry`, SHALL enviar latidos y SHALL cerrarse cuando el servidor se apague. Reconectar con `Last-Event-ID` SHALL repetir solo lo posterior a esa secuencia si sigue en el anillo; si ya no está, SHALL enviar un evento de reinicio y la cola fresca entera, sin duplicar de forma visible ni disimular el hueco. Una identidad que no sea una tarjeta del modelo SHALL contestarse `404` con código `unit_not_found` sin abrir el flujo. La ruta por entidad SHALL dejar de existir.
 
 #### Scenario: Cola inicial al conectar
 
-- **WHEN** un cliente abre el canal de logs de un servicio con contenedor
-- **THEN** SHALL recibir primero las últimas líneas del contenedor sin esperar a que se produzcan otras nuevas
+- **WHEN** un cliente abre el canal de logs de una tarjeta
+- **THEN** SHALL recibir primero el estado del journal y las últimas líneas de las unidades de sus servicios sin esperar a que se produzcan otras nuevas
 
 #### Scenario: Líneas nuevas según se producen
 
-- **WHEN** el contenedor escribe una nueva línea estando la conexión abierta
-- **THEN** SHALL emitirse un evento `log` con esa línea y su origen
+- **WHEN** una unidad de la tarjeta escribe una nueva línea estando la conexión abierta
+- **THEN** SHALL emitirse un evento `log` con esa línea, su servicio y su origen
 
-#### Scenario: Fin del stream
+#### Scenario: Reanudación sin duplicar
 
-- **WHEN** el contenedor deja de producir y el stream de logs termina
-- **THEN** SHALL emitirse un evento terminal y el flujo SHALL finalizar de forma ordenada
+- **WHEN** el cliente reconecta con `Last-Event-ID` de la última secuencia recibida y sigue en el anillo
+- **THEN** SHALL recibir solo las líneas posteriores, sin repetir las ya vistas
+
+#### Scenario: Reinicio dicho
+
+- **WHEN** el cliente reconecta con una secuencia que ya no está en el anillo
+- **THEN** SHALL recibir un evento de reinicio y después la cola fresca entera
 
 #### Scenario: Cierre con el servidor
 
 - **WHEN** el servidor se apaga con un visor de logs abierto
 - **THEN** el flujo SHALL cerrarse sin bloquear el apagado ordenado
 
-#### Scenario: Archivo sin logs
+#### Scenario: Tarjeta desconocida
 
-- **WHEN** se piden los logs de un recurso o de un archivo fuera de la raíz
+- **WHEN** se piden los logs de una identidad que no es una tarjeta del modelo
 - **THEN** SHALL responder `404` con código `unit_not_found` sin abrir el flujo
-
-### Requirement: Fuente de logs por la API de Podman
-
-Los logs SHALL leerse de la API de Podman a través de su socket, sin invocar binarios externos, hasta que la fase 3 los mueva a journald. El contenedor del servicio SHALL localizarse por la etiqueta que systemd pone a los contenedores que gestiona, a partir de la unidad esperada que el modelo resuelve para el archivo. Si no hay contenedor para el servicio, la petición SHALL fallar de forma explícita sin abrir el flujo. La lectura SHALL seguir el stream cuando el contenedor aún produce y SHALL terminar cuando la unidad no sigue produciendo.
-
-#### Scenario: Contenedor localizado por etiqueta
-
-- **WHEN** se piden los logs de un servicio cuyo contenedor lleva la etiqueta de systemd
-- **THEN** SHALL leerse el stream de ese contenedor
-
-#### Scenario: Servicio sin contenedor
-
-- **WHEN** se piden los logs de un servicio que no tiene contenedor
-- **THEN** la petición SHALL fallar con un error explícito y NO SHALL abrir el flujo de eventos
-
-#### Scenario: Contenedor sin TTY
-
-- **WHEN** el contenedor no usa TTY
-- **THEN** el stream SHALL demultiplexarse en líneas, cada una con su origen
-
-#### Scenario: Contenedor con TTY
-
-- **WHEN** el contenedor usa TTY
-- **THEN** el stream SHALL leerse como líneas de texto sin marcos
 
 ### Requirement: Puerto de registros con doble de pruebas
 
-La capa SHALL exponer un puerto de registros que entregue líneas del contenedor, de modo que el canal SSE no dependa de la API de Podman. El doble de pruebas SHALL poder entregar líneas sin socket real.
+La capa SHALL exponer un puerto de journald que entregue líneas de journal y estado degradado para un conjunto de unidades, de modo que el hub y el canal SSE no dependan del binario real. El doble de pruebas SHALL poder entregar líneas fabricadas, declararse degradado y contar lectores abiertos y cerrados sin journal real.
 
 #### Scenario: El doble entrega líneas
 
-- **WHEN** una prueba usa el doble de registros y este entrega líneas
-- **THEN** el canal SSE SHALL emitirlas como eventos `log`, sin necesidad de un socket de Podman real
+- **WHEN** una prueba usa el doble de journald y este entrega líneas
+- **THEN** el canal SSE SHALL emitirlas como eventos `log`, sin necesidad de un journal real
+
+#### Scenario: El doble se declara degradado
+
+- **WHEN** una prueba usa el doble en modo degradado
+- **THEN** el flujo SHALL abrirse con el estado degradado, su motivo y el montaje que falta
+
+### Requirement: Fuente de logs de journald por CLI canónica
+
+Los logs SHALL leerse de journald por unidad systemd con `journalctl --output=json --follow`, argumentos separados y sin shell, filtrando por las unidades esperadas de los servicios de la tarjeta y con cursor para reanudar el lector sin duplicar. El binario y los directorios de journal SHALL salir de la configuración. Si el binario no existe, ningún directorio configurado existe o el lector sale con error, el flujo SHALL abrirse degradado con motivo y montaje exacto que falta, sin volver a la fuente Podman y sin relanzar el lector en bucle. Un servicio con `LogDriver=` no journald SHALL enseñarse como discrepancia y su salida de aplicación NO SHALL fingirse desde otra fuente.
+
+#### Scenario: Journal alcanzable
+
+- **WHEN** se abre el flujo de una tarjeta con el journal montado
+- **THEN** las líneas SHALL salir de journald por las unidades de sus servicios, con su hora y su prioridad si viene
+
+#### Scenario: Sin journal alcanzable
+
+- **WHEN** ningún directorio de journal existe o el binario no se puede lanzar
+- **THEN** el flujo SHALL abrirse degradado diciendo el motivo y el montaje exacto, y el resto del panel SHALL seguir habitable
+
+#### Scenario: LogDriver no journald
+
+- **WHEN** un servicio de la tarjeta declara `LogDriver=k8s-file` o `none`
+- **THEN** el visor SHALL enseñar su discrepancia y NO SHALL fingir su salida de aplicación
+
+### Requirement: Hub de logs por tarjeta
+
+Un lector SHALL compartirse por tarjeta entre sus suscriptores, con anillo acotado a 2.000 líneas y 8 MiB —lo que antes se alcance— y línea individual recortada a 8 KiB enseñando el recorte. Sin suscriptores durante 30 segundos el lector SHALL apagarse y el anillo soltarse; al volver SHALL servirse cola inicial fresca con reinicio dicho. Las líneas de acción SHALL entrar en el mismo anillo con origen de acción distinguible, sin fingirse del journal ni escribirse en él. Ninguna línea de logs SHALL ir al registro de acciones ni a errores genéricos.
+
+#### Scenario: Lector compartido
+
+- **WHEN** dos clientes abren el flujo de la misma tarjeta
+- **THEN** SHALL existir un solo lector y ambos SHALL recibir la cola y el vivo
+
+#### Scenario: Lectores dormidos
+
+- **WHEN** el último suscriptor se va y pasa la gracia
+- **THEN** el lector SHALL apagarse y el anillo SHALL soltarse
+
+#### Scenario: Anillo acotado
+
+- **WHEN** entran más líneas o bytes de los que caben en el anillo
+- **THEN** las más antiguas SHALL salir y el anillo SHALL quedar dentro de su tope
+
+#### Scenario: Línea de acción distinguible
+
+- **WHEN** una acción publica su salida en el hub de su tarjeta
+- **THEN** la línea SHALL llegar con origen de acción, distinguible de las del journal

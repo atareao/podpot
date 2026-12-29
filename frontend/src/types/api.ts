@@ -107,21 +107,43 @@ export type AccionDeUnidad = 'start' | 'stop' | 'restart'
 
 // ─── Registros (logs) ────────────────────────────────────────────────────────
 
-/** Origen de una línea de registro: salida estándar o error estándar. */
-export type OrigenDeRegistro = 'stdout' | 'stderr'
+/** Origen de una línea de registro: journal de la unidad o acción. */
+export type OrigenDeRegistro = 'journal' | 'action'
 
 /**
- * Una línea de registro del contenedor de una quadlet.
+ * Una línea de registro de una tarjeta.
  *
  * Es el `data` del evento `log` del canal
- * `GET /api/v1/model/entities/{file}/logs/stream`: cada evento llega envuelto como
- * `{data: {line, stream}}`, así que esto es lo que devuelve `desenvolver`.
+ * `GET /api/v1/model/cards/{id}/logs/stream`: cada evento llega
+ * envuelto como `{data: {...}}` y su `id` SSE es la secuencia.
  */
 export interface LineaDeRegistro {
-  /** La línea, sin el salto final. */
+  /** Secuencia creciente del hub; llave de la reanudación. */
+  sequence: number
+  /** Hora en milisegundos desde la época, si la fuente la da. */
+  timestamp_ms?: number
+  /** Archivo del servicio, si su unidad casa con uno de la tarjeta. */
+  service_file?: string
+  /** Unidad de la que salió, si se conoce. */
+  unit?: string
+  /** Journal o acción, distinguibles siempre. */
+  origin: OrigenDeRegistro
+  /** Prioridad de journald (0 emergente … 7 depuración), si viene. */
+  priority?: number
+  /** La línea, sin el salto final y recortada al tope si pasó. */
   line: string
-  /** De qué salida procede. */
-  stream: OrigenDeRegistro
+  /** Si la línea llegó más larga que el tope y se recortó. */
+  truncated: boolean
+}
+
+/**
+ * El estado del journal de una tarjeta: el `data` del evento
+ * `log-state`. Degradado lleva motivo y montaje exacto que falta.
+ */
+export interface EstadoDeJournal {
+  state: 'ok' | 'degraded'
+  reason?: string
+  missing_mount?: string
 }
 
 // ─── Progreso de trabajos (jobs) ─────────────────────────────────────────────

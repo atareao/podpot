@@ -1,281 +1,769 @@
-//! Los registros del contenedor de una quadlet.
+//! Los logs de una tarjeta: journald por unidad, mezclados con la
+//! salida de acciones, en un solo flujo.
 //!
-//! Una quadlet **es** una unidad de systemd, pero sus logs no están en el journal
-//! del usuario: están en el contenedor que Podman arrancó. La vía alineada con la
-//! política del proyecto —hablar, no invocar binarios— es la **API de Podman por
-//! su socket unix**, que ya es accesible desde el contenedor de podpot bajo
-//! `/run/user/<uid>`.
+//! La fuente es journald, leído con la CLI canónica
+//! (`journalctl --output=json --follow`) detrás del puerto
+//! [`FuenteJournal`]: sin enlazar `libsystemd`, sin shell y sin
+//! vuelta a la API de Podman si el journal no se alcanza —eso se
+//! enseña degradado y dicho, con el montaje que falta—. Un
+//! [`HubDeRegistros`] comparte un lector por tarjeta entre sus
+//! suscriptores, guarda un anillo acotado para la cola y la
+//! reanudación sin duplicar, y apaga el lector cuando nadie mira.
 //!
-//! El módulo se parte en tres piezas con una responsabilidad cada una:
-//!
-//! * [`demux`] — el formato del stream de Podman, como pieza pura y probada con
-//!   bytes fabricados: los marcos, las líneas partidas y el caso con TTY.
-//! * [`podman`] — el cliente por socket: localizar el contenedor de la unidad por
-//!   su etiqueta, mirar si usa TTY y seguir sus logs.
-//! * el puerto [`FuenteDeRegistros`] — lo único que la capa API conoce, para que
-//!   el canal SSE no dependa de que haya un socket ni un Podman en pie.
-//!
-//! El **mapeo unidad → contenedor** va por la etiqueta que systemd pone a los
-//! contenedores que gestiona (`PODMAN_SYSTEMD_UNIT=<unidad>.service`), y no por
-//! el nombre del fichero: la etiqueta es la fuente de verdad, y así no hay que
-//! leer `ContainerName=` de la quadlet.
+//! Las líneas de acción entran en el mismo anillo con origen
+//! propio, sin fingir que son del journal ni escribirse en él.
+//! Quien las produce son los trabajos de acción; el hub ya sabe
+//! recibirlas.
 
-pub mod demux;
-pub mod podman;
-
-/// El doble de pruebas de la fuente de registros.
-///
-/// Sólo existe en las pruebas: a diferencia del doble de systemd —que también es
-/// un modo de desarrollo para arrancar podpot sin bus—, aquí no hay nada que
-/// fingir en producción, porque un registro inventado no sirve para diagnosticar
-/// nada. En desarrollo se usa el socket de verdad o no se usan los logs.
-#[cfg(test)]
 pub mod fake;
+pub mod journal;
 
-use std::fmt;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex, Weak};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
-use thiserror::Error;
+use serde::Serialize;
 use tokio::sync::mpsc;
 
-use crate::systemd::UnitName;
-
-pub use demux::{Demux, DemuxError, LineaDeRegistro, Origen};
-
-/// Cuántas líneas caben en el canal antes de aplicar contrapresión.
-///
-/// No es un número pequeño porque una ráfaga —el arranque de un contenedor
-/// verboso— no puede llenarlo antes de que el flujo SSE tenga ocasión de drenar;
-/// y no es enorme porque el canal es la frontera donde se para al productor si el
-/// consumidor se atasca. Lleno, el que lee espera: es contrapresión, no pérdida.
-pub const CAPACIDAD_DE_REGISTROS: usize = 256;
-
-/// Cuántas líneas de cola se piden al abrir el canal.
-///
-/// Es la «cola inicial» del contrato: quien abre el visor tiene que ver contexto
-/// sin esperar a que el contenedor escriba. Doscientas líneas llenan una pantalla
-/// y algo más sin convertir el primer evento en un volcado.
+/// La cola inicial que se pide a journald al arrancar un lector.
 pub const COLA_INICIAL: usize = 200;
+/// El anillo por tarjeta: líneas que caben.
+pub const ANILLO_LINEAS: usize = 2_000;
+/// El anillo por tarjeta: bytes que caben, lo que antes se alcance.
+pub const ANILLO_BYTES: usize = 8 * 1024 * 1024;
+/// La línea individual más larga que se guarda; el resto se recorta
+/// y el recorte se enseña.
+pub const TOPE_DE_LINEA: usize = 8 * 1024;
+/// La gracia sin suscriptores antes de apagar el lector y soltar el
+/// anillo.
+pub const GRACIA_SIN_SUSCRIPTORES: Duration = Duration::from_secs(30);
+/// La capacidad del canal de cada suscriptor. Si se llena, ese
+/// suscriptor se cierra y reconecta reanudando por secuencia.
+pub const CAPACIDAD_DE_SUSCRIPTOR: usize = 512;
 
-/// Por qué no se pueden leer los registros de una unidad.
-///
-/// Cada variante distingue un desenlace distinto porque la traducción a HTTP no
-/// es la misma: una unidad sin contenedor es un `404`, un Podman que no contesta
-/// un `503` y una respuesta que no se puede usar un `502`. El `Display` —que sí
-/// puede nombrar la causa, porque acaba en el registro— no se publica nunca al
-/// cliente: `src/error.rs` construye su propio mensaje para cada variante.
-#[derive(Debug, Error)]
-pub enum RegistrosError {
-    /// La unidad no tiene contenedor del que leer.
-    ///
-    /// Es el caso de un `.volume`, un `.network` o una unidad que no es una
-    /// quadlet de contenedor: la etiqueta no aparece en ningún contenedor. No es
-    /// un `5xx` —no ha fallado nada— sino un recurso que no está.
-    #[error("la unidad `{unidad}` no tiene contenedor del que leer registros")]
-    SinContenedor {
-        /// El nombre de la unidad.
-        unidad: String,
-    },
-
-    /// No se pudo hablar con el socket de la API de Podman.
-    ///
-    /// La causa va detrás de un `Box<dyn Error>` para que el doble de pruebas
-    /// pueda construirla sin un socket de verdad; su texto —una ruta, el `Display`
-    /// de hyper— **no** sale al cliente.
-    #[error("no se pudo hablar con la API de Podman por `{socket}`: {causa}")]
-    Socket {
-        /// La ruta del socket con el que se intentó hablar.
-        socket: String,
-        /// La causa, tal y como la informó la biblioteca.
-        #[source]
-        causa: Box<dyn std::error::Error + Send + Sync>,
-    },
-
-    /// La API de Podman contestó algo que no se puede usar.
-    ///
-    /// No es un fallo de transporte —la petición llegó y hubo respuesta—, sino
-    /// una respuesta inesperada: un estado que no es `200` o un documento que no
-    /// se puede leer. La culpa es del otro lado, y de ahí el `502`.
-    #[error("la API de Podman contestó algo que no se puede usar: {causa}")]
-    Podman {
-        /// La causa, tal y como la informó la biblioteca.
-        #[source]
-        causa: Box<dyn std::error::Error + Send + Sync>,
-    },
+/// Una unidad de servicio de la tarjeta, tal y como el modelo la
+/// resuelve: archivo y unidad esperada.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UnidadDeTarjeta {
+    /// El nombre de archivo del servicio (`web.container`).
+    pub file: String,
+    /// La unidad systemd esperada (`web.service`).
+    pub unit: String,
 }
 
-/// El contrato de la fuente de registros.
+/// De dónde sale una línea del flujo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OrigenDeLinea {
+    /// Del journal de la unidad.
+    Journal,
+    /// De la salida de una acción de podpot sobre la tarjeta.
+    Action,
+}
+
+/// Una línea del flujo de una tarjeta, tal y como viaja al panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LineaDeRegistro {
+    /// La secuencia creciente del hub; viaja también como `id` del
+    /// evento SSE y es la llave de la reanudación.
+    pub sequence: u64,
+    /// La hora en milisegundos desde la época, si la fuente la da.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timestamp_ms: Option<i64>,
+    /// El archivo del servicio, si su unidad casa con uno de la
+    /// tarjeta.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_file: Option<String>,
+    /// La unidad de la que salió, si se conoce.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    /// Journal o acción, distinguibles siempre.
+    pub origin: OrigenDeLinea,
+    /// La prioridad de journald (0 emergente … 7 depuración).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<u8>,
+    /// El texto de la línea, recortado al tope si pasó.
+    pub line: String,
+    /// Si el texto llegó más largo que el tope y se recortó.
+    pub truncated: bool,
+    /// El cursor de journald, solo para deduplicar al reanudar el
+    /// lector. Nunca viaja al cliente.
+    #[serde(skip)]
+    pub cursor: Option<String>,
+}
+
+impl LineaDeRegistro {
+    fn peso(&self) -> usize {
+        self.line.len() + 128
+    }
+}
+
+/// El estado del journal de una tarjeta, tal y como viaja al panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EstadoDeJournal {
+    /// `ok` si el lector lee journald; `degraded` si no se alcanza.
+    pub state: String,
+    /// El motivo en lenguaje llano, si está degradado.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// El montaje exacto que falta, si falta uno.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_mount: Option<String>,
+}
+
+impl EstadoDeJournal {
+    /// El journal se lee.
+    pub fn ok() -> Self {
+        Self {
+            state: "ok".to_owned(),
+            reason: None,
+            missing_mount: None,
+        }
+    }
+
+    /// El journal no se alcanza, con motivo y montaje que falta.
+    pub fn degradado(reason: impl Into<String>, missing_mount: Option<String>) -> Self {
+        Self {
+            state: "degraded".to_owned(),
+            reason: Some(reason.into()),
+            missing_mount,
+        }
+    }
+
+    /// ¿Está degradado?
+    pub fn degradado_es(&self) -> bool {
+        self.state == "degraded"
+    }
+}
+
+/// Lo que el hub entrega a cada suscriptor del flujo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventoDeRegistros {
+    /// Una línea, de la cola o del vivo.
+    Linea(LineaDeRegistro),
+    /// El estado del journal, al conectar y cuando cambia.
+    Estado(EstadoDeJournal),
+    /// Lo que sigue es la cola fresca entera: lo acumulado ya no
+    /// enlaza sin hueco y hay que vaciarlo antes de pintar.
+    Reinicio,
+}
+
+/// Una línea cruda del journal, antes de entrar en el anillo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineaCruda {
+    /// El cursor de journald, para deduplicar y reanudar.
+    pub cursor: Option<String>,
+    /// La hora en milisegundos desde la época, si viene legible.
+    pub timestamp_ms: Option<i64>,
+    /// La unidad de la que salió, si el journal la nombra.
+    pub unit: Option<String>,
+    /// La prioridad de journald, si viene.
+    pub priority: Option<u8>,
+    /// El texto, ya recortado al tope por la fuente.
+    pub line: String,
+    /// Si el texto se recortó al tope.
+    pub truncated: bool,
+}
+
+impl LineaCruda {
+    /// Una línea cruda mínima, para el doble y las pruebas.
+    pub fn nueva(unit: impl Into<String>, line: impl Into<String>) -> Self {
+        Self {
+            cursor: None,
+            timestamp_ms: None,
+            unit: Some(unit.into()),
+            priority: None,
+            line: line.into(),
+            truncated: false,
+        }
+    }
+
+    /// La misma línea con cursor de journald.
+    pub fn con_cursor(mut self, cursor: impl Into<String>) -> Self {
+        self.cursor = Some(cursor.into());
+        self
+    }
+}
+
+/// Lo que un lector de journal entrega al hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EventoDeLector {
+    /// Una línea del journal.
+    Linea(LineaCruda),
+    /// El journal no se alcanza: motivo y montaje que falta. El
+    /// lector se da por terminado; no se relanza en bucle.
+    Degradado {
+        /// El motivo en lenguaje llano.
+        reason: String,
+        /// El montaje exacto que falta, si falta uno.
+        missing_mount: Option<String>,
+    },
+    /// El lector terminó sin más que decir.
+    Fin,
+}
+
+/// El puerto de journald: seguir las unidades de una tarjeta.
 ///
-/// Es un trait y no un tipo concreto por la misma razón que `SystemdClient`: las
-/// pruebas no pueden depender de que la máquina que compila tenga un Podman con
-/// el socket en pie. La capa API sólo conoce este puerto —no hyper, ni el
-/// formato de los marcos—, así que el canal SSE se prueba entero sin socket.
-///
-/// Devuelve un **canal** y no un `Stream` porque lo que el flujo necesita es
-/// contrapresión de verdad: si el cliente SSE no drena —un navegador en una
-/// pestaña dormida—, el que lee del socket deja de leer y Podman deja de escribir,
-/// en vez de acumular en memoria.
+/// La implementación real lanza `journalctl` sin shell; el doble
+/// entrega líneas fabricadas. Al soltarse el receptor —apagado tras
+/// la gracia—, la implementación real mata su proceso hijo.
 #[async_trait]
-pub trait FuenteDeRegistros: Send + Sync + fmt::Debug {
-    /// Empieza a seguir los registros del contenedor de una unidad.
-    ///
-    /// Devuelve el extremo de lectura del canal, que ya trae la **cola inicial**
-    /// —las últimas `cola` líneas— y después cada línea nueva según se produce.
-    /// Cuando el stream de Podman termina, el canal se cierra y el receptor
-    /// devuelve `None`.
-    ///
-    /// Falla **antes** de devolver nada cuando la unidad no tiene contenedor o
-    /// Podman no contesta: así quien abre el canal SSE puede contestar el error
-    /// antes de haber anunciado `text/event-stream`.
+pub trait FuenteJournal: Send + Sync {
+    /// Arranca un lector para las unidades dadas, con la cola
+    /// inicial pedida y reanudando tras el cursor si se da.
     async fn seguir(
         &self,
-        unidad: &UnitName,
+        unidades: &[UnidadDeTarjeta],
         cola: usize,
-    ) -> Result<mpsc::Receiver<LineaDeRegistro>, RegistrosError>;
+        cursor: Option<&str>,
+    ) -> mpsc::Receiver<EventoDeLector>;
+}
+
+/// Recorta un texto al tope de línea enseñando el recorte.
+pub fn recortar(texto: &str) -> (String, bool) {
+    if texto.len() <= TOPE_DE_LINEA {
+        return (texto.to_owned(), false);
+    }
+    let mut corte = TOPE_DE_LINEA;
+    while !texto.is_char_boundary(corte) {
+        corte -= 1;
+    }
+    (texto[..corte].to_owned(), true)
+}
+
+struct Interior {
+    anillo: VecDeque<LineaDeRegistro>,
+    bytes: usize,
+    secuencia: u64,
+    cursor: Option<String>,
+    estado: EstadoDeJournal,
+    suscriptores: Vec<mpsc::Sender<EventoDeRegistros>>,
+    lector_vivo: bool,
+    sin_suscriptores_desde: Option<tokio::time::Instant>,
+}
+
+impl Interior {
+    fn nuevo() -> Self {
+        Self {
+            anillo: VecDeque::new(),
+            bytes: 0,
+            secuencia: 0,
+            cursor: None,
+            estado: EstadoDeJournal::ok(),
+            suscriptores: Vec::new(),
+            lector_vivo: false,
+            sin_suscriptores_desde: None,
+        }
+    }
+
+    fn publicar(&mut self, mut linea: LineaDeRegistro) {
+        self.secuencia += 1;
+        linea.sequence = self.secuencia;
+        if let Some(cursor) = &linea.cursor {
+            self.cursor = Some(cursor.clone());
+        }
+        self.bytes += linea.peso();
+        self.anillo.push_back(linea.clone());
+        while self.anillo.len() > ANILLO_LINEAS || self.bytes > ANILLO_BYTES {
+            match self.anillo.pop_front() {
+                Some(fuera) => self.bytes = self.bytes.saturating_sub(fuera.peso()),
+                None => break,
+            }
+        }
+        self.repartir(EventoDeRegistros::Linea(linea));
+    }
+
+    fn repartir(&mut self, evento: EventoDeRegistros) {
+        self.suscriptores
+            .retain(|suscriptor| suscriptor.try_send(evento.clone()).is_ok());
+    }
+
+    fn fijar_estado(&mut self, estado: EstadoDeJournal) {
+        if self.estado != estado {
+            self.estado = estado.clone();
+            self.repartir(EventoDeRegistros::Estado(estado));
+        }
+    }
+
+    fn ya_visto(&self, cursor: &str) -> bool {
+        self.anillo
+            .iter()
+            .any(|linea| linea.cursor.as_deref() == Some(cursor))
+    }
+}
+
+struct TarjetaHub {
+    id: String,
+    unidades: Vec<UnidadDeTarjeta>,
+    interior: Mutex<Interior>,
+}
+
+/// El registro de hubs por tarjeta: un lector compartido, anillo
+/// acotado, reanudación por secuencia y apagado tras la gracia sin
+/// suscriptores. Si la membresía cambia entre suscripciones, el hub
+/// nuevo sustituye al viejo para quien acaba de abrir.
+pub struct HubDeRegistros {
+    fuente: Arc<dyn FuenteJournal>,
+    tarjetas: Mutex<HashMap<String, Arc<TarjetaHub>>>,
+    gracia: Duration,
+}
+
+impl std::fmt::Debug for HubDeRegistros {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubDeRegistros")
+            .field(
+                "tarjetas",
+                &self.tarjetas.lock().map(|t| t.len()).unwrap_or_default(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+impl HubDeRegistros {
+    /// Un hub sobre la fuente dada, con la gracia de la casa.
+    pub fn new(fuente: Arc<dyn FuenteJournal>) -> Self {
+        Self::con_gracia(fuente, GRACIA_SIN_SUSCRIPTORES)
+    }
+
+    /// Un hub con la gracia dada: la puerta de las pruebas del
+    /// apagado, sin reloj de pared.
+    pub fn con_gracia(fuente: Arc<dyn FuenteJournal>, gracia: Duration) -> Self {
+        Self {
+            fuente,
+            tarjetas: Mutex::new(HashMap::new()),
+            gracia,
+        }
+    }
+
+    fn hub_de(&self, id: &str, unidades: &[UnidadDeTarjeta]) -> (Arc<TarjetaHub>, bool) {
+        let mut tarjetas = self.tarjetas.lock().expect("registro de hubs");
+        if let Some(hub) = tarjetas.get(id)
+            && hub.unidades == unidades
+        {
+            return (Arc::clone(hub), false);
+        }
+        let hub = Arc::new(TarjetaHub {
+            id: id.to_owned(),
+            unidades: unidades.to_vec(),
+            interior: Mutex::new(Interior::nuevo()),
+        });
+        tarjetas.insert(id.to_owned(), Arc::clone(&hub));
+        (hub, true)
+    }
+
+    /// Suscribe un cliente al flujo de la tarjeta: estado, cola —o
+    /// solo lo posterior a `ultima_secuencia`, o reinicio dicho y
+    /// cola entera— y después el vivo.
+    pub fn suscribir(
+        self: &Arc<Self>,
+        id: &str,
+        unidades: &[UnidadDeTarjeta],
+        ultima_secuencia: Option<u64>,
+    ) -> mpsc::Receiver<EventoDeRegistros> {
+        let (hub, nuevo) = self.hub_de(id, unidades);
+        let (emisor, receptor) = mpsc::channel(CAPACIDAD_DE_SUSCRIPTOR);
+        {
+            let mut interior = hub.interior.lock().expect("interior del hub");
+            let _ = emisor.try_send(EventoDeRegistros::Estado(interior.estado.clone()));
+            let enlaza = match ultima_secuencia {
+                None => true,
+                Some(ultima) => {
+                    ultima == interior.secuencia
+                        || (ultima < interior.secuencia
+                            && interior
+                                .anillo
+                                .front()
+                                .is_some_and(|primera| primera.sequence <= ultima + 1))
+                }
+            };
+            if !enlaza {
+                let _ = emisor.try_send(EventoDeRegistros::Reinicio);
+            }
+            for linea in &interior.anillo {
+                if enlaza && ultima_secuencia.is_some_and(|ultima| linea.sequence <= ultima) {
+                    continue;
+                }
+                let _ = emisor.try_send(EventoDeRegistros::Linea(linea.clone()));
+            }
+            interior.suscriptores.push(emisor);
+            interior.sin_suscriptores_desde = None;
+        }
+        if nuevo {
+            self.supervisar(&hub);
+        }
+        receptor
+    }
+
+    /// Publica una línea de acción en el flujo de la tarjeta,
+    /// creando el hub si no existe. Nunca se escribe en el journal
+    /// del sistema.
+    pub fn publicar_accion(
+        self: &Arc<Self>,
+        id: &str,
+        unidades: &[UnidadDeTarjeta],
+        service_file: Option<&str>,
+        texto: &str,
+    ) {
+        let (hub, nuevo) = self.hub_de(id, unidades);
+        let (line, truncated) = recortar(texto);
+        let unit = service_file.and_then(|file| {
+            unidades
+                .iter()
+                .find(|unidad| unidad.file == file)
+                .map(|unidad| unidad.unit.clone())
+        });
+        {
+            let mut interior = hub.interior.lock().expect("interior del hub");
+            interior.publicar(LineaDeRegistro {
+                sequence: 0,
+                timestamp_ms: Some(ahora_ms()),
+                service_file: service_file.map(str::to_owned),
+                unit,
+                origin: OrigenDeLinea::Action,
+                priority: None,
+                line,
+                truncated,
+                cursor: None,
+            });
+        }
+        if nuevo {
+            self.supervisar(&hub);
+        }
+    }
+
+    fn supervisar(self: &Arc<Self>, hub: &Arc<TarjetaHub>) {
+        let registro: Weak<Self> = Arc::downgrade(self);
+        let fuente = Arc::clone(&self.fuente);
+        let hub = Arc::clone(hub);
+        let gracia = self.gracia;
+        tokio::spawn(async move {
+            supervisar_hub(registro, fuente, hub, gracia).await;
+        });
+    }
+}
+
+fn ahora_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duracion| duracion.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+async fn supervisar_hub(
+    registro: Weak<HubDeRegistros>,
+    fuente: Arc<dyn FuenteJournal>,
+    hub: Arc<TarjetaHub>,
+    gracia: Duration,
+) {
+    let mut lector: Option<mpsc::Receiver<EventoDeLector>> = None;
+    if hub.unidades.is_empty() {
+        let mut interior = hub.interior.lock().expect("interior del hub");
+        interior.fijar_estado(EstadoDeJournal::degradado(
+            "ningún servicio de la tarjeta tiene unidad gobernada que leer",
+            None,
+        ));
+    } else {
+        let cursor = hub
+            .interior
+            .lock()
+            .expect("interior del hub")
+            .cursor
+            .clone();
+        lector = Some(
+            fuente
+                .seguir(&hub.unidades, COLA_INICIAL, cursor.as_deref())
+                .await,
+        );
+        hub.interior.lock().expect("interior del hub").lector_vivo = true;
+    }
+
+    let tick = (gracia / 4).clamp(Duration::from_millis(5), Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            evento = async {
+                match &mut lector {
+                    Some(receptor) => receptor.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                match evento {
+                    Some(EventoDeLector::Linea(cruda)) => {
+                        let mut interior = hub.interior.lock().expect("interior del hub");
+                        if cruda.cursor.as_deref()
+                            .is_some_and(|cursor| interior.ya_visto(cursor))
+                        {
+                            continue;
+                        }
+                        interior.fijar_estado(EstadoDeJournal::ok());
+                        let service_file = cruda.unit.as_deref().and_then(|unit| {
+                            hub.unidades.iter()
+                                .find(|unidad| unidad.unit == unit)
+                                .map(|unidad| unidad.file.clone())
+                        });
+                        let (line, recortada) = recortar(&cruda.line);
+                        interior.publicar(LineaDeRegistro {
+                            sequence: 0,
+                            timestamp_ms: cruda.timestamp_ms,
+                            service_file,
+                            unit: cruda.unit,
+                            origin: OrigenDeLinea::Journal,
+                            priority: cruda.priority,
+                            line,
+                            truncated: cruda.truncated || recortada,
+                            cursor: cruda.cursor,
+                        });
+                    }
+                    Some(EventoDeLector::Degradado { reason, missing_mount }) => {
+                        let mut interior = hub.interior.lock().expect("interior del hub");
+                        interior.lector_vivo = false;
+                        interior.fijar_estado(EstadoDeJournal::degradado(reason, missing_mount));
+                        lector = None;
+                    }
+                    Some(EventoDeLector::Fin) | None => {
+                        let mut interior = hub.interior.lock().expect("interior del hub");
+                        interior.lector_vivo = false;
+                        if !interior.estado.degradado_es() {
+                            interior.fijar_estado(EstadoDeJournal::degradado(
+                                "el lector de journal terminó",
+                                None,
+                            ));
+                        }
+                        lector = None;
+                    }
+                }
+            }
+            () = tokio::time::sleep(tick) => {
+                let apagar = {
+                    let mut interior = hub.interior.lock().expect("interior del hub");
+                    interior.suscriptores.retain(|s| !s.is_closed());
+                    if interior.suscriptores.is_empty() {
+                        let desde = *interior.sin_suscriptores_desde
+                            .get_or_insert_with(tokio::time::Instant::now);
+                        desde.elapsed() >= gracia
+                    } else {
+                        interior.sin_suscriptores_desde = None;
+                        false
+                    }
+                };
+                if apagar {
+                    drop(lector);
+                    if let Some(registro) = registro.upgrade() {
+                        let mut tarjetas = registro.tarjetas.lock().expect("registro de hubs");
+                        if tarjetas.get(&hub.id)
+                            .is_some_and(|actual| Arc::ptr_eq(actual, &hub))
+                        {
+                            tarjetas.remove(&hub.id);
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use super::fake::FakeJournal;
+    use super::*;
 
-    use crate::systemd::UnitName;
-
-    use super::fake::FakeRegistros;
-    use super::{
-        CAPACIDAD_DE_REGISTROS, COLA_INICIAL, FuenteDeRegistros, LineaDeRegistro, Origen,
-        RegistrosError,
-    };
-
-    /// El puerto vale como objeto: el estado de la aplicación guarda un
-    /// `Arc<dyn FuenteDeRegistros>` y el doble se inyecta por ahí.
-    #[tokio::test]
-    async fn el_puerto_vale_detras_de_un_arco() {
-        let fuente: Arc<dyn FuenteDeRegistros> = Arc::new(FakeRegistros::new());
-        let unidad = UnitName::parse("centinela-db.service").expect("nombre válido");
-
-        let receptor = fuente
-            .seguir(&unidad, COLA_INICIAL)
-            .await
-            .expect("el doble no falla");
-
-        assert_eq!(
-            receptor.len(),
-            0,
-            "el doble sin líneas no entrega nada, pero tampoco falla"
-        );
+    fn unidades() -> Vec<UnidadDeTarjeta> {
+        vec![
+            UnidadDeTarjeta {
+                file: "web.container".to_owned(),
+                unit: "web.service".to_owned(),
+            },
+            UnidadDeTarjeta {
+                file: "db.container".to_owned(),
+                unit: "db.service".to_owned(),
+            },
+        ]
     }
 
-    /// Escenario «El doble entrega líneas»: la fuente de pruebas entrega líneas
-    /// sin socket real —es lo que permite probar el canal SSE entero sin Podman—.
-    #[tokio::test]
-    async fn el_doble_entrega_lineas_sin_socket() {
-        let doble = FakeRegistros::con([LineaDeRegistro::nueva("hola", Origen::Stdout)]);
-        let unidad = UnitName::parse("centinela-db.service").expect("nombre válido");
-
-        let mut receptor = doble
-            .seguir(&unidad, COLA_INICIAL)
-            .await
-            .expect("el doble no falla");
-
-        // La cola inicial llega sin que nadie la pida.
-        assert_eq!(
-            receptor.recv().await,
-            Some(LineaDeRegistro::nueva("hola", Origen::Stdout))
-        );
-
-        // Y una línea nueva, emitida después, también.
-        doble.emitir(LineaDeRegistro::nueva("mundo", Origen::Stderr));
-
-        assert_eq!(
-            receptor.recv().await,
-            Some(LineaDeRegistro::nueva("mundo", Origen::Stderr))
-        );
-    }
-
-    /// Al cerrar el doble, el canal se cierra: es lo que el flujo traduce en el
-    /// evento terminal.
-    #[tokio::test]
-    async fn cerrar_el_doble_cierra_el_canal() {
-        let doble = FakeRegistros::new();
-        let unidad = UnitName::parse("centinela-db.service").expect("nombre válido");
-
-        let mut receptor = doble
-            .seguir(&unidad, COLA_INICIAL)
-            .await
-            .expect("el doble no falla");
-
-        doble.cerrar();
-
-        assert_eq!(
-            receptor.recv().await,
-            None,
-            "sin emisores, el receptor tiene que ver el fin del stream"
-        );
-    }
-
-    /// Y el doble puede fingir el caso de la unidad sin contenedor, que es el
-    /// desenlace que la API tiene que contestar **antes** de abrir el flujo.
-    #[tokio::test]
-    async fn el_doble_puede_fingir_una_unidad_sin_contenedor() {
-        let doble = FakeRegistros::sin_contenedor();
-        let unidad = UnitName::parse("datos-volume.service").expect("nombre válido");
-
-        let error = doble
-            .seguir(&unidad, COLA_INICIAL)
-            .await
-            .expect_err("una unidad sin contenedor no puede dar registros");
-
-        assert!(
-            matches!(&error, RegistrosError::SinContenedor { unidad } if unidad == "datos-volume.service"),
-            "se esperaba «sin contenedor» nombrando la unidad: {error}"
-        );
-    }
-
-    /// Un canal lleno **no** da de baja al suscriptor: «no cabe» y «se fue» no son
-    /// lo mismo, y confundirlos borraría al suscriptor —sus líneas siguientes se
-    /// perderían para siempre—.
-    #[tokio::test]
-    async fn un_canal_lleno_no_borra_al_suscriptor() {
-        let doble = FakeRegistros::new();
-        let unidad = UnitName::parse("centinela-db.service").expect("nombre válido");
-
-        let mut receptor = doble
-            .seguir(&unidad, COLA_INICIAL)
-            .await
-            .expect("el doble no falla");
-
-        // Se llena el canal sin que nadie lea.
-        for indice in 0..CAPACIDAD_DE_REGISTROS {
-            doble.emitir(LineaDeRegistro::nueva(
-                format!("lleno {indice}"),
-                Origen::Stdout,
-            ));
+    async fn lineas(
+        receptor: &mut mpsc::Receiver<EventoDeRegistros>,
+        cuantas: usize,
+    ) -> Vec<LineaDeRegistro> {
+        let mut reunidas = Vec::new();
+        while reunidas.len() < cuantas {
+            let evento = tokio::time::timeout(Duration::from_secs(2), receptor.recv())
+                .await
+                .expect("el evento tiene que llegar antes del plazo")
+                .expect("el canal sigue vivo");
+            if let EventoDeRegistros::Linea(linea) = evento {
+                reunidas.push(linea);
+            }
         }
+        reunidas
+    }
 
-        // Y una más, con el canal lleno: la línea no cabe, pero el suscriptor sigue.
-        doble.emitir(LineaDeRegistro::nueva("de sobra", Origen::Stdout));
+    /// Escenario «Lector compartido»: dos suscriptores, un lector, y
+    /// cada línea con su servicio resuelto desde la unidad.
+    #[tokio::test]
+    async fn dos_suscriptores_comparten_un_lector() {
+        let doble = Arc::new(FakeJournal::con([
+            LineaCruda::nueva("web.service", "arranca web").con_cursor("c1"),
+            LineaCruda::nueva("db.service", "arranca db").con_cursor("c2"),
+        ]));
+        let hub = Arc::new(HubDeRegistros::new(doble.clone()));
+        let mut uno = hub.suscribir("label:atareao", &unidades(), None);
+        let mut otro = hub.suscribir("label:atareao", &unidades(), None);
+        let del_uno = lineas(&mut uno, 2).await;
+        let del_otro = lineas(&mut otro, 2).await;
+        assert_eq!(del_uno, del_otro);
+        assert_eq!(del_uno[0].service_file.as_deref(), Some("web.container"));
+        assert_eq!(del_uno[1].service_file.as_deref(), Some("db.container"));
+        assert_eq!(del_uno[0].origin, OrigenDeLinea::Journal);
+        assert_eq!(doble.lectores_abiertos(), 1, "un lector por tarjeta");
+        doble.emitir(LineaCruda::nueva("web.service", "en vivo").con_cursor("c3"));
+        let vivo = lineas(&mut uno, 1).await;
+        assert_eq!(vivo[0].line, "en vivo");
+        assert_eq!(vivo[0].sequence, 3);
+    }
 
-        // Drenar una deja hueco, y lo que se emita después tiene que llegar: si el
-        // suscriptor se hubiera borrado, el receptor estaría cerrado.
-        let primera = receptor.recv().await.expect("el canal sigue vivo");
-        assert_eq!(primera.line, "lleno 0");
+    /// Escenario «Reanudación sin duplicar».
+    #[tokio::test]
+    async fn reconectar_repite_solo_lo_posterior() {
+        let doble = Arc::new(FakeJournal::con([
+            LineaCruda::nueva("web.service", "una").con_cursor("c1"),
+            LineaCruda::nueva("web.service", "dos").con_cursor("c2"),
+            LineaCruda::nueva("web.service", "tres").con_cursor("c3"),
+        ]));
+        let hub = Arc::new(HubDeRegistros::new(doble));
+        let mut primero = hub.suscribir("label:atareao", &unidades(), None);
+        let cola = lineas(&mut primero, 3).await;
+        drop(primero);
+        let mut segundo = hub.suscribir("label:atareao", &unidades(), Some(cola[1].sequence));
+        let repetidas = lineas(&mut segundo, 1).await;
+        assert_eq!(repetidas[0].line, "tres");
+    }
 
-        doble.emitir(LineaDeRegistro::nueva("tras drenar", Origen::Stderr));
-
-        let mut ultima = None;
-        for _ in 0..CAPACIDAD_DE_REGISTROS {
-            ultima = Some(
-                receptor
-                    .recv()
+    /// Escenario «Reinicio dicho».
+    #[tokio::test]
+    async fn una_secuencia_vieja_recibe_reinicio_y_cola() {
+        let doble = Arc::new(FakeJournal::con([
+            LineaCruda::nueva("web.service", "una").con_cursor("c1")
+        ]));
+        let hub = Arc::new(HubDeRegistros::new(doble));
+        let mut receptor = hub.suscribir("label:atareao", &unidades(), Some(999));
+        let mut eventos = Vec::new();
+        while eventos.len() < 3 {
+            eventos.push(
+                tokio::time::timeout(Duration::from_secs(2), receptor.recv())
                     .await
-                    .expect("el suscriptor no se borró: el canal sigue vivo"),
+                    .expect("el evento tiene que llegar")
+                    .expect("el canal sigue vivo"),
             );
         }
+        assert!(matches!(eventos[0], EventoDeRegistros::Estado(_)));
+        assert!(matches!(eventos[1], EventoDeRegistros::Reinicio));
+        assert!(matches!(&eventos[2], EventoDeRegistros::Linea(linea) if linea.line == "una"));
+    }
 
-        assert_eq!(
-            ultima,
-            Some(LineaDeRegistro::nueva("tras drenar", Origen::Stderr)),
-            "la línea emitida después de drenar tiene que llegar"
+    /// Escenario «Lectores dormidos»: sin suscriptores durante la
+    /// gracia el lector se cierra; al volver, cola fresca.
+    #[tokio::test]
+    async fn sin_suscriptores_el_lector_se_apaga() {
+        let doble = Arc::new(FakeJournal::con([
+            LineaCruda::nueva("web.service", "una").con_cursor("c1")
+        ]));
+        let hub = Arc::new(HubDeRegistros::con_gracia(
+            doble.clone(),
+            Duration::from_millis(60),
+        ));
+        let mut receptor = hub.suscribir("label:atareao", &unidades(), None);
+        let _ = lineas(&mut receptor, 1).await;
+        drop(receptor);
+        let plazo = tokio::time::Instant::now() + Duration::from_secs(2);
+        while doble.lectores_cerrados() == 0 {
+            assert!(tokio::time::Instant::now() < plazo, "el lector no se apagó");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let mut de_vuelta = hub.suscribir("label:atareao", &unidades(), Some(1));
+        let cola = lineas(&mut de_vuelta, 1).await;
+        assert_eq!(cola[0].line, "una", "cola fresca al volver");
+        assert_eq!(doble.lectores_abiertos(), 2, "un lector nuevo al volver");
+    }
+
+    /// Escenario «Línea de acción distinguible».
+    #[tokio::test]
+    async fn la_linea_de_accion_entra_en_el_anillo() {
+        let doble = Arc::new(FakeJournal::new());
+        let hub = Arc::new(HubDeRegistros::new(doble));
+        hub.publicar_accion(
+            "label:atareao",
+            &unidades(),
+            Some("web.container"),
+            "Pulling image",
         );
+        let mut receptor = hub.suscribir("label:atareao", &unidades(), None);
+        let cola = lineas(&mut receptor, 1).await;
+        assert_eq!(cola[0].origin, OrigenDeLinea::Action);
+        assert_eq!(cola[0].service_file.as_deref(), Some("web.container"));
+        assert_eq!(cola[0].unit.as_deref(), Some("web.service"));
+    }
+
+    /// Escenario «Sin journal alcanzable»: degradado dicho con
+    /// montaje y la acción sigue llegando.
+    #[tokio::test]
+    async fn el_degradado_se_dice_y_la_accion_sigue() {
+        let doble = Arc::new(FakeJournal::degradado(
+            "no se encontró ningún directorio de journal",
+            Some("Volume=/run/log/journal:/run/log/journal:ro".to_owned()),
+        ));
+        let hub = Arc::new(HubDeRegistros::new(doble));
+        let mut receptor = hub.suscribir("label:atareao", &unidades(), None);
+        let mut estado = None;
+        while estado.is_none() {
+            let evento = tokio::time::timeout(Duration::from_secs(2), receptor.recv())
+                .await
+                .expect("el evento tiene que llegar")
+                .expect("el canal sigue vivo");
+            if let EventoDeRegistros::Estado(recibido) = evento
+                && recibido.degradado_es()
+            {
+                estado = Some(recibido);
+            }
+        }
+        let estado = estado.expect("estado degradado");
+        assert!(
+            estado
+                .missing_mount
+                .as_deref()
+                .is_some_and(|montaje| montaje.contains("/run/log/journal")),
+            "{estado:?}"
+        );
+        hub.publicar_accion("label:atareao", &unidades(), None, "salida de acción");
+        let cola = lineas(&mut receptor, 1).await;
+        assert_eq!(cola[0].origin, OrigenDeLinea::Action);
+    }
+
+    /// El anillo se acota y la línea larga se recorta con marca.
+    #[test]
+    fn el_anillo_y_la_linea_se_acotan() {
+        let mut interior = Interior::nuevo();
+        for numero in 0..(ANILLO_LINEAS + 5) {
+            interior.publicar(LineaDeRegistro {
+                sequence: 0,
+                timestamp_ms: None,
+                service_file: None,
+                unit: None,
+                origin: OrigenDeLinea::Journal,
+                priority: None,
+                line: format!("línea {numero}"),
+                truncated: false,
+                cursor: None,
+            });
+        }
+        assert_eq!(interior.anillo.len(), ANILLO_LINEAS);
+        assert_eq!(
+            interior.anillo.front().map(|linea| linea.line.as_str()),
+            Some("línea 5")
+        );
+        let larga = "x".repeat(TOPE_DE_LINEA + 100);
+        let (recortada, marca) = recortar(&larga);
+        assert_eq!(recortada.len(), TOPE_DE_LINEA);
+        assert!(marca);
     }
 }

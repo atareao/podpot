@@ -63,11 +63,15 @@ Lo que podpot es hoy:
   entero—. La Quadlet propia se edita validada sin aplicar hasta
   el siguiente reinicio; pararla y borrarla siguen bloqueados. La cerradura de la fase 0 sigue intacta: lista permitida,
   sesión de 7 días, cabecera CSRF, hosts permitidos y reautenticación
-  delicada. Los logs vienen de la API de Podman, por nombre de archivo,
-  y el estado en vivo por SSE.
+  delicada. Los logs vienen de journald por tarjeta —un lector
+  compartido, anillo acotado, reanudación sin duplicar, filtro,
+  búsqueda y descarga en el visor; sin el journal montado nacen
+  degradados y dicen el montaje exacto que falta, sin vuelta a la
+  API de Podman—, y el estado en vivo por SSE. Ver
+  [`docs/logs-journald.md`](docs/logs-journald.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase: Down, Build
-ni Update de tarjeta y logs de journald (fase 3), gráficas de
+Lo que podpot **todavía no es**, cada cosa con su fase: trabajos de
+acción, Down, Build ni Update de tarjeta (resto de la fase 3), gráficas de
 consumo, terminal y limpieza protegida por referencias —los
 externos no tienen salida hasta entonces— (fase 4), auto-update
 nativo gobernado y ajustes —`AutoUpdate=` se enseña, no se
