@@ -12,11 +12,12 @@ Quadlets, tarjetas por etiqueta `podpot.stack`, recursos sin dueña, tres
 verdades con discrepancias visibles, OIDC obligatorio fuera de loopback y
 despliegue como contenedor con su propio Quadlet.
 
-**Estado: panel funcional anterior a la especificación, en fase 0.** Hay
-código, tests y CI. La fase 0 (seguridad y publicación inmediata) se sigue en
-`plans/PLAN-032.md`; el modelo nuevo llega en fases posteriores. No presentes
-el objetivo como si ya existiera, ni el estado actual como si fuera el
-objetivo.
+**Estado: panel funcional anterior a la especificación, fase 0 cerrada.**
+Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
+archivada en `plans/PLAN-032-ARCHIVED.md`; la siguiente es la fase 1, el
+modelo nuevo de tarjetas y recursos, sin mezclarla con la cerradura ya
+cerrada. No presentes el objetivo como si ya existiera, ni el estado actual
+como si fuera el objetivo.
 
 ## Estado actual frente a objetivo
 
@@ -31,9 +32,9 @@ objetivo.
 | Acceso a systemd/Podman | D-Bus directo, sin invocar binarios | Híbrido: D-Bus, API de Podman y CLI canónica (generador `--dryrun`, `journalctl`) | Fases 2-3 |
 | Autenticación | Cerradura de exposición desde el PR 3, lista permitida aplicada desde el PR 4, superficie HTTP endurecida desde el PR 5 y reautenticación delicada con guardas provisionales desde el PR 6: sin OIDC solo loopback; fuera de loopback, hosts, redirect HTTPS y secretos por archivo; autenticarse no basta —`sub`, email verificado o grupo—, revalidación por petición y sesión de 7 días; `Host` permitido, CSRF `x-podpot-request` en mutaciones, Origin en mutaciones/SSE, CSP y cabeceras, cuerpo de API ≤ 1 MiB y salud mínima; editar, borrar y reiniciar la unidad propia exigen `auth_time` ≤ 15 min (`reauth_required`), la identidad propia declarada (`PODPOT_SELF_UNIT`/`PODPOT_SELF_QUADLET`) no se para ni se edita/borra (`protected_unit`), acciones y logs solo sobre Quadlets reconocidas (`unit_not_found`) y el fake no existe en release | Identidad propia automática y editor seguro | Fases 2 y 6 |
 | Persistencia | Sin base de datos desde el PR 2: `DATABASE_URL` presente es error de arranque | Ajustes en HOME, auditoría en journal | Hecho en fase 0 PR 2; ajustes en fase 5 |
-| Despliegue | Sin vía soportada; compose retirado en fase 0 PR 1 | Contenedor con Quadlet propio, HOME completo y sockets, `keep-id` | Fase 0 PR 7 |
+| Despliegue | Quadlet propio de ejemplo desde el PR 7 (`examples/podpot.container`): montajes mínimos, secretos de Podman como archivos, OIDC obligatorio aunque publique en loopback; compose retirado | Contenedor con Quadlet propio, HOME completo y sockets, `keep-id` | Hecho en fase 0 PR 7; montaje final en fase 6 |
 | Frontend | React + TypeScript + Ant Design, solo español | Bilingüe español/inglés, compilado e incrustado | Fase 6 |
-| Publicación | MIT, versión alineada, imagen amd64 manual | Igual, con medición de ligereza publicada | Fase 0 PR 1 y 7 |
+| Publicación | MIT, versión alineada, imagen amd64 manual, método de ligereza publicado en `docs/ligereza.md` con línea base pendiente de medir en entorno real | Igual, con línea base medida antes de release | Fase 0 PR 1 y 7; medición, puerta de release |
 
 ## Arquitectura que no cambia
 

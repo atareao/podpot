@@ -83,8 +83,11 @@ RUN groupadd --gid "${PODPOT_GID}" podpot \
 USER ${PODPOT_UID}:${PODPOT_GID}
 
 # El panel se sirve desde aquí dentro del backend. El bind por defecto es
-# loopback; dentro del contenedor se sobreescribe a 0.0.0.0, y por eso el
-# ejemplo Quadlet de la fase 0 exige OIDC aunque publique solo en loopback.
+# loopback; en el despliegue Quadlet (examples/podpot.container, única vía
+# documentada) se sobreescribe a 0.0.0.0 dentro del contenedor, y por eso
+# exige OIDC completo con lista permitida y secretos por archivo aunque el
+# puerto se publique solo en loopback. Sin compose, sin SQLite y sin HOME
+# completo: los montajes del ejemplo son los mínimos del producto actual.
 ENV PODPOT_STATIC_DIR=/app/static
 
 EXPOSE 8080

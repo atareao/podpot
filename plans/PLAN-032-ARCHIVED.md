@@ -16,7 +16,7 @@ el PR 7 y pasar la puerta de release.
 | 4 | Lista permitida OIDC y sesión de 7 días | `feature/oidc-allowlist-session` | hecho: PR #81 fusionado en `development`, CI en verde |
 | 5 | Endurecimiento HTTP y CSRF | `feature/http-hardening` | hecho: PR #82 fusionado en `development`, CI en verde |
 | 6 | Reautenticación delicada y guardas provisionales | `feature/reauth-and-guards` | en curso |
-| 7 | Quadlet de ejemplo, migración y cierre | por crear | pendiente |
+| 7 | Quadlet de ejemplo, migración y cierre | `feature/quadlet-deployment-example` | hecho en este PR: ejemplo Quadlet, guía de migración, método de ligereza y cierre de la fase |
 
 ## Decisiones que aplica la fase
 
@@ -40,3 +40,16 @@ el PR 7 y pasar la puerta de release.
 - Ejemplo Quadlet como única vía documentada, exigiendo OIDC.
 - CI en verde en cada PR: suites, publicación e imagen sin push.
 - Método de ligereza publicado y línea base medida antes de release.
+
+## Cierre
+
+Fase 0 cerrada en `development` con el PR 7: ejemplo Quadlet como única
+vía documentada, guía de migración en `docs/migracion-fase-0.md`, método de
+ligereza en `docs/ligereza.md` y documento de feature
+`docs/FEATURE-003-phase0-security-publication.md`.
+
+Cerrar la fase no autoriza fusionar a `main` ni publicar release. La puerta
+de release sigue pendiente: aprobación expresa de Lorenzo, ejemplo Quadlet
+probado en su entorno, línea base de ligereza medida con condiciones, notas
+con la migración y la ruptura, y versión destino sin tag ni imagen previos.
+La siguiente fase es la 1, el modelo nuevo de tarjetas y recursos.

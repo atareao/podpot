@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Comprobación de la línea base de publicación (fase 0, PR 1).
+# Comprobación de la línea base de publicación (fase 0).
 #
 # Falla si el escaparate público vuelve a ser falso o inseguro: licencia
 # ausente o sin titular, manifiestos sin MIT, versiones desalineadas, ejemplo
-# compose inseguro, directorio literal $HOME o README sin enlazar.
+# compose inseguro, directorio literal $HOME, README sin enlazar o ejemplo
+# Quadlet degradado (sin OIDC, lista, hosts, secretos por archivo, keep-id o
+# identidad propia, o con un secreto en claro).
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -60,8 +62,48 @@ elif ! grep -q '](README\.md)' README.es.md; then
 fi
 grep -q '](LICENSE)' README.md || fail "README.md no enlaza LICENSE"
 
+# Ejemplo Quadlet: única vía documentada, con la cerradura completa.
+example="examples/podpot.container"
+if [ ! -f "${example}" ]; then
+    fail "falta el ejemplo Quadlet ${example}"
+else
+    for required in \
+        '^Image=ghcr\.io/atareao/podpot:' \
+        '^ContainerName=podpot$' \
+        '^UserNS=keep-id$' \
+        '^PublishPort=127\.0\.0\.1:8080:8080$' \
+        '^Environment=BIND_ADDRESS=0\.0\.0\.0:8080$' \
+        '^Environment=PODPOT_OIDC_ISSUER_URL=https://' \
+        '^Environment=PODPOT_OIDC_CLIENT_ID=' \
+        '^Environment=PODPOT_OIDC_CLIENT_SECRET_FILE=/run/secrets/' \
+        '^Environment=PODPOT_OIDC_REDIRECT_URL=https://.*/api/v1/auth/callback$' \
+        '^Environment=PODPOT_SECRET_FILE=/run/secrets/' \
+        '^Environment=PODPOT_ALLOWED_HOSTS=' \
+        '^Environment=PODPOT_SELF_UNIT=podpot\.service$' \
+        '^Environment=PODPOT_SELF_QUADLET=podpot\.container$' \
+        '^Secret=podpot-oidc-client-secret,' \
+        '^Secret=podpot-session-secret,' \
+        '^Restart=on-failure$' \
+        '^WantedBy=default\.target$'; do
+        grep -q "${required}" "${example}" \
+            || fail "el ejemplo Quadlet ha perdido: ${required}"
+    done
+    # Lista permitida activa, por usuarios o por grupos.
+    if ! grep -qE '^Environment=PODPOT_ALLOWED_(USERS|GROUPS)=.' "${example}"; then
+        fail "el ejemplo Quadlet no declara lista permitida activa"
+    fi
+    # Ningún secreto en claro: las variables de secreto solo por archivo.
+    if grep -qE '^Environment=(PODPOT_OIDC_CLIENT_SECRET|PODPOT_SECRET)=' "${example}"; then
+        fail "el ejemplo Quadlet lleva un secreto en claro por entorno"
+    fi
+    # Nada de privilegiado, red del anfitrión ni HOME completo.
+    if grep -qiE '^(PodmanArgs=.*--privileged|Network=host|Volume=%h:%h)' "${example}"; then
+        fail "el ejemplo Quadlet gana privilegios, red del anfitrión o HOME completo"
+    fi
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa."

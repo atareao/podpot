@@ -1,0 +1,91 @@
+# podpot — ejemplo Quadlet de despliegue (fase 0)
+#
+# Única vía documentada de despliegue. Copia este archivo a
+# ~/.config/containers/systemd/podpot.container, sustituye TODOS los
+# valores de ejemplo (issuer, client ID, redirect, lista permitida y
+# hosts), crea los dos secretos de Podman y recarga:
+#
+#   systemctl --user daemon-reload
+#   systemctl --user start podpot.service
+#
+# Guía completa: docs/migracion-fase-0.md en el repositorio.
+#
+# Ojo, cerradura de exposición: dentro del contenedor podpot escucha en
+# 0.0.0.0:8080, así que OIDC completo es obligatorio aunque el puerto se
+# publique solo en 127.0.0.1 del anfitrión. Publicar en loopback tras un
+# proxy inverso es defensa en profundidad, no una excusa para apagar la
+# cerradura. No hay variable de confianza que declare segura la
+# publicación.
+#
+# %h es el HOME del usuario y %t su directorio de ejecución
+# ($XDG_RUNTIME_DIR): especificadores de systemd que Quadlet deja pasar a
+# la unidad generada. Si tu distribución no los expande así, sustitúyelos
+# por tus rutas reales, iguales dentro y fuera del contenedor.
+
+[Unit]
+Description=podpot — panel de Quadlets de Podman (rootless)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+# Fija una versión o un digest en producción y actualiza a mano; latest
+# es solo el punto de partida del ejemplo.
+Image=ghcr.io/atareao/podpot:latest
+ContainerName=podpot
+# Imprescindible: sin keep-id el bus de usuario montado existe pero no
+# responde, porque el uid del contenedor debe coincidir con el del host.
+UserNS=keep-id
+# Solo loopback por defecto: delante va tu proxy inverso con TLS, que
+# debe preservar el Host público declarado en PODPOT_ALLOWED_HOSTS.
+# Publicarlo en una IP de VPN es decisión tuya y no apaga OIDC.
+PublishPort=127.0.0.1:8080:8080
+
+# Directorio de Quadlets en la misma ruta dentro y fuera: podpot lee y
+# escribe ahí con las rutas del anfitrión. Sin HOME completo.
+Volume=%h/.config/containers/systemd:%h/.config/containers/systemd
+# Directorio de ejecución completo: trae el bus de systemd de usuario y
+# el socket de Podman rootless. Ese socket equivale en la práctica a
+# actuar como tu usuario rootless; por eso OIDC con lista permitida no
+# es opcional en este despliegue.
+Volume=%t:%t
+
+# Secretos de Podman montados como archivos. Créalos antes de arrancar,
+# sin escribirlos aquí ni en el historial del shell:
+#   podman secret create podpot-oidc-client-secret -
+#   podman secret create podpot-session-secret -
+# (el guion lee de la entrada estándar; el de sesión, mínimo 32 bytes)
+Secret=podpot-oidc-client-secret,target=/run/secrets/podpot-oidc-client-secret
+Secret=podpot-session-secret,target=/run/secrets/podpot-session-secret
+
+Environment=HOME=%h
+Environment=XDG_RUNTIME_DIR=%t
+Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
+Environment=BIND_ADDRESS=0.0.0.0:8080
+Environment=PODPOT_SYSTEMD=dbus
+Environment=PODPOT_STATIC_DIR=/app/static
+
+# OIDC genérico completo. Sustituye los valores de ejemplo por los de tu
+# proveedor (PocketID o cualquier otro) y registra en él el redirect
+# HTTPS exacto, con la ruta /api/v1/auth/callback.
+Environment=PODPOT_OIDC_ISSUER_URL=https://oidc.example.com
+Environment=PODPOT_OIDC_CLIENT_ID=podpot-example-client-id
+Environment=PODPOT_OIDC_CLIENT_SECRET_FILE=/run/secrets/podpot-oidc-client-secret
+Environment=PODPOT_OIDC_REDIRECT_URL=https://podpot.example.com/api/v1/auth/callback
+Environment=PODPOT_SECRET_FILE=/run/secrets/podpot-session-secret
+# Lista permitida: autenticarse no basta. Por sub exacto o por grupo;
+# el email solo autoriza si tu proveedor lo verifica.
+Environment=PODPOT_ALLOWED_USERS=replace-with-your-sub
+# Environment=PODPOT_ALLOWED_GROUPS=replace-with-your-group
+# El host que ve el navegador, tal como lo preserva tu proxy inverso.
+Environment=PODPOT_ALLOWED_HOSTS=podpot.example.com
+
+# Identidad propia declarada: esta unidad no se para ni se edita o borra
+# desde el panel, y reiniciarla pide reautenticación reciente.
+Environment=PODPOT_SELF_UNIT=podpot.service
+Environment=PODPOT_SELF_QUADLET=podpot.container
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
