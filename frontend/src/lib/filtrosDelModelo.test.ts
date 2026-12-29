@@ -19,6 +19,7 @@ function modelo() {
         resolution: 'file',
         target_id: 'datos.volume',
         by_name: false,
+        editable: false,
       },
     ],
   })

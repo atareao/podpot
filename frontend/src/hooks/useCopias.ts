@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { listarCopias } from '../api/editor'
+import { listarCopias, listarCopiasReferenciado } from '../api/editor'
 import { claves } from './claves'
-import type { CopiaPrevia } from '../types/editor'
+import type { CopiaPrevia, IdentidadReferencia } from '../types/editor'
 
 /**
  * Copias previas de un archivo, para su ficha.
@@ -12,10 +12,13 @@ import type { CopiaPrevia } from '../types/editor'
  * restaurar, quien restaura invalida `claves.copias(archivo)` y la
  * lista se refresca con la copia de lo sustituido ya dentro.
  */
-export function useCopiasPrevias(archivo: string) {
+export function useCopiasPrevias(archivo: string, referenciado?: IdentidadReferencia) {
   return useQuery({
     queryKey: claves.copias(archivo),
-    queryFn: ({ signal }): Promise<CopiaPrevia[]> => listarCopias(archivo, signal),
+    queryFn: ({ signal }): Promise<CopiaPrevia[]> =>
+      referenciado !== undefined
+        ? listarCopiasReferenciado(referenciado, signal)
+        : listarCopias(archivo, signal),
     staleTime: 0,
   })
 }

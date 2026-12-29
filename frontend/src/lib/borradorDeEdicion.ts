@@ -9,7 +9,7 @@
  * saltar y avisa; el salto no se hace a ciegas perdiendo el texto.
  */
 
-import type { Huella } from '../types/editor'
+import type { Huella, IdentidadReferencia } from '../types/editor'
 
 /** Clave única: hay como mucho un borrador, el del editor en curso. */
 const CLAVE = 'podpot:borrador-de-edicion'
@@ -17,12 +17,14 @@ const CLAVE = 'podpot:borrador-de-edicion'
 export interface BorradorDeEditor {
   /** Archivo que se estaba editando o creando. */
   file_name: string
-  /** Editar uno existente o crear uno nuevo. */
-  modo: 'editar' | 'crear'
+  /** Editar uno existente, crear uno nuevo o editar un referenciado. */
+  modo: 'editar' | 'crear' | 'referenciado'
   /** El texto entero tal como se intentó guardar. */
   texto: string
   /** Huella base de la apertura, si editaba. */
   huella_base?: Huella
+  /** Identidad declarada, si es un referenciado. */
+  identidad?: IdentidadReferencia
 }
 
 /**
@@ -44,7 +46,7 @@ export function guardarBorrador(borrador: BorradorDeEditor): boolean {
  */
 export function leerBorrador(
   fileName: string,
-  modo: 'editar' | 'crear',
+  modo: 'editar' | 'crear' | 'referenciado',
 ): BorradorDeEditor | null {
   try {
     const crudo = sessionStorage.getItem(CLAVE)

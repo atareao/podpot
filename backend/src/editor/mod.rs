@@ -5,7 +5,9 @@
 //! contexto antes de tocar el archivo, copia la versión anterior
 //! fuera de la raíz, bloquea el conflicto en disco enseñando lo que
 //! hay, escribe atómicamente y recarga sin reiniciar. Restaurar una
-//! copia pasa por el mismo camino.
+//! copia pasa por el mismo camino. Un archivo referenciado resuelto
+//! contra el modelo usa la misma red sin generador ni recarga, sobre
+//! la ruta real de su destino.
 //!
 //! Es la única vía de escritura de Quadlets: la tipada con su guarda
 //! canónica murió cuando el editor llegó al panel.
@@ -18,6 +20,7 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::modelo::ReferenciadoResuelto;
 use crate::quadlet::{Quadlet, QuadletError, store};
 use crate::systemd::{SystemdClient, SystemdError};
 use copias::CopiaInfo;
@@ -164,6 +167,22 @@ pub enum EditorError {
         /// Por qué la copia no vale.
         motivo: String,
     },
+
+    /// La tripleta entidad, clave y valor no declara ningún
+    /// referenciado: no se lee nada.
+    #[error("ningún archivo descubierto declara ese referenciado")]
+    ReferenciaNoEncontrada,
+
+    /// El referenciado está declarado pero no es editable.
+    #[error("{motivo}")]
+    ReferenciaNoEditable {
+        /// Por qué no es editable, en lenguaje llano.
+        motivo: String,
+        /// Ruta resuelta, si se pudo expandir.
+        ruta: Option<String>,
+        /// Montaje exacto que falta, si procede.
+        montaje: Option<String>,
+    },
 }
 
 /// Un Quadlet abierto para editar.
@@ -201,6 +220,63 @@ pub struct Guardado {
     pub reloaded: bool,
     /// Si el contenido ya era el que había: ni copia ni recarga.
     pub unchanged: bool,
+}
+
+/// Un archivo referenciado abierto para editar.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReferenciadoAbierto {
+    /// Entidad que lo declara.
+    pub entity_id: String,
+    /// Clave que lo declara.
+    pub key: String,
+    /// Valor declarado exacto.
+    pub value: String,
+    /// Ruta resuelta declarada.
+    pub path: String,
+    /// Ruta real del destino, siguiendo enlaces.
+    pub real_path: String,
+    /// Si la ruta declarada es un enlace a otra ruta real.
+    pub symlink: bool,
+    /// El texto entero del archivo.
+    pub content: String,
+    /// Su huella en disco.
+    pub fingerprint: Huella,
+    /// Sus copias previas, la más nueva primero.
+    pub backups: Vec<CopiaInfo>,
+    /// Tarjetas cuyos servicios usan el mismo destino.
+    pub affected_cards: Vec<String>,
+    /// Servicios que usan el mismo destino.
+    pub affected_services: Vec<String>,
+}
+
+/// El resultado de guardar o restaurar un referenciado.
+#[derive(Debug, Clone, Serialize)]
+pub struct GuardadoReferenciado {
+    /// Entidad que lo declara.
+    pub entity_id: String,
+    /// Clave que lo declara.
+    pub key: String,
+    /// Valor declarado exacto.
+    pub value: String,
+    /// Ruta resuelta declarada.
+    pub path: String,
+    /// Ruta real del destino, siguiendo enlaces.
+    pub real_path: String,
+    /// Si la ruta declarada es un enlace a otra ruta real.
+    pub symlink: bool,
+    /// La huella del contenido guardado.
+    pub fingerprint: Huella,
+    /// La copia previa creada, si hubo cambio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_id: Option<String>,
+    /// Siempre falso: guardar un referenciado no recarga systemd.
+    pub reloaded: bool,
+    /// Si el contenido ya era el que había: ni copia ni escritura.
+    pub unchanged: bool,
+    /// Tarjetas cuyos servicios usan el mismo destino.
+    pub affected_cards: Vec<String>,
+    /// Servicios que usan el mismo destino.
+    pub affected_services: Vec<String>,
 }
 
 /// El pipeline con sus piezas: raíz, copias, generador y systemd.
@@ -391,6 +467,163 @@ impl<'a> GuardadoSeguro<'a> {
         self.guardar(file_name, &contenido, base, actor).await
     }
 
+    /// Abre un referenciado ya resuelto contra el modelo.
+    ///
+    /// La resolución manda: si el modelo no lo marcó editable, aquí
+    /// no se reinterpreta. El texto sale del destino real, con su
+    /// huella y sus copias.
+    pub async fn abrir_referenciado(
+        &self,
+        resuelto: &ReferenciadoResuelto,
+    ) -> Result<ReferenciadoAbierto, EditorError> {
+        let destino = destino_editable(resuelto)?;
+        let (contenido, huella) = leer_destino(&destino).await?;
+        let copias = match self.copias {
+            Some(dir) => copias::listar(dir, &destino).await.unwrap_or_else(|error| {
+                tracing::warn!(
+                    error = %error,
+                    "no se pudieron listar las copias previas al abrir un referenciado"
+                );
+                Vec::new()
+            }),
+            None => Vec::new(),
+        };
+        let referencia = &resuelto.referencia;
+        Ok(ReferenciadoAbierto {
+            entity_id: resuelto.entity_id.clone(),
+            key: referencia.key.clone(),
+            value: referencia.value.clone(),
+            path: referencia.file_path.clone().unwrap_or_default(),
+            real_path: destino.display().to_string(),
+            symlink: referencia.file_path.as_deref()
+                != Some(destino.display().to_string().as_str()),
+            content: contenido,
+            fingerprint: huella,
+            backups: copias,
+            affected_cards: resuelto.affected_cards.clone(),
+            affected_services: resuelto.affected_services.clone(),
+        })
+    }
+
+    /// Las copias previas de un referenciado editable.
+    pub async fn listar_copias_referenciado(
+        &self,
+        resuelto: &ReferenciadoResuelto,
+    ) -> Result<Vec<CopiaInfo>, EditorError> {
+        let destino = destino_editable(resuelto)?;
+        match self.copias {
+            Some(dir) => copias::listar(dir, &destino).await,
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Guarda un referenciado con la misma red y sin generador.
+    ///
+    /// Huella contra el destino real, conflicto bloqueante, copia
+    /// previa asociada a la ruta real, atómico sobre el destino con
+    /// sus permisos y poda. Ni validación ni `daemon-reload`: la
+    /// marca pendiente sale de la fecha nueva al reconstruir.
+    pub async fn guardar_referenciado(
+        &self,
+        resuelto: &ReferenciadoResuelto,
+        contenido: &str,
+        base: &Huella,
+        actor: &str,
+    ) -> Result<GuardadoReferenciado, EditorError> {
+        comprobar_tamano(contenido.len() as u64)?;
+        let destino = destino_editable(resuelto)?;
+        let referencia = &resuelto.referencia;
+        let componer = |fingerprint: Huella, backup_id: Option<String>, unchanged: bool| {
+            GuardadoReferenciado {
+                entity_id: resuelto.entity_id.clone(),
+                key: referencia.key.clone(),
+                value: referencia.value.clone(),
+                path: referencia.file_path.clone().unwrap_or_default(),
+                real_path: destino.display().to_string(),
+                symlink: referencia.file_path.as_deref()
+                    != Some(destino.display().to_string().as_str()),
+                fingerprint,
+                backup_id,
+                reloaded: false,
+                unchanged,
+                affected_cards: resuelto.affected_cards.clone(),
+                affected_services: resuelto.affected_services.clone(),
+            }
+        };
+
+        let (actual, huella_actual) = leer_destino(&destino).await?;
+        if !base.coincide_con(&huella_actual) {
+            return Err(EditorError::Conflicto {
+                actual,
+                huella: Box::new(huella_actual),
+            });
+        }
+        if contenido == actual {
+            return Ok(componer(huella_actual, None, true));
+        }
+
+        let dir_copias = self.dir_copias()?;
+        let nombre = destino
+            .file_name()
+            .and_then(|nombre| nombre.to_str())
+            .unwrap_or("referenciado")
+            .to_owned();
+        let copia = copias::crear(
+            dir_copias,
+            &destino,
+            &nombre,
+            &actual,
+            &huella_actual,
+            actor,
+        )
+        .await?;
+
+        let (actual, huella_actual) = leer_destino(&destino).await?;
+        if !base.coincide_con(&huella_actual) {
+            return Err(EditorError::Conflicto {
+                actual,
+                huella: Box::new(huella_actual),
+            });
+        }
+
+        store::reescribir_ruta(&destino, contenido)
+            .await
+            .map_err(|causa| EditorError::ReferenciaNoEditable {
+                motivo: format!("no se pudo escribir {}: {causa}", destino.display()),
+                ruta: referencia.file_path.clone(),
+                montaje: None,
+            })?;
+        let modificado = tokio::fs::metadata(&destino)
+            .await
+            .ok()
+            .and_then(|metadatos| metadatos.modified().ok());
+        let huella = Huella::de(contenido, modificado);
+
+        if let Err(error) = copias::podar(dir_copias, &destino, &copia.id).await {
+            tracing::warn!(
+                error = %error,
+                "no se pudieron podar las copias previas tras guardar un referenciado"
+            );
+        }
+
+        Ok(componer(huella, Some(copia.id), false))
+    }
+
+    /// Restaura una copia de un referenciado por el mismo camino.
+    pub async fn restaurar_referenciado(
+        &self,
+        resuelto: &ReferenciadoResuelto,
+        copia_id: &str,
+        base: &Huella,
+        actor: &str,
+    ) -> Result<GuardadoReferenciado, EditorError> {
+        let destino = destino_editable(resuelto)?;
+        let dir_copias = self.dir_copias()?;
+        let (contenido, _copia) = copias::leer(dir_copias, copia_id, &destino).await?;
+        self.guardar_referenciado(resuelto, &contenido, base, actor)
+            .await
+    }
+
     /// El directorio de copias utilizable, o el bloqueo con motivo.
     ///
     /// Sin resolver no hay guardado, y dentro de la raíz tampoco: la
@@ -490,6 +723,88 @@ impl<'a> GuardadoSeguro<'a> {
     }
 }
 
+/// El destino real editable de un referenciado resuelto, o su
+/// bloqueo con motivo, ruta y montaje.
+///
+/// Vuelve a canonicalizar la ruta declarada y exige que siga siendo
+/// el destino que el modelo resolvió: si un enlace cambió de destino
+/// entre reconstruir y abrir, se dice y se vuelve a abrir, no se
+/// escribe sobre un archivo que nadie enseñó.
+fn destino_editable(resuelto: &ReferenciadoResuelto) -> Result<PathBuf, EditorError> {
+    let referencia = &resuelto.referencia;
+    if !referencia.editable {
+        return Err(EditorError::ReferenciaNoEditable {
+            motivo: referencia
+                .unavailable_reason
+                .clone()
+                .unwrap_or_else(|| "el archivo referenciado no es editable".to_owned()),
+            ruta: referencia.file_path.clone(),
+            montaje: referencia.missing_mount.clone(),
+        });
+    }
+    let (Some(declarada), Some(esperado)) = (&referencia.file_path, &referencia.real_path) else {
+        return Err(EditorError::ReferenciaNoEditable {
+            motivo: "el archivo referenciado no tiene ruta resuelta".to_owned(),
+            ruta: referencia.file_path.clone(),
+            montaje: referencia.missing_mount.clone(),
+        });
+    };
+    let real =
+        Path::new(declarada)
+            .canonicalize()
+            .map_err(|causa| EditorError::ReferenciaNoEditable {
+                motivo: format!("ya no se puede resolver {declarada}: {causa}"),
+                ruta: Some(declarada.clone()),
+                montaje: None,
+            })?;
+    if real.display().to_string() != *esperado {
+        return Err(EditorError::ReferenciaNoEditable {
+            motivo: format!(
+                "el destino de {declarada} cambió a {} desde que se resolvió: vuelve a abrirlo",
+                real.display()
+            ),
+            ruta: Some(declarada.clone()),
+            montaje: None,
+        });
+    }
+    Ok(real)
+}
+
+/// Lee el destino real de un referenciado con su huella.
+///
+/// Exige archivo regular antes de abrir —un FIFO no se abre ni a
+/// esperar— y acota tamaño y UTF-8 como el resto del editor.
+async fn leer_destino(destino: &Path) -> Result<(String, Huella), EditorError> {
+    let nombre = destino.display().to_string();
+    let metadatos =
+        tokio::fs::metadata(destino)
+            .await
+            .map_err(|causa| EditorError::ReferenciaNoEditable {
+                motivo: format!("ya no se puede mirar {nombre}: {causa}"),
+                ruta: Some(nombre.clone()),
+                montaje: None,
+            })?;
+    if !metadatos.is_file() {
+        return Err(EditorError::NoEsArchivoRegular { file_name: nombre });
+    }
+    comprobar_tamano(metadatos.len())?;
+
+    let bytes =
+        tokio::fs::read(destino)
+            .await
+            .map_err(|causa| EditorError::ReferenciaNoEditable {
+                motivo: format!("no se pudo leer {nombre}: {causa}"),
+                ruta: Some(nombre.clone()),
+                montaje: None,
+            })?;
+    comprobar_tamano(bytes.len() as u64)?;
+
+    let contenido =
+        String::from_utf8(bytes).map_err(|_| EditorError::NoUtf8 { file_name: nombre })?;
+    let huella = Huella::de(&contenido, metadatos.modified().ok());
+    Ok((contenido, huella))
+}
+
 /// El contenido cabe en el límite de edición, o su error con cifras.
 fn comprobar_tamano(tamano: u64) -> Result<(), EditorError> {
     if tamano > LIMITE_EDICION {
@@ -523,6 +838,7 @@ mod tests {
 
     use super::generador::fake::FakeGenerador;
     use super::{EditorError, GuardadoSeguro, Huella, resumen};
+    use crate::modelo::{Referencia, ReferenciadoResuelto};
     use crate::systemd::fake::FakeSystemd;
 
     const WEB: &str = "[Container]\nImage=docker.io/library/nginx:1.27\nLabel=podpot.stack=web\n";
@@ -877,6 +1193,133 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// Un referenciado resuelto a mano para el pipeline.
+    fn resuelto(declarada: &std::path::Path, real: &std::path::Path) -> ReferenciadoResuelto {
+        ReferenciadoResuelto {
+            entity_id: "web.container".to_owned(),
+            referencia: Referencia {
+                key: "AuthFile".to_owned(),
+                value: declarada.display().to_string(),
+                kind: "filesystem".to_owned(),
+                resolution: "accessible".to_owned(),
+                target_id: None,
+                target_name: Some(declarada.display().to_string()),
+                by_name: false,
+                file_path: Some(declarada.display().to_string()),
+                real_path: Some(real.display().to_string()),
+                editable: true,
+                unavailable_reason: None,
+                missing_mount: None,
+                size: None,
+                modified_at: None,
+            },
+            affected_cards: vec!["web".to_owned()],
+            affected_services: vec!["web.container".to_owned()],
+        }
+    }
+
+    /// Secreto tras enlace: se guarda el destino con sus permisos,
+    /// sin generador ni recarga, con copia y restauración; el enlace
+    /// sigue siendo enlace y el conflicto bloquea.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn referenciado_tras_enlace_se_guarda_en_el_destino() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let entorno = Entorno::con_generador(FakeGenerador::no_alcanzable());
+        let destino = entorno.raiz.parent().expect("padre").join("secreto.json");
+        std::fs::write(&destino, "{\"clave\":\"vieja\"}\n").expect("secreto");
+        std::fs::set_permissions(&destino, std::fs::Permissions::from_mode(0o640))
+            .expect("permisos");
+        let enlace = entorno.raiz.parent().expect("padre").join("auth.json");
+        std::os::unix::fs::symlink(&destino, &enlace).expect("enlace");
+        let real = destino.canonicalize().expect("real");
+        let resuelto = resuelto(&enlace, &real);
+
+        let abierto = entorno
+            .pipeline()
+            .abrir_referenciado(&resuelto)
+            .await
+            .expect("abrir referenciado");
+        assert!(abierto.symlink);
+        assert_eq!(abierto.real_path, real.display().to_string());
+        assert_eq!(abierto.affected_cards, vec!["web".to_owned()]);
+
+        // Conflicto: huella que no casa, sin tocar el destino.
+        let error = entorno
+            .pipeline()
+            .guardar_referenciado(
+                &resuelto,
+                "{\"clave\":\"nueva\"}\n",
+                &Huella::de("otra cosa", None),
+                "usuario-1",
+            )
+            .await
+            .expect_err("conflicto");
+        assert!(matches!(error, EditorError::Conflicto { .. }));
+        assert_eq!(
+            std::fs::read_to_string(&destino).expect("leer"),
+            "{\"clave\":\"vieja\"}\n"
+        );
+
+        let guardado = entorno
+            .pipeline()
+            .guardar_referenciado(
+                &resuelto,
+                "{\"clave\":\"nueva\"}\n",
+                &abierto.fingerprint,
+                "usuario-1",
+            )
+            .await
+            .expect("guardar sin generador");
+        assert!(!guardado.reloaded);
+        assert!(guardado.backup_id.is_some());
+        assert_eq!(
+            std::fs::read_to_string(&destino).expect("leer"),
+            "{\"clave\":\"nueva\"}\n"
+        );
+        assert!(
+            std::fs::symlink_metadata(&enlace)
+                .expect("enlace")
+                .file_type()
+                .is_symlink(),
+            "el enlace sigue siendo enlace"
+        );
+        assert_eq!(
+            std::fs::metadata(&destino)
+                .expect("destino")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640,
+            "los permisos del destino se conservan"
+        );
+        assert_eq!(entorno.systemd.recargas(), 0, "sin daemon-reload inventado");
+        assert_eq!(
+            entorno.generador.llamadas(),
+            0,
+            "sin validación de generador"
+        );
+
+        let copias = entorno
+            .pipeline()
+            .listar_copias_referenciado(&resuelto)
+            .await
+            .expect("copias");
+        assert_eq!(copias.len(), 1);
+        let restaurado = entorno
+            .pipeline()
+            .restaurar_referenciado(&resuelto, &copias[0].id, &guardado.fingerprint, "usuario-1")
+            .await
+            .expect("restaurar");
+        assert!(!restaurado.reloaded);
+        assert_eq!(
+            std::fs::read_to_string(&destino).expect("leer"),
+            "{\"clave\":\"vieja\"}\n"
+        );
+        assert_eq!(entorno.systemd.recargas(), 0);
     }
 
     /// Crear por el pipeline valida, no pisa y recarga.

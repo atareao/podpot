@@ -20,7 +20,7 @@
 //! —quizá uno de fuera del directorio— y el nombre de la quadlet acabaría
 //! apuntando a donde no debe.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::io::AsyncWriteExt;
@@ -130,71 +130,68 @@ pub async fn escribir(dir: &Path, file_name: &str, contenido: &str) -> Result<()
 /// `rename` sigue habiendo tiempo—, así que se prefiere no gastar la llamada: no
 /// hay ningún desenlace en el que el `stat` cambie la decisión.
 pub async fn reescribir(dir: &Path, file_name: &str, contenido: &str) -> Result<(), QuadletError> {
-    let destino = dir.join(file_name);
+    reescribir_ruta(&dir.join(file_name), contenido)
+        .await
+        .map_err(|causa| fallo_de_escritura(file_name, causa))
+}
 
-    // El temporal vive en el **mismo** directorio: `rename` sólo es atómico dentro
-    // del mismo sistema de ficheros, y `/tmp` podría ser otro.
-    let temporal = dir.join(nombre_temporal(file_name));
+/// Reescribe una ruta completa de forma atómica.
+///
+/// Es la misma escritura que [`reescribir`] para un destino que ya
+/// viene resuelto: el temporal nace `0600` en el directorio del
+/// destino, hereda sus permisos si existía, se vacía al disco y el
+/// `rename` publica el contenido entero. Quien llama decide qué ruta
+/// es: en la raíz de Quadlets nunca se sigue un enlace, y en un
+/// referenciado se pasa la ruta real del destino para no sustituir
+/// el enlace que lo nombra.
+pub async fn reescribir_ruta(destino: &Path, contenido: &str) -> Result<(), std::io::Error> {
+    let dir: PathBuf = destino
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("/"));
+    let nombre = destino
+        .file_name()
+        .and_then(|nombre| nombre.to_str())
+        .unwrap_or("referenciado");
+    let temporal = dir.join(nombre_temporal(nombre));
 
     let mut opciones = tokio::fs::OpenOptions::new();
     opciones.write(true).create_new(true);
-
-    // El temporal nace sólo para su dueño —ver «Permisos» en el docstring—: si se
-    // creara con el modo por defecto del proceso, el contenido estaría legible por
-    // cualquiera durante el hueco entre la escritura y el `rename`.
     #[cfg(unix)]
     opciones.mode(0o600);
 
-    let mut fichero = opciones
-        .open(&temporal)
-        .await
-        .map_err(|causa| fallo_de_escritura(file_name, causa))?;
+    let mut fichero = opciones.open(&temporal).await?;
 
     if let Err(causa) = fichero.write_all(contenido.as_bytes()).await {
         drop(fichero);
         let _ = tokio::fs::remove_file(&temporal).await;
-
-        return Err(fallo_de_escritura(file_name, causa));
+        return Err(causa);
     }
-
     if let Err(causa) = fichero.flush().await {
         drop(fichero);
         let _ = tokio::fs::remove_file(&temporal).await;
-
-        return Err(fallo_de_escritura(file_name, causa));
+        return Err(causa);
     }
 
-    // Los permisos del destino, si existía, se copian al temporal: el `rename` los
-    // hereda del fichero temporal, así que es aquí —y no después— donde hay que
-    // dejar dicho qué modo tendrá el fichero final.
     #[cfg(unix)]
-    if let Ok(anterior) = tokio::fs::metadata(&destino).await
+    if let Ok(anterior) = tokio::fs::metadata(destino).await
         && let Err(causa) = tokio::fs::set_permissions(&temporal, anterior.permissions()).await
     {
         drop(fichero);
         let _ = tokio::fs::remove_file(&temporal).await;
-
-        return Err(fallo_de_escritura(file_name, causa));
+        return Err(causa);
     }
 
-    // Al disco, no al búfer: el `rename` publica un contenido que ya está escrito
-    // de verdad, no uno que el sistema de ficheros todavía tiene en memoria.
     if let Err(causa) = fichero.sync_all().await {
         drop(fichero);
         let _ = tokio::fs::remove_file(&temporal).await;
-
-        return Err(fallo_de_escritura(file_name, causa));
+        return Err(causa);
     }
-
-    // El descriptor tiene que estar cerrado antes del `rename` en Windows; en
-    // Unix no importa, pero cerrarlo aquí deja el paso siguiente sin depender de
-    // que el sistema de ficheros sea el de esta máquina.
     drop(fichero);
 
-    if let Err(causa) = tokio::fs::rename(&temporal, &destino).await {
+    if let Err(causa) = tokio::fs::rename(&temporal, destino).await {
         let _ = tokio::fs::remove_file(&temporal).await;
-
-        return Err(fallo_de_escritura(file_name, causa));
+        return Err(causa);
     }
 
     Ok(())

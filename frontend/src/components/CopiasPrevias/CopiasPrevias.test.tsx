@@ -12,6 +12,10 @@ import { CopiasPrevias } from './CopiasPrevias'
 vi.mock('../../api/editor', () => ({
   abrirContenido: vi.fn(),
   listarCopias: vi.fn(),
+  abrirReferenciado: vi.fn(),
+  guardarReferenciado: vi.fn(),
+  listarCopiasReferenciado: vi.fn().mockResolvedValue([]),
+  restaurarCopiaReferenciado: vi.fn(),
   restaurarCopia: vi.fn(),
 }))
 

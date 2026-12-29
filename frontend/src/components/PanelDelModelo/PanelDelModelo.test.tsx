@@ -20,6 +20,10 @@ vi.mock('../../api/editor', () => ({
   crearContenido: vi.fn(),
   estadoDelGenerador: vi.fn(),
   listarCopias: vi.fn(),
+  abrirReferenciado: vi.fn(),
+  guardarReferenciado: vi.fn(),
+  listarCopiasReferenciado: vi.fn().mockResolvedValue([]),
+  restaurarCopiaReferenciado: vi.fn(),
   restaurarCopia: vi.fn(),
 }))
 
@@ -34,6 +38,7 @@ const referenciaADatos = {
   resolution: 'file',
   target_id: 'datos.volume',
   by_name: false,
+  editable: false,
 }
 
 function modeloCompleto(): InstantaneaDelModelo {
@@ -42,7 +47,42 @@ function modeloCompleto(): InstantaneaDelModelo {
     card_id: 'label:atareao',
     card_name: 'atareao',
     image: 'docker.io/library/nginx:latest',
-    references: [referenciaADatos],
+    references: [
+      referenciaADatos,
+      {
+        key: 'EnvironmentFile',
+        value: '%h/web.env',
+        kind: 'filesystem',
+        resolution: 'accessible',
+        by_name: false,
+        file_path: '/home/lorenzo/web.env',
+        real_path: '/home/lorenzo/web.env',
+        editable: true,
+      },
+      {
+        key: 'AuthFile',
+        value: '/fuera/secreto.json',
+        kind: 'filesystem',
+        resolution: 'inaccessible',
+        by_name: false,
+        file_path: '/fuera/secreto.json',
+        editable: false,
+        unavailable_reason: 'no existe y su directorio padre tampoco',
+        missing_mount: 'Volume=/fuera:/fuera:rw',
+      },
+      {
+        key: 'EnvironmentFile',
+        value: 'vecino.container',
+        kind: 'filesystem',
+        resolution: 'accessible',
+        target_id: 'vecino.container',
+        by_name: false,
+        file_path: '/raiz/vecino.container',
+        real_path: '/raiz/vecino.container',
+        editable: false,
+        unavailable_reason: 'es un Quadlet descubierto: se edita como Quadlet',
+      },
+    ],
     discrepancies: [
       {
         code: 'log_driver_not_journald',
@@ -258,6 +298,31 @@ describe('panel del modelo', () => {
       within(ficha).getByRole('button', { name: 'Ficha del recurso datos.volume' }),
     )
     expect(await screen.findByText(/Quién lo usa/)).toBeInTheDocument()
+  })
+
+  it('la ficha hace accionables los referenciados y dice el montaje que falta', async () => {
+    const usuario = userEvent.setup()
+    montar()
+
+    await usuario.click(screen.getByRole('button', { name: 'Ficha del servicio web.container' }))
+    const ficha = await screen.findByRole('dialog')
+
+    expect(
+      within(ficha).getByRole('link', {
+        name: 'Editar archivo referenciado /home/lorenzo/web.env de web.container',
+      }),
+    ).toHaveAttribute(
+      'href',
+      '/editar-referencia/web.container?key=EnvironmentFile&value=%25h%2Fweb.env',
+    )
+    expect(within(ficha).getByText('/home/lorenzo/web.env')).toBeInTheDocument()
+    expect(
+      within(ficha).getByText('no existe y su directorio padre tampoco'),
+    ).toBeInTheDocument()
+    expect(within(ficha).getByText('Volume=/fuera:/fuera:rw')).toBeInTheDocument()
+    expect(
+      within(ficha).getByRole('link', { name: 'Editar Quadlet destino vecino.container' }),
+    ).toHaveAttribute('href', '/editar/vecino.container')
   })
 
   it('los filtros van en una línea y filtran de verdad', async () => {

@@ -155,6 +155,13 @@ const CODE_BACKUP_NOT_FOUND: &str = "backup_not_found";
 /// El código de una copia previa que existe pero no se puede restaurar.
 const CODE_BACKUP_INVALID: &str = "backup_invalid";
 
+/// El código de una tripleta que no declara ningún referenciado.
+const CODE_REFERENCE_NOT_FOUND: &str = "reference_not_found";
+
+/// El código de un referenciado declarado pero no editable; el
+/// detalle trae motivo, ruta resuelta y montaje que falta.
+const CODE_REFERENCE_NOT_EDITABLE: &str = "reference_not_editable";
+
 /// El mensaje con el que el cliente recibe que su identidad no tiene acceso.
 ///
 /// Genérico a propósito: no revela qué usuarios o grupos sí están permitidos.
@@ -480,7 +487,7 @@ fn traducir_editor(causa: EditorError) -> ErrorResponse {
             ErrorResponse::new(
                 StatusCode::CONFLICT,
                 CODE_NOT_A_REGULAR_FILE,
-                "en la raíz de Quadlets eso no es un archivo regular: no se abre                  ni se guarda por el editor",
+                "eso no es un archivo regular: no se abre ni se guarda por el editor",
             )
         }
         EditorError::NoUtf8 { file_name } => {
@@ -502,6 +509,38 @@ fn traducir_editor(causa: EditorError) -> ErrorResponse {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 CODE_BACKUP_INVALID,
                 motivo,
+            )
+        }
+        EditorError::ReferenciaNoEncontrada => ErrorResponse::new(
+            StatusCode::NOT_FOUND,
+            CODE_REFERENCE_NOT_FOUND,
+            "ningún archivo descubierto declara ese referenciado",
+        ),
+        EditorError::ReferenciaNoEditable {
+            motivo,
+            ruta,
+            montaje,
+        } => {
+            tracing::debug!(motivo = %motivo, "referenciado declarado no editable");
+            let mut detalle = serde_json::Map::new();
+            detalle.insert(
+                "reason".to_owned(),
+                serde_json::Value::String(motivo.clone()),
+            );
+            if let Some(ruta) = ruta {
+                detalle.insert("path".to_owned(), serde_json::Value::String(ruta));
+            }
+            if let Some(montaje) = montaje {
+                detalle.insert(
+                    "missing_mount".to_owned(),
+                    serde_json::Value::String(montaje),
+                );
+            }
+            ErrorResponse::con_detalle(
+                StatusCode::CONFLICT,
+                CODE_REFERENCE_NOT_EDITABLE,
+                motivo,
+                serde_json::Value::Object(detalle),
             )
         }
     }

@@ -41,15 +41,20 @@ Lo que podpot es hoy:
   fuera de la raíz con restauración desde la ficha, guarda atómicamente,
   recarga sin reiniciar y marca el cambio pendiente de aplicar con
   botón para reiniciar solo lo afectado que ya corría. Sin generador
-  alcanzable el editor es de solo lectura y dice el montaje que falta.
-  La Quadlet propia se edita validada sin aplicar hasta el siguiente
+  alcanzable el editor de Quadlets es de solo lectura y dice el
+  montaje que falta. Los archivos referenciados se resuelven contra el
+  modelo —nunca ruta libre del cliente— y cualquiera accesible se
+  edita con la misma red, secretos incluidos: reautenticación también
+  al abrir, copia, conflicto por huella y guardado atómico, pero sin
+  generador ni recarga; un enlace edita su destino y lo dice, y una
+  referencia inalcanzable nombra el montaje exacto que falta. La
+  Quadlet propia se edita validada sin aplicar hasta el siguiente
   reinicio. La cerradura de la fase 0 sigue intacta: lista permitida,
   sesión de 7 días, cabecera CSRF, hosts permitidos y reautenticación
   delicada. Los logs vienen de la API de Podman, por nombre de archivo,
   y el estado en vivo por SSE.
 
-Lo que podpot **todavía no es**: editor de archivos referenciados,
-mover o renombrar tarjeta por etiqueta, borrado por capas, Down, Build
+Lo que podpot **todavía no es**: mover o renombrar tarjeta por etiqueta, borrado por capas, Down, Build
 ni Update de tarjeta, logs de journald, gráficas de consumo, terminal,
 limpieza protegida por referencias —los externos no tienen salida hasta
 entonces— ni auto-update nativo gobernado: `AutoUpdate=` se enseña, no

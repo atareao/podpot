@@ -87,3 +87,48 @@ export interface DetalleDemasiadoGrande {
   size: number
   limit: number
 }
+
+/** Identidad de un referenciado: entidad, clave y valor declarados. */
+export interface IdentidadReferencia {
+  entity_id: string
+  key: string
+  value: string
+}
+
+/** Un archivo referenciado abierto para editar. */
+export interface ReferenciadoAbierto {
+  entity_id: string
+  key: string
+  value: string
+  path: string
+  real_path: string
+  symlink: boolean
+  content: string
+  fingerprint: Huella
+  backups: CopiaPrevia[]
+  affected_cards: string[]
+  affected_services: string[]
+}
+
+/** El resultado de guardar o restaurar un referenciado. */
+export interface GuardadoReferenciado {
+  entity_id: string
+  key: string
+  value: string
+  path: string
+  real_path: string
+  symlink: boolean
+  fingerprint: Huella
+  backup_id?: string
+  reloaded: boolean
+  unchanged: boolean
+  affected_cards: string[]
+  affected_services: string[]
+}
+
+/** Detalle de `reference_not_editable`: motivo, ruta y montaje. */
+export interface DetalleNoEditable {
+  reason: string
+  path?: string
+  missing_mount?: string
+}

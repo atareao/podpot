@@ -97,6 +97,16 @@ export default function App() {
               }
             />
             <Route
+              path="/editar-referencia/:entidad"
+              element={
+                <SoloConSesion>
+                  <Suspense fallback={<Spin tip="Cargando el editor…" />}>
+                    <Editor modo="referenciado" />
+                  </Suspense>
+                </SoloConSesion>
+              }
+            />
+            <Route
               path="/crear/editor"
               element={
                 <SoloConSesion>

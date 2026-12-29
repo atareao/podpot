@@ -38,6 +38,20 @@ export interface ReferenciaDelModelo {
   target_id?: string
   target_name?: string
   by_name: boolean
+  /** Ruta de archivo ya expandida, si es referencia de archivo. */
+  file_path?: string
+  /** Ruta real del destino si existe, siguiendo enlaces. */
+  real_path?: string
+  /** Si se puede abrir en el editor de referenciados. */
+  editable: boolean
+  /** Por qué no es editable, si no lo es. */
+  unavailable_reason?: string
+  /** Montaje exacto que falta, en forma `Volume=…`, si procede. */
+  missing_mount?: string
+  /** Tamaño del destino regular, si existe. */
+  size?: number
+  /** Fecha de modificación del destino regular, en segundos. */
+  modified_at?: number
 }
 
 /** La capa de archivo de un servicio o recurso. */

@@ -5,14 +5,17 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import {
   abrirContenido,
+  abrirReferenciado,
   crearContenido,
   estadoDelGenerador,
   guardarContenido,
+  guardarReferenciado,
   restaurarCopia,
 } from '../api/editor'
 import { ErrorDeApi, esErrorDeReautenticacion } from '../api/envelope'
 import { mensajeDeError } from '../api/errores'
 import { irAReautenticar } from '../api/sesion'
+import { CopiasPrevias } from '../components/CopiasPrevias/CopiasPrevias'
 import { EditorDeTexto } from '../components/EditorDeTexto/EditorDeTexto'
 import { claves } from '../hooks/claves'
 import { borrarBorrador, guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
@@ -22,12 +25,15 @@ import type { TipoDeRecurso } from '../lib/plantillas'
 import type {
   DetalleConflicto,
   DetalleDemasiadoGrande,
+  DetalleNoEditable,
   DetalleRecargaFallida,
   DetalleRechazo,
   DetalleSinCopia,
   DetalleSinGenerador,
   EstadoGenerador,
   Huella,
+  IdentidadReferencia,
+  ReferenciadoAbierto,
 } from '../types/editor'
 
 const { Paragraph, Text, Title } = Typography
@@ -40,7 +46,7 @@ type Desenlace =
   | { tipo: 'error'; mensaje: string }
 
 interface Props {
-  modo: 'editar' | 'crear'
+  modo: 'editar' | 'crear' | 'referenciado'
 }
 
 function detalleDe<T>(error: unknown): T | null {
@@ -61,23 +67,42 @@ function tamanoLegible(bytes: number): string {
  *
  * Editar abre el contenido con su huella; crear precarga la plantilla
  * del camino elegido y el archivo no existe hasta guardar. Guardar
- * valida con el generador en el servidor: si no valida, el texto se
- * queda y la salida se enseña; si hay conflicto, la diferencia y tres
- * salidas explícitas; sin generador, solo lectura con motivo. Nada
- * se reinicia al guardar: queda pendiente de aplicar.
+ * un Quadlet valida con el generador en el servidor: si no valida, el
+ * texto se queda y la salida se enseña; si hay conflicto, la
+ * diferencia y tres salidas explícitas; sin generador, solo lectura
+ * con motivo. El modo referenciado abre por identidad declarada
+ * —entidad, clave y valor—, pide reautenticación también al abrir y
+ * guarda sin generador ni recarga. Nada se reinicia al guardar:
+ * queda pendiente de aplicar.
  */
 export default function Editor({ modo }: Props) {
   // Confirmaciones por la instancia de `App`: el método estático de
   // `Modal` crea su raíz con la API antigua de ReactDOM, retirada en
   // React 19, y el diálogo no llega a pintarse.
   const { modal } = App.useApp()
-  const { archivo: archivoDeRuta } = useParams()
+  const { archivo: archivoDeRuta, entidad: entidadDeRuta } = useParams()
   const [parametros] = useSearchParams()
   const navegar = useNavigate()
   const queryClient = useQueryClient()
 
+  const identidad = useMemo<IdentidadReferencia | null>(() => {
+    if (modo !== 'referenciado') return null
+    const key = parametros.get('key')
+    const value = parametros.get('value')
+    if (!entidadDeRuta || key === null || value === null) return null
+    return { entity_id: entidadDeRuta, key, value }
+  }, [modo, entidadDeRuta, parametros])
+
+  // En referenciado, `archivo` es la clave compuesta de la identidad:
+  // sirve para el borrador y la caché de copias, nunca como ruta.
   const archivo =
-    modo === 'editar' ? (archivoDeRuta ?? '') : (parametros.get('archivo') ?? '')
+    modo === 'editar'
+      ? (archivoDeRuta ?? '')
+      : modo === 'referenciado'
+        ? identidad !== null
+          ? `${identidad.entity_id}\n${identidad.key}\n${identidad.value}`
+          : ''
+        : (parametros.get('archivo') ?? '')
 
   const plantilla = useMemo(() => {
     if (modo !== 'crear') return ''
@@ -98,6 +123,9 @@ export default function Editor({ modo }: Props) {
   const [huellaBase, setHuellaBase] = useState<Huella | null>(null)
   const [generador, setGenerador] = useState<EstadoGenerador | null>(null)
   const [esPropia, setEsPropia] = useState(false)
+  const [referenciado, setReferenciado] = useState<ReferenciadoAbierto | null>(null)
+  const [noEditable, setNoEditable] = useState<DetalleNoEditable | null>(null)
+  const [aperturaPideReauth, setAperturaPideReauth] = useState(false)
   const [guardando, setGuardando] = useState(false)
   const [desenlace, setDesenlace] = useState<Desenlace | null>(null)
   const [pendienteReauth, setPendienteReauth] = useState(false)
@@ -107,19 +135,43 @@ export default function Editor({ modo }: Props) {
   const retorno = useMemo(() => {
     if (modo === 'editar') return `/editar/${encodeURIComponent(archivo)}`
     const consulta = parametros.toString()
+    if (modo === 'referenciado') {
+      return `/editar-referencia/${encodeURIComponent(identidad?.entity_id ?? '')}${consulta ? `?${consulta}` : ''}`
+    }
     return `/crear/editor${consulta ? `?${consulta}` : ''}`
-  }, [modo, archivo, parametros])
+  }, [modo, archivo, parametros, identidad])
 
   const abrir = useCallback(async () => {
     setCargando(true)
     setErrorDeApertura(null)
     setDemasiadoGrande(null)
+    setNoEditable(null)
+    setAperturaPideReauth(false)
     try {
       if (modo === 'editar') {
         const abierto = await abrirContenido(archivo)
         const borrador = leerBorrador(archivo, 'editar')
         setGenerador(abierto.generator)
         setEsPropia(abierto.protected)
+        if (borrador) {
+          setTexto(borrador.texto)
+          setHuellaBase(borrador.huella_base ?? abierto.fingerprint)
+          setTextoBase(abierto.content)
+        } else {
+          setTexto(abierto.content)
+          setTextoBase(abierto.content)
+          setHuellaBase(abierto.fingerprint)
+        }
+      } else if (modo === 'referenciado') {
+        if (identidad === null) {
+          setErrorDeApertura('Falta la identidad del archivo referenciado en la ruta.')
+          return
+        }
+        const abierto = await abrirReferenciado(identidad)
+        const borrador = leerBorrador(archivo, 'referenciado')
+        setReferenciado(abierto)
+        setGenerador(null)
+        setEsPropia(false)
         if (borrador) {
           setTexto(borrador.texto)
           setHuellaBase(borrador.huella_base ?? abierto.fingerprint)
@@ -139,15 +191,21 @@ export default function Editor({ modo }: Props) {
       }
     } catch (error) {
       const detalle = detalleDe<DetalleDemasiadoGrande>(error)
-      if (error instanceof ErrorDeApi && error.code === 'content_too_large' && detalle) {
+      if (esErrorDeReautenticacion(error)) {
+        setAperturaPideReauth(true)
+      } else if (error instanceof ErrorDeApi && error.code === 'content_too_large' && detalle) {
         setDemasiadoGrande(detalle)
+      } else if (error instanceof ErrorDeApi && error.code === 'reference_not_editable') {
+        const detalleNoEditable = detalleDe<DetalleNoEditable>(error)
+        if (detalleNoEditable) setNoEditable(detalleNoEditable)
+        else setErrorDeApertura(mensajeDeError(error))
       } else {
         setErrorDeApertura(mensajeDeError(error))
       }
     } finally {
       setCargando(false)
     }
-  }, [archivo, modo, plantilla])
+  }, [archivo, modo, plantilla, identidad])
 
   useEffect(() => {
     const clave = `${modo}:${archivo}`
@@ -156,7 +214,7 @@ export default function Editor({ modo }: Props) {
     void abrir()
   }, [abrir, archivo, modo])
 
-  const sinGenerador = generador !== null && !generador.available
+  const sinGenerador = modo !== 'referenciado' && generador !== null && !generador.available
   const hayCambios = texto !== textoBase
 
   async function guardar() {
@@ -168,12 +226,17 @@ export default function Editor({ modo }: Props) {
       const resultado =
         modo === 'crear'
           ? await crearContenido(archivo, texto)
-          : await guardarContenido(archivo, texto, huellaBase as Huella)
+          : modo === 'referenciado'
+            ? await guardarReferenciado(identidad as IdentidadReferencia, texto, huellaBase as Huella)
+            : await guardarContenido(archivo, texto, huellaBase as Huella)
       borrarBorrador()
       setHuellaBase(resultado.fingerprint)
       setTextoBase(texto)
       setDesenlace({ tipo: 'guardado', sinCambios: resultado.unchanged })
       void queryClient.invalidateQueries({ queryKey: claves.modelo })
+      if (modo === 'referenciado') {
+        void queryClient.invalidateQueries({ queryKey: claves.copias(archivo) })
+      }
       if (modo === 'crear') {
         navegar(`/?creada=${encodeURIComponent(archivo)}`)
       }
@@ -204,6 +267,14 @@ export default function Editor({ modo }: Props) {
           message: detalle?.message ?? error.message,
           searched_paths: detalle?.searched_paths ?? [],
         })
+      } else if (error instanceof ErrorDeApi && error.code === 'reference_not_editable') {
+        const detalle = detalleDe<DetalleNoEditable>(error)
+        setDesenlace({
+          tipo: 'error',
+          mensaje: detalle
+            ? `${detalle.reason}${detalle.missing_mount ? ` Montaje que falta: ${detalle.missing_mount}` : ''}`
+            : error.message,
+        })
       } else if (error instanceof ErrorDeApi && error.code === 'backup_unavailable') {
         const detalle = detalleDe<DetalleSinCopia>(error)
         setDesenlace({ tipo: 'error', mensaje: detalle?.message ?? error.message })
@@ -216,11 +287,19 @@ export default function Editor({ modo }: Props) {
   }
 
   function saltarAReautenticar(forzar: boolean) {
+    // Abrir un referenciado pide reautenticación antes de enseñar
+    // nada: sin texto editado no hay borrador que conservar, y un
+    // borrador vacío pisaría el contenido al volver.
+    if (modo === 'referenciado' && !hayCambios) {
+      irAReautenticar(retorno)
+      return
+    }
     const cupo = guardarBorrador({
       file_name: archivo,
       modo,
       texto,
       huella_base: huellaBase ?? undefined,
+      identidad: identidad ?? undefined,
     })
     if (!cupo && !forzar) {
       setBorradorNoCabe(true)
@@ -307,7 +386,11 @@ export default function Editor({ modo }: Props) {
       <Space direction="vertical" size="middle" style={{ width: '100%' }}>
         <div className="podpot-cabecera-de-pagina">
           <Title level={3} style={{ margin: 0 }}>
-            {modo === 'crear' ? `Crear ${archivo}` : `Editar ${archivo}`}
+            {modo === 'crear'
+              ? `Crear ${archivo}`
+              : modo === 'referenciado'
+                ? `Editar ${referenciado?.path ?? 'archivo referenciado'}`
+                : `Editar ${archivo}`}
           </Title>
           <Link to={modo === 'crear' ? '/crear' : '/'}>Volver</Link>
         </div>
@@ -319,6 +402,33 @@ export default function Editor({ modo }: Props) {
             escribe <Text code>AutoUpdate=</Text>: la política de actualización llega en la
             fase 5.
           </Paragraph>
+        )}
+
+        {modo === 'referenciado' && referenciado && (
+          <Alert
+            type="info"
+            showIcon
+            message="Archivo referenciado"
+            description={
+              <>
+                <div>
+                  Lo declara {referenciado.entity_id} con {referenciado.key}=
+                  {referenciado.value}. Guardar no valida con el generador, no recarga
+                  systemd y no reinicia nada: quedará pendiente de aplicar
+                  {referenciado.affected_cards.length > 0
+                    ? ` en ${referenciado.affected_cards.join(', ')}`
+                    : ''}
+                  .
+                </div>
+                {referenciado.symlink && (
+                  <div>
+                    Es un enlace simbólico: se edita su destino, {referenciado.real_path},
+                    y el enlace queda como está.
+                  </div>
+                )}
+              </>
+            }
+          />
         )}
 
         {esPropia && (
@@ -360,6 +470,39 @@ export default function Editor({ modo }: Props) {
           <Alert type="error" showIcon message="No se pudo abrir" description={errorDeApertura} />
         )}
 
+        {aperturaPideReauth && (
+          <Alert
+            type="warning"
+            showIcon
+            message="Abrir este archivo pide reautenticación reciente"
+            description="Puede contener secretos: sin autenticación reciente no se enseña su contenido."
+            action={
+              <Button size="small" onClick={() => saltarAReautenticar(false)}>
+                Reautenticarse
+              </Button>
+            }
+          />
+        )}
+
+        {noEditable && (
+          <Alert
+            type="warning"
+            showIcon
+            message="Este archivo referenciado no se puede editar desde el panel"
+            description={
+              <>
+                <div>{noEditable.reason}</div>
+                {noEditable.path && <div>Ruta resuelta: {noEditable.path}</div>}
+                {noEditable.missing_mount && (
+                  <div>
+                    Montaje que falta: <Text code>{noEditable.missing_mount}</Text>
+                  </div>
+                )}
+              </>
+            }
+          />
+        )}
+
         {demasiadoGrande && (
           <Alert
             type="warning"
@@ -369,13 +512,13 @@ export default function Editor({ modo }: Props) {
           />
         )}
 
-        {!cargando && !errorDeApertura && !demasiadoGrande && (
+        {!cargando && !errorDeApertura && !demasiadoGrande && !aperturaPideReauth && !noEditable && (
           <>
             <EditorDeTexto
               valor={texto}
               alCambiar={setTexto}
               soloLectura={sinGenerador}
-              etiqueta={`Contenido de ${archivo}`}
+              etiqueta={`Contenido de ${modo === 'referenciado' ? (referenciado?.path ?? 'archivo referenciado') : archivo}`}
             />
 
             {pendienteReauth && (
@@ -418,9 +561,11 @@ export default function Editor({ modo }: Props) {
                 description={
                   desenlace.sinCambios
                     ? 'No se copió ni se recargó nada.'
-                    : esPropia
-                      ? 'No se aplicará hasta el siguiente reinicio de podpot.'
-                      : 'Nada se ha reiniciado: aplica el cambio desde la tarjeta cuando quieras.'
+                    : modo === 'referenciado'
+                      ? `Sin validación ni recarga: nada se ha reiniciado. Queda pendiente de aplicar${referenciado && referenciado.affected_cards.length > 0 ? ` en ${referenciado.affected_cards.join(', ')}` : ''}.`
+                      : esPropia
+                        ? 'No se aplicará hasta el siguiente reinicio de podpot.'
+                        : 'Nada se ha reiniciado: aplica el cambio desde la tarjeta cuando quieras.'
                 }
               />
             )}
@@ -509,7 +654,7 @@ export default function Editor({ modo }: Props) {
               <Button
                 type="primary"
                 loading={guardando}
-                disabled={sinGenerador || (modo === 'editar' && huellaBase === null)}
+                disabled={sinGenerador || (modo !== 'crear' && huellaBase === null)}
                 onClick={() => void guardar()}
               >
                 {modo === 'crear' ? 'Crear' : 'Guardar'}
@@ -517,6 +662,18 @@ export default function Editor({ modo }: Props) {
               <Button onClick={cancelar}>Cancelar</Button>
               {hayCambios && <Text type="secondary">Cambios sin guardar</Text>}
             </Space>
+
+            {modo === 'referenciado' && identidad !== null && referenciado && (
+              <CopiasPrevias
+                archivo={archivo}
+                etiqueta={referenciado.path}
+                referenciado={identidad}
+                alRestaurar={() => {
+                  void queryClient.invalidateQueries({ queryKey: claves.modelo })
+                  void abrir()
+                }}
+              />
+            )}
           </>
         )}
       </Space>

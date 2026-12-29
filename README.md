@@ -38,14 +38,20 @@ What podpot is today:
   outside the root with restore from the sheet, saves atomically,
   reloads without restarting and marks the change pending apply with
   a button that restarts only affected services that were already
-  running. With no generator reachable the editor is read-only and
-  says which mount is missing. Podpot's own Quadlet edits validated
+  running. With no generator reachable the Quadlet editor is read-only
+  and says which mount is missing. Referenced files resolve against
+  the model —never a free path from the client— and any accessible
+  one edits with the same net, secrets included: step-up also on
+  open, backup, fingerprint conflict and atomic save, but no
+  generator and no reload; a symlink edits its target and says so,
+  and an unreachable reference names the exact mount that is missing.
+  Podpot's own Quadlet edits validated
   without applying until the next restart. The phase 0 lock stays
   intact: allowlist, 7-day session, CSRF header, allowed hosts and
   step-up reauthentication. Logs come from the Podman API, by file
   name, and live state over SSE.
 
-What podpot is **not** yet: referenced-file editing, move or rename
+What podpot is **not** yet: move or rename
 card by label, layered deletion, Down, Build or Update per card,
 journald logs, usage graphs, terminal, reference-safe cleanup
 —externals have no exit until then— or governed native auto-update

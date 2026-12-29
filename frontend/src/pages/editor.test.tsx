@@ -6,14 +6,17 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { ErrorDeApi } from '../api/envelope'
 import {
   abrirContenido,
+  abrirReferenciado,
   crearContenido,
   estadoDelGenerador,
   guardarContenido,
+  guardarReferenciado,
+  listarCopiasReferenciado,
   restaurarCopia,
 } from '../api/editor'
 import { irAReautenticar } from '../api/sesion'
 import { guardarBorrador } from '../lib/borradorDeEdicion'
-import type { ContenidoAbierto } from '../types/editor'
+import type { ContenidoAbierto, ReferenciadoAbierto } from '../types/editor'
 import Editor from './editor'
 
 // La capa de red se dobla entera: las pruebas de pantalla no hablan con la API.
@@ -23,6 +26,10 @@ vi.mock('../api/editor', () => ({
   crearContenido: vi.fn(),
   estadoDelGenerador: vi.fn(),
   listarCopias: vi.fn(),
+  abrirReferenciado: vi.fn(),
+  guardarReferenciado: vi.fn(),
+  listarCopiasReferenciado: vi.fn().mockResolvedValue([]),
+  restaurarCopiaReferenciado: vi.fn(),
   restaurarCopia: vi.fn(),
 }))
 
@@ -61,6 +68,54 @@ function montarEditar() {
         <MemoryRouter initialEntries={['/editar/web.container']}>
           <Routes>
             <Route path="/editar/:archivo" element={<Editor modo="editar" />} />
+            <Route path="/" element={<PanelFalso />} />
+          </Routes>
+        </MemoryRouter>
+      </AppDeAntd>
+    </QueryClientProvider>,
+  )
+}
+
+const IDENTIDAD = {
+  entity_id: 'web.container',
+  key: 'AuthFile',
+  value: '/home/lorenzo/secreto.json',
+}
+
+function referenciadoAbierto(
+  campos: Partial<ReferenciadoAbierto> = {},
+): ReferenciadoAbierto {
+  return {
+    ...IDENTIDAD,
+    path: '/home/lorenzo/secreto.json',
+    real_path: '/home/lorenzo/real/secreto.json',
+    symlink: true,
+    content: '{"secreto":1}\n',
+    fingerprint: HUELLA,
+    backups: [],
+    affected_cards: ['atareao'],
+    affected_services: ['web.container'],
+    ...campos,
+  }
+}
+
+function montarReferenciado() {
+  const cliente = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  return render(
+    <QueryClientProvider client={cliente}>
+      <AppDeAntd>
+        <MemoryRouter
+          initialEntries={[
+            '/editar-referencia/web.container?key=AuthFile&value=%2Fhome%2Florenzo%2Fsecreto.json',
+          ]}
+        >
+          <Routes>
+            <Route
+              path="/editar-referencia/:entidad"
+              element={<Editor modo="referenciado" />}
+            />
             <Route path="/" element={<PanelFalso />} />
           </Routes>
         </MemoryRouter>
@@ -110,6 +165,10 @@ beforeEach(() => {
   vi.resetAllMocks()
   sessionStorage.clear()
   vi.mocked(abrirContenido).mockResolvedValue(abierto())
+  vi.mocked(abrirReferenciado).mockResolvedValue(referenciadoAbierto())
+  vi.mocked(listarCopiasReferenciado).mockResolvedValue([
+    { id: 'copia-1', created_at: 1767000000, actor: 'lorenzo', fingerprint: HUELLA },
+  ])
   vi.mocked(estadoDelGenerador).mockResolvedValue({
     available: true,
     path: '/usr/lib/podman/quadlet',
@@ -382,4 +441,91 @@ describe('editor de texto', () => {
     ).toBeInTheDocument()
     expect(screen.queryByText(/Panel \//)).not.toBeInTheDocument()
   })
+  it('referenciado tras enlace se guarda sin generador ni recarga y lista copias', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(guardarReferenciado).mockResolvedValue({
+      ...IDENTIDAD,
+      path: '/home/lorenzo/secreto.json',
+      real_path: '/home/lorenzo/real/secreto.json',
+      symlink: true,
+      fingerprint: { ...HUELLA, digest: 'def' },
+      backup_id: 'copia-2',
+      reloaded: false,
+      unchanged: false,
+      affected_cards: ['atareao'],
+      affected_services: ['web.container'],
+    })
+    montarReferenciado()
+
+    const area = await screen.findByLabelText(
+      'Contenido de /home/lorenzo/secreto.json',
+    )
+    expect(area).toHaveValue('{"secreto":1}\n')
+    expect(screen.getByText('Archivo referenciado')).toBeInTheDocument()
+    expect(
+      screen.getByText(/se edita su destino, \/home\/lorenzo\/real\/secreto\.json/),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/no recarga systemd y no reinicia nada/)).toBeInTheDocument()
+    // Las copias del referenciado viven en su editor.
+    expect(await screen.findByRole('button', { name: 'Restaurar' })).toBeInTheDocument()
+
+    await usuario.clear(area)
+    await usuario.type(area, 'secreto nuevo')
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(guardarReferenciado)).toHaveBeenCalledWith(
+        IDENTIDAD,
+        'secreto nuevo',
+        HUELLA,
+      ),
+    )
+    expect(await screen.findByText('Guardado y pendiente de aplicar')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Sin validación ni recarga: nada se ha reiniciado/),
+    ).toBeInTheDocument()
+    expect(vi.mocked(guardarContenido)).not.toHaveBeenCalled()
+  })
+
+  it('abrir un referenciado sin reauth reciente no enseña contenido', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(abrirReferenciado).mockRejectedValue(
+      new ErrorDeApi(403, 'reauth_required', 'reautentícate'),
+    )
+    montarReferenciado()
+
+    expect(
+      await screen.findByText('Abrir este archivo pide reautenticación reciente'),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Contenido de/)).not.toBeInTheDocument()
+    await usuario.click(screen.getByRole('button', { name: 'Reautenticarse' }))
+    expect(vi.mocked(irAReautenticar)).toHaveBeenCalledWith(
+      '/editar-referencia/web.container?key=AuthFile&value=%2Fhome%2Florenzo%2Fsecreto.json',
+    )
+    // Sin texto editado no se deja borrador que pise el contenido.
+    expect(sessionStorage.getItem('podpot:borrador-de-edicion')).toBeNull()
+  })
+
+  it('referenciado no editable enseña motivo y montaje que falta', async () => {
+    vi.mocked(abrirReferenciado).mockRejectedValue(
+      new ErrorDeApi(409, 'reference_not_editable', 'no editable', {
+        reason: 'no existe y su directorio padre tampoco',
+        path: '/fuera/secreto.json',
+        missing_mount: 'Volume=/fuera:/fuera:rw',
+      }),
+    )
+    montarReferenciado()
+
+    expect(
+      await screen.findByText(
+        'Este archivo referenciado no se puede editar desde el panel',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('no existe y su directorio padre tampoco'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Volume=/fuera:/fuera:rw')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Contenido de/)).not.toBeInTheDocument()
+  })
+
 })

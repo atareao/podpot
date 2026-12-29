@@ -1,9 +1,9 @@
 # Editor seguro: generador y copias previas
 
-Estado: editor en el panel (fase 2, PR 2). La ruta diferida del
-editor edita el texto entero, la creación por los tres caminos termina
-en él con plantilla y el formulario tipado con su guarda canónica
-murió. Los archivos referenciados llegan en el PR 3.
+Estado: editor en el panel con archivos referenciados (fase 2,
+PR 3). La ruta diferida del editor edita el texto entero, la creación
+por los tres caminos termina en él con plantilla y el formulario
+tipado con su guarda canónica murió.
 
 ## Qué hace guardar
 
@@ -28,6 +28,39 @@ murió. Los archivos referenciados llegan en el PR 3.
   validación, copia de lo sustituido, atómico y recarga.
 - El contenido editable se acota a 1 MiB.
 
+## Archivos referenciados
+
+Cualquier ruta referenciada a la que el proceso tenga acceso es
+editable, secretos y credenciales incluidos, sin valla de HOME. La
+identidad no es una ruta libre del cliente: es la entidad que lo
+declara más la clave y el valor declarados, y el servidor lo resuelve
+contra las referencias del modelo. Lo no declarado no se abre aunque
+exista: el editor no es un lector de archivos arbitrarios.
+
+- Abrir también pide reautenticación reciente, porque enseña el
+  contenido. Listar copias, guardar y restaurar, igual.
+- Guardar lleva copia previa, huella, conflicto bloqueante y
+  escritura atómica, pero no valida con el generador ni recarga
+  systemd: sin generador alcanzable los referenciados se siguen
+  guardando. Queda pendiente de aplicar en las tarjetas afectadas.
+- Un enlace simbólico se edita en su destino y se dice: se enseña la
+  ruta real, se guarda sobre el destino con sus permisos y el enlace
+  sigue siendo enlace.
+- La resolución expande `%h`, `%%`, `~` y relativos contra la raíz.
+  Un especificador que no se sabe expandir se enseña no accesible con
+  su motivo, sin inventar montaje.
+- Si el archivo no existe pero su directorio padre sí, es una
+  referencia rota y no se crea en silencio. Si ni el padre existe,
+  desde dentro no se distingue montaje ausente de árbol ausente: se
+  enseña no accesible con el montaje exacto que lo resuelve, en forma
+  `Volume=<padre>:<padre>:rw`. Un directorio referenciado es un
+  montaje válido, no una referencia rota, y no se edita como texto.
+- Si la ruta real es un Quadlet descubierto, no se edita por la vía
+  referenciada: se enlaza a su editor de Quadlet, con validación y
+  recarga.
+- El contenido nunca va al journal ni a la URL. El registro dice qué
+  archivo y qué tarjetas, nunca qué llevaba dentro.
+
 ## Qué montar
 
 El ejemplo `examples/podpot.container` trae los montajes mínimos
@@ -50,7 +83,8 @@ journal y la identidad automática llegan en la fase 6.
 
 ## Sin generador alcanzable
 
-Sin generador no se guarda ningún Quadlet. Abrir el contenido,
+Sin generador no se guarda ningún Quadlet; los referenciados sí,
+porque su red es copia, conflicto y atomicidad. Abrir el contenido,
 listar copias y el resto del panel funcionan igual; guardar, crear
 por el pipeline y restaurar se bloquean con el motivo y la ruta
 declarada o las rutas buscadas, sin tocar el disco. No hay vía
@@ -67,11 +101,19 @@ copia previa no hay guardado.
   copias y estado del generador.
 - `PUT /api/v1/editor/quadlets/{file}/content`: contenido y huella
   base. Guardar es delicado: reautenticación si la última fue hace
-  más de 15 minutos, y la Quadlet propia sigue bloqueada hasta que
-  el editor llegue al panel.
+  más de 15 minutos. La Quadlet propia se edita validada sin aplicar
+  hasta el reinicio.
 - `GET /api/v1/editor/quadlets/{file}/backups`: las copias previas.
 - `POST /api/v1/editor/quadlets/{file}/restore`: copia por
   identificador opaco y huella base, también delicado.
+- `GET /api/v1/editor/references/{entity}/content?key=…&value=…`:
+  abre el referenciado declarado por esa entidad con esa clave y ese
+  valor. Delicado también al abrir.
+- `PUT /api/v1/editor/references/{entity}/content`: clave, valor,
+  contenido y huella base. Sin generador ni recarga.
+- `GET /api/v1/editor/references/{entity}/backups?key=…&value=…` y
+  `POST /api/v1/editor/references/{entity}/restore`: copias y
+  restauración del referenciado, delicados igual.
 
 Los desenlaces que necesitan detalle lo llevan en `details` dentro
 de la envoltura de error: contenido y huella actuales en conflicto
@@ -81,3 +123,6 @@ de la envoltura de error: contenido y huella actuales en conflicto
 con el archivo ya guardado (`reload_failed_after_save`) y tamaño y
 límite cuando el contenido no cabe (`content_too_large`). El
 contenido editado y la salida del generador nunca van al journal.
+Un referenciado no declarado contesta `reference_not_found` sin leer
+nada; uno declarado pero no editable, `reference_not_editable` con
+motivo, ruta resuelta y montaje que falta si procede.
