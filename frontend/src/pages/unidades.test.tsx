@@ -585,7 +585,7 @@ describe('visor de logs desde el panel', () => {
     // Un solo canal, el de la tarjeta; la última suscripción es la suya
     // (la primera es la del listado en vivo, abierta al montar la pantalla).
     const fuente = EventSourceFalso.instancias.at(-1)!
-    expect(fuente.url).toBe('/api/v1/model/cards/own%3Aweb.container/logs/stream')
+    expect(fuente.url).toBe('/api/v1/model/cards/label%3Aweb/logs/stream')
   })
 
   it('abre el visor de la tarjeta entera desde su botón «Logs»', async () => {
@@ -603,7 +603,7 @@ describe('visor de logs desde el panel', () => {
     ).toBeInTheDocument()
     expect(screen.getByLabelText('Filtrar por servicio')).toHaveValue('')
     const fuente = EventSourceFalso.instancias.at(-1)!
-    expect(fuente.url).toBe('/api/v1/model/cards/own%3Aweb.container/logs/stream')
+    expect(fuente.url).toBe('/api/v1/model/cards/label%3Aweb/logs/stream')
   })
 })
 
