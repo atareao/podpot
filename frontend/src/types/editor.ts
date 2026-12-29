@@ -58,9 +58,10 @@ export interface DetalleConflicto {
   current_fingerprint: Huella
 }
 
-/** Detalle de `generator_rejected`: la salida del generador. */
+/** Detalle de `generator_rejected`: salida y archivo rechazado. */
 export interface DetalleRechazo {
-  output: string
+  generator_output: string
+  file_name?: string
 }
 
 /** Detalle de `generator_unavailable`: motivo y rutas buscadas. */
@@ -131,4 +132,57 @@ export interface DetalleNoEditable {
   reason: string
   path?: string
   missing_mount?: string
+}
+
+/** Un archivo del plan de mover o renombrar, con su huella. */
+export interface ArchivoDelPlan {
+  file_name: string
+  fingerprint: Huella
+}
+
+/**
+ * El plan exacto de mover o renombrar: origen, destino, si el
+ * destino ya existe y los servicios se unen a él, la lista de
+ * archivos con su huella y el estado del generador.
+ */
+export interface PlanDeEtiqueta {
+  source_card?: string
+  destination_card?: string
+  destination_exists: boolean
+  destination_services: string[]
+  files: ArchivoDelPlan[]
+  unchanged: boolean
+  generator: EstadoGenerador
+}
+
+/** Un archivo ya movido o renombrado, con su copia previa. */
+export interface ArchivoMovido {
+  file_name: string
+  fingerprint: Huella
+  backup_id?: string
+}
+
+/** El resultado de mover o renombrar que llegó a término. */
+export interface ResultadoEtiqueta {
+  source_card?: string
+  destination_card?: string
+  destination_existed: boolean
+  files: ArchivoMovido[]
+  reloaded: boolean
+  unchanged: boolean
+}
+
+/** Detalle de `card_move_blocked`: motivo y archivo que bloquea. */
+export interface DetalleBloqueoEtiqueta {
+  reason: string
+  file_name?: string
+}
+
+/** Detalle de `partial_card_move`: lo restaurado y lo que no. */
+export interface DetalleParcialEtiqueta {
+  failed_file: string
+  reason: string
+  restored: string[]
+  not_restored: string[]
+  backups: { file_name: string; backup_id: string }[]
 }

@@ -148,6 +148,16 @@ pub fn router(state: AppState) -> Router {
             "/editor/references/{entity}/restore",
             post(editor::restaurar_referenciado),
         )
+        .route(
+            "/editor/services/{file}/move/plan",
+            post(editor::plan_mover),
+        )
+        .route("/editor/services/{file}/move", post(editor::mover))
+        .route(
+            "/editor/cards/{id}/rename/plan",
+            post(editor::plan_renombrar),
+        )
+        .route("/editor/cards/{id}/rename", post(editor::renombrar))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             security::mutacion_o_sse,

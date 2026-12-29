@@ -13,6 +13,7 @@
 //! canónica murió cuando el editor llegó al panel.
 
 pub mod copias;
+pub mod etiqueta;
 pub mod generador;
 
 use std::path::{Path, PathBuf};
@@ -21,7 +22,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use crate::modelo::ReferenciadoResuelto;
-use crate::quadlet::{Quadlet, QuadletError, store};
+use crate::quadlet::{Quadlet, QuadletError, QuadletKind, store};
 use crate::systemd::{SystemdClient, SystemdError};
 use copias::CopiaInfo;
 use generador::{EstadoGenerador, ValidadorQuadlet};
@@ -102,6 +103,8 @@ pub enum EditorError {
     NoValida {
         /// La salida recortada del generador.
         salida: String,
+        /// El archivo del conjunto que no validó, si se sabe.
+        file_name: Option<String>,
     },
 
     /// No hay generador que juzgue: no se guarda.
@@ -183,6 +186,57 @@ pub enum EditorError {
         /// Montaje exacto que falta, si procede.
         montaje: Option<String>,
     },
+
+    /// Mover o renombrar se bloquea antes de tocar disco: nombre
+    /// destino inválido, etiqueta ambigua o membresía que ya no es
+    /// la del plan.
+    #[error("{motivo}")]
+    BloqueoEtiqueta {
+        /// El archivo que bloquea, si es uno concreto.
+        file_name: Option<String>,
+        /// Por qué se bloquea, en lenguaje llano.
+        motivo: String,
+    },
+
+    /// Un archivo del conjunto cambió desde el plan: no se escribe
+    /// ninguno y se nombra el que entró en conflicto.
+    #[error("{file_name} cambió en disco desde el plan: no se escribió ningún archivo")]
+    ConflictoConjunto {
+        /// El archivo en conflicto.
+        file_name: String,
+        /// Por qué no casa con el plan.
+        motivo: String,
+        /// Su huella actual, para volver a pedir el plan.
+        huella: Box<Huella>,
+    },
+
+    /// La escritura múltiple falló a mitad: lo escrito se restauró
+    /// —o se intentó— y el parcial se dice con su lista exacta.
+    #[error(
+        "la escritura quedó parcial al fallar {fallo}: restaurados {restaurados:?},          sin restaurar {no_restaurados:?}"
+    )]
+    ParcialEtiqueta {
+        /// El archivo cuya escritura falló.
+        fallo: String,
+        /// Por qué falló, sin rutas del despliegue.
+        motivo: String,
+        /// Archivos escritos y restaurados a su contenido anterior.
+        restaurados: Vec<String>,
+        /// Archivos escritos que no se pudieron restaurar.
+        no_restaurados: Vec<String>,
+        /// Las copias previas creadas, por archivo.
+        copias: Vec<(String, String)>,
+    },
+
+    /// La recarga falló con los archivos del conjunto ya escritos.
+    #[error("los archivos quedaron escritos pero la recarga de systemd falló: {causa}")]
+    RecargaFallidaConjunto {
+        /// Las copias previas para restaurar, por archivo.
+        copias: Vec<(String, String)>,
+        /// El fallo de systemd.
+        #[source]
+        causa: Box<SystemdError>,
+    },
 }
 
 /// Un Quadlet abierto para editar.
@@ -220,6 +274,81 @@ pub struct Guardado {
     pub reloaded: bool,
     /// Si el contenido ya era el que había: ni copia ni recarga.
     pub unchanged: bool,
+}
+
+/// Un archivo del plan de mover o renombrar, con su huella.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArchivoDelPlan {
+    /// El nombre del archivo que se tocaría.
+    pub file_name: String,
+    /// Su huella al pedir el plan: ejecutar la exige intacta.
+    pub fingerprint: Huella,
+}
+
+/// El plan exacto de mover o renombrar, antes de tocar nada.
+///
+/// La API rellena si el destino ya existe y qué servicios tiene,
+/// porque eso sale del modelo; el pipeline pone archivos, huellas
+/// y estado del generador, que salen del disco.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlanDeEtiqueta {
+    /// Tarjeta de origen, o nulo si el servicio va sin etiqueta.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_card: Option<String>,
+    /// Tarjeta destino, o nulo si va a tarjeta propia.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_card: Option<String>,
+    /// Si el destino ya es una tarjeta con servicios: se unen a
+    /// ella sabiéndolo, nunca en silencio.
+    pub destination_exists: bool,
+    /// Los servicios que ya tiene el destino, si existe.
+    pub destination_services: Vec<String>,
+    /// La lista exacta de archivos que se tocarían, con huella.
+    pub files: Vec<ArchivoDelPlan>,
+    /// Si ya está en el destino: ejecutar sería sin-cambios.
+    pub unchanged: bool,
+    /// El estado del generador: sin él, ejecutar se bloquea.
+    pub generator: EstadoGenerador,
+}
+
+/// Un archivo ya movido o renombrado.
+#[derive(Debug, Clone, Serialize)]
+pub struct ArchivoMovido {
+    /// El nombre del archivo.
+    pub file_name: String,
+    /// La huella del contenido ya escrito.
+    pub fingerprint: Huella,
+    /// La copia previa creada, si hubo cambio.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_id: Option<String>,
+}
+
+/// El resultado de mover o renombrar que llegó a término.
+#[derive(Debug, Clone, Serialize)]
+pub struct ResultadoEtiqueta {
+    /// Tarjeta de origen, o nulo si iba sin etiqueta.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_card: Option<String>,
+    /// Tarjeta destino, o nulo si quedó en tarjeta propia.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_card: Option<String>,
+    /// Si el destino ya existía y los servicios se unieron a él.
+    pub destination_existed: bool,
+    /// Los archivos tocados, con su huella y su copia.
+    pub files: Vec<ArchivoMovido>,
+    /// Si se pidió la única recarga de systemd.
+    pub reloaded: bool,
+    /// Si ya estaba en el destino: ni copia ni recarga.
+    pub unchanged: bool,
+}
+
+/// Un candidato del conjunto: lo que hay, lo que habría y su huella.
+struct CandidatoEtiqueta {
+    file_name: String,
+    actual: String,
+    huella: Huella,
+    nuevo: String,
 }
 
 /// Un archivo referenciado abierto para editar.
@@ -285,6 +414,10 @@ pub struct GuardadoSeguro<'a> {
     copias: Option<&'a Path>,
     generador: &'a dyn ValidadorQuadlet,
     systemd: &'a dyn SystemdClient,
+    /// Solo en tests: el archivo cuya escritura debe fallar, para
+    /// medir el parcial restaurado sin trucos de permisos.
+    #[cfg(test)]
+    fallo_al_escribir: Option<String>,
 }
 
 impl<'a> GuardadoSeguro<'a> {
@@ -300,6 +433,8 @@ impl<'a> GuardadoSeguro<'a> {
             copias,
             generador,
             systemd,
+            #[cfg(test)]
+            fallo_al_escribir: None,
         }
     }
 
@@ -622,6 +757,300 @@ impl<'a> GuardadoSeguro<'a> {
         let (contenido, _copia) = copias::leer(dir_copias, copia_id, &destino).await?;
         self.guardar_referenciado(resuelto, &contenido, base, actor)
             .await
+    }
+
+    /// El plan exacto de mover o renombrar, sin tocar disco.
+    ///
+    /// Resuelve cada archivo contra su etiqueta real: si la
+    /// membresía ya no es la que el modelo enseñó, si un archivo no
+    /// es `.container` o si su etiqueta no se puede reescribir sin
+    /// ambigüedad, el plan se bloquea nombrando el archivo y el
+    /// motivo. El destino que ya existe lo rellena la API desde el
+    /// modelo.
+    pub async fn plan_etiqueta(
+        &self,
+        archivos: &[String],
+        origen_esperado: Option<&str>,
+        destino: Option<&str>,
+    ) -> Result<PlanDeEtiqueta, EditorError> {
+        let candidatos = self
+            .candidatos_etiqueta(archivos, origen_esperado, destino)
+            .await?;
+        Ok(PlanDeEtiqueta {
+            source_card: origen_esperado.map(str::to_owned),
+            destination_card: destino.map(str::to_owned),
+            destination_exists: false,
+            destination_services: Vec::new(),
+            files: candidatos
+                .iter()
+                .map(|candidato| ArchivoDelPlan {
+                    file_name: candidato.file_name.clone(),
+                    fingerprint: candidato.huella.clone(),
+                })
+                .collect(),
+            unchanged: candidatos
+                .iter()
+                .all(|candidato| candidato.nuevo == candidato.actual),
+            generator: self.generador.estado(),
+        })
+    }
+
+    /// Ejecuta mover o renombrar exigiendo el plan enseñado.
+    ///
+    /// El orden es el contrato: membresía y huellas del plan contra
+    /// disco, validación del conjunto en un mismo contexto, huellas
+    /// otra vez, copias de todos, huellas antes de escribir,
+    /// escritura atómica de todos y una sola recarga sin reiniciar.
+    /// Si un candidato entra en conflicto o no valida, no se escribe
+    /// ninguno. Si la escritura falla a mitad, lo escrito se
+    /// restaura y el parcial se dice con su lista.
+    pub async fn ejecutar_etiqueta(
+        &self,
+        plan: &[ArchivoDelPlan],
+        origen_esperado: Option<&str>,
+        destino: Option<&str>,
+        actor: &str,
+    ) -> Result<ResultadoEtiqueta, EditorError> {
+        let archivos: Vec<String> = plan
+            .iter()
+            .map(|archivo| archivo.file_name.clone())
+            .collect();
+        let candidatos = self
+            .candidatos_etiqueta(&archivos, origen_esperado, destino)
+            .await?;
+
+        // La lista ejecutada es la lista confirmada: cada huella del
+        // plan tiene que seguir en disco tal cual se enseñó.
+        for (del_plan, candidato) in plan.iter().zip(&candidatos) {
+            if !del_plan.fingerprint.coincide_con(&candidato.huella) {
+                return Err(EditorError::ConflictoConjunto {
+                    file_name: candidato.file_name.clone(),
+                    motivo: "el archivo cambió en disco desde el plan".to_owned(),
+                    huella: Box::new(candidato.huella.clone()),
+                });
+            }
+        }
+
+        let componer =
+            |files: Vec<ArchivoMovido>, reloaded: bool, unchanged: bool| ResultadoEtiqueta {
+                source_card: origen_esperado.map(str::to_owned),
+                destination_card: destino.map(str::to_owned),
+                destination_existed: false,
+                files,
+                reloaded,
+                unchanged,
+            };
+
+        if candidatos
+            .iter()
+            .all(|candidato| candidato.nuevo == candidato.actual)
+        {
+            return Ok(componer(
+                candidatos
+                    .iter()
+                    .map(|candidato| ArchivoMovido {
+                        file_name: candidato.file_name.clone(),
+                        fingerprint: candidato.huella.clone(),
+                        backup_id: None,
+                    })
+                    .collect(),
+                false,
+                true,
+            ));
+        }
+
+        // Validación del conjunto: todos los candidatos sustituidos
+        // en el mismo contexto, que es el estado que va a existir.
+        let conjunto: Vec<(String, String)> = candidatos
+            .iter()
+            .map(|candidato| (candidato.file_name.clone(), candidato.nuevo.clone()))
+            .collect();
+        self.generador
+            .validar_conjunto(self.raiz, &conjunto)
+            .await?;
+
+        self.comprobar_huellas(&candidatos).await?;
+
+        // Copias de todos antes de escribir ninguno: sin copia de
+        // uno no hay escritura de ninguno.
+        let dir_copias = self.dir_copias()?;
+        let mut copias: Vec<(String, String)> = Vec::new();
+        for candidato in &candidatos {
+            let copia = copias::crear(
+                dir_copias,
+                &self.raiz.join(&candidato.file_name),
+                &candidato.file_name,
+                &candidato.actual,
+                &candidato.huella,
+                actor,
+            )
+            .await?;
+            copias.push((candidato.file_name.clone(), copia.id));
+        }
+
+        self.comprobar_huellas(&candidatos).await?;
+
+        // Escritura de todos. Si una falla a mitad, lo ya escrito se
+        // restaura desde su contenido anterior y el parcial se dice
+        // con la lista exacta de restaurados y no restaurados.
+        let mut escritos: Vec<&CandidatoEtiqueta> = Vec::new();
+        for candidato in &candidatos {
+            #[cfg(test)]
+            let resultado =
+                if self.fallo_al_escribir.as_deref() == Some(candidato.file_name.as_str()) {
+                    Err(QuadletError::WriteFailed {
+                        file_name: candidato.file_name.clone(),
+                        causa: std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            "fallo de escritura programado en el test",
+                        ),
+                    })
+                } else {
+                    store::reescribir(self.raiz, &candidato.file_name, &candidato.nuevo).await
+                };
+            #[cfg(not(test))]
+            let resultado =
+                store::reescribir(self.raiz, &candidato.file_name, &candidato.nuevo).await;
+            match resultado {
+                Ok(()) => escritos.push(candidato),
+                Err(causa) => {
+                    let mut restaurados = Vec::new();
+                    let mut no_restaurados = Vec::new();
+                    for escrito in &escritos {
+                        match store::reescribir(self.raiz, &escrito.file_name, &escrito.actual)
+                            .await
+                        {
+                            Ok(()) => restaurados.push(escrito.file_name.clone()),
+                            Err(error) => {
+                                tracing::error!(
+                                    fichero = %escrito.file_name,
+                                    error = %error,
+                                    "no se pudo restaurar un archivo del parcial"
+                                );
+                                no_restaurados.push(escrito.file_name.clone());
+                            }
+                        }
+                    }
+                    tracing::error!(
+                        fichero = %candidato.file_name,
+                        error = %causa,
+                        "la escritura del conjunto falló a mitad"
+                    );
+                    return Err(EditorError::ParcialEtiqueta {
+                        fallo: candidato.file_name.clone(),
+                        motivo: "no se pudo escribir el archivo".to_owned(),
+                        restaurados,
+                        no_restaurados,
+                        copias,
+                    });
+                }
+            }
+        }
+
+        let mut files = Vec::new();
+        for (candidato, (_, copia)) in candidatos.iter().zip(&copias) {
+            files.push(ArchivoMovido {
+                file_name: candidato.file_name.clone(),
+                fingerprint: self
+                    .huella_tras_guardar(&candidato.file_name, &candidato.nuevo)
+                    .await,
+                backup_id: Some(copia.clone()),
+            });
+            if let Err(error) =
+                copias::podar(dir_copias, &self.raiz.join(&candidato.file_name), copia).await
+            {
+                tracing::warn!(
+                    error = %error,
+                    "no se pudieron podar las copias previas tras mover o renombrar"
+                );
+            }
+        }
+
+        match self.systemd.reload().await {
+            Ok(()) => Ok(componer(files, true, false)),
+            Err(causa) => Err(EditorError::RecargaFallidaConjunto {
+                copias,
+                causa: Box::new(causa),
+            }),
+        }
+    }
+
+    /// Los candidatos del conjunto leídos de disco y reescritos.
+    ///
+    /// Cada archivo tiene que ser `.container`, llevar la etiqueta
+    /// de origen esperada y dejarse reescribir sin ambigüedad; el
+    /// primer bloqueo nombra su archivo y no se sigue.
+    async fn candidatos_etiqueta(
+        &self,
+        archivos: &[String],
+        origen_esperado: Option<&str>,
+        destino: Option<&str>,
+    ) -> Result<Vec<CandidatoEtiqueta>, EditorError> {
+        if archivos.is_empty() {
+            return Err(EditorError::BloqueoEtiqueta {
+                file_name: None,
+                motivo: "no hay ningún servicio que mover o renombrar".to_owned(),
+            });
+        }
+        if let Some(nombre) = destino
+            && !crate::quadlet::stem_valido(nombre)
+        {
+            return Err(EditorError::BloqueoEtiqueta {
+                file_name: None,
+                motivo: "el nombre de tarjeta no es válido: empieza por letra o dígito \
+                         y sigue con letras, dígitos, guión, guión bajo o punto, hasta \
+                         200 caracteres"
+                    .to_owned(),
+            });
+        }
+        let mut candidatos = Vec::new();
+        for file_name in archivos {
+            let quadlet = Quadlet::from_file_name(file_name)?;
+            if quadlet.kind != QuadletKind::Container {
+                return Err(EditorError::BloqueoEtiqueta {
+                    file_name: Some(file_name.clone()),
+                    motivo: "solo un servicio .container lleva tarjeta por etiqueta".to_owned(),
+                });
+            }
+            let (actual, huella) = self.leer_actual(file_name).await?;
+            let reescrita = etiqueta::reescribir_etiqueta(&actual, destino).map_err(|motivo| {
+                EditorError::BloqueoEtiqueta {
+                    file_name: Some(file_name.clone()),
+                    motivo,
+                }
+            })?;
+            if reescrita.origen.as_deref() != origen_esperado {
+                return Err(EditorError::ConflictoConjunto {
+                    file_name: file_name.clone(),
+                    motivo: "su etiqueta ya no es la de la tarjeta de origen del plan".to_owned(),
+                    huella: Box::new(huella),
+                });
+            }
+            comprobar_tamano(reescrita.contenido.len() as u64)?;
+            candidatos.push(CandidatoEtiqueta {
+                file_name: file_name.clone(),
+                actual,
+                huella,
+                nuevo: reescrita.contenido,
+            });
+        }
+        Ok(candidatos)
+    }
+
+    /// Cada huella del conjunto sigue en disco, o el conflicto
+    /// nombra el archivo que cambió y no se escribe ninguno.
+    async fn comprobar_huellas(&self, candidatos: &[CandidatoEtiqueta]) -> Result<(), EditorError> {
+        for candidato in candidatos {
+            let (_, huella_actual) = self.leer_actual(&candidato.file_name).await?;
+            if !candidato.huella.coincide_con(&huella_actual) {
+                return Err(EditorError::ConflictoConjunto {
+                    file_name: candidato.file_name.clone(),
+                    motivo: "el archivo cambió en disco desde el plan".to_owned(),
+                    huella: Box::new(huella_actual),
+                });
+            }
+        }
+        Ok(())
     }
 
     /// El directorio de copias utilizable, o el bloqueo con motivo.
@@ -964,7 +1393,7 @@ mod tests {
             .expect_err("el generador rechaza");
 
         match error {
-            EditorError::NoValida { salida } => assert_eq!(salida, "error: clave inventada"),
+            EditorError::NoValida { salida, .. } => assert_eq!(salida, "error: clave inventada"),
             otro => panic!("error inesperado: {otro}"),
         }
         assert_eq!(entorno.contenido("web.container"), WEB);
@@ -1345,5 +1774,311 @@ mod tests {
             EditorError::Quadlet(crate::quadlet::QuadletError::Duplicate { .. })
         ));
         assert_eq!(entorno.contenido("nuevo.container"), WEB);
+    }
+
+    const DB: &str = "[Container]\nImage=postgres\nLabel=podpot.stack=web\n";
+    const SOLO: &str = "[Container]\nImage=alpine\n# sin etiqueta\n";
+
+    impl Entorno {
+        fn escribir(&self, file_name: &str, contenido: &str) {
+            std::fs::write(self.raiz.join(file_name), contenido).expect("escribir");
+        }
+
+        fn pipeline_con_fallo(&self, file_name: &str) -> GuardadoSeguro<'_> {
+            let mut pipeline = self.pipeline();
+            pipeline.fallo_al_escribir = Some(file_name.to_owned());
+            pipeline
+        }
+    }
+
+    /// Mover un servicio reescribe solo su etiqueta, copia antes,
+    /// recarga una vez y no reinicia nada.
+    #[tokio::test]
+    async fn mover_reescribe_solo_la_etiqueta_y_no_reinicia() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        let archivos = vec!["web.container".to_owned()];
+
+        let plan = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), Some("atareao"))
+            .await
+            .expect("plan");
+        assert_eq!(plan.files.len(), 1);
+        assert!(!plan.unchanged);
+        assert_eq!(
+            entorno.contenido("web.container"),
+            WEB,
+            "el plan no escribe"
+        );
+
+        let resultado = entorno
+            .pipeline()
+            .ejecutar_etiqueta(&plan.files, Some("web"), Some("atareao"), "usuario-1")
+            .await
+            .expect("ejecutar");
+        assert!(resultado.reloaded);
+        assert_eq!(
+            entorno.contenido("web.container"),
+            WEB.replace("podpot.stack=web", "podpot.stack=atareao")
+        );
+        assert_eq!(entorno.systemd.recargas(), 1);
+        assert_eq!(entorno.systemd.acciones(), 0, "mover no reinicia");
+        assert_eq!(
+            entorno.generador.conjuntos(),
+            vec![vec!["web.container".to_owned()]]
+        );
+        let copias = entorno
+            .pipeline()
+            .listar_copias("web.container")
+            .await
+            .expect("copias");
+        assert_eq!(copias.len(), 1);
+    }
+
+    /// Sin etiqueta gana la suya; quitarla lo deja en tarjeta propia.
+    #[tokio::test]
+    async fn sin_etiqueta_gana_la_suya_y_quitarla_deja_propia() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        entorno.escribir("solo.container", SOLO);
+        let archivos = vec!["solo.container".to_owned()];
+
+        let plan = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, None, Some("web"))
+            .await
+            .expect("plan");
+        entorno
+            .pipeline()
+            .ejecutar_etiqueta(&plan.files, None, Some("web"), "usuario-1")
+            .await
+            .expect("poner etiqueta");
+        assert_eq!(
+            entorno.contenido("solo.container"),
+            "[Container]\nImage=alpine\n# sin etiqueta\nLabel=podpot.stack=web\n"
+        );
+
+        let plan = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), None)
+            .await
+            .expect("plan de vuelta");
+        entorno
+            .pipeline()
+            .ejecutar_etiqueta(&plan.files, Some("web"), None, "usuario-1")
+            .await
+            .expect("quitar etiqueta");
+        assert_eq!(entorno.contenido("solo.container"), SOLO);
+        assert_eq!(entorno.systemd.recargas(), 2);
+        assert_eq!(entorno.systemd.acciones(), 0);
+    }
+
+    /// Renombrar la tarjeta entera valida el conjunto de una vez,
+    /// copia todos y recarga una sola vez.
+    #[tokio::test]
+    async fn renombrar_valida_el_conjunto_y_recarga_una_vez() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        entorno.escribir("db.container", DB);
+        let archivos = vec!["web.container".to_owned(), "db.container".to_owned()];
+
+        let plan = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), Some("atareao"))
+            .await
+            .expect("plan");
+        let resultado = entorno
+            .pipeline()
+            .ejecutar_etiqueta(&plan.files, Some("web"), Some("atareao"), "usuario-1")
+            .await
+            .expect("ejecutar");
+        assert_eq!(resultado.files.len(), 2);
+        assert!(
+            resultado
+                .files
+                .iter()
+                .all(|archivo| archivo.backup_id.is_some())
+        );
+        assert_eq!(
+            entorno.contenido("db.container"),
+            DB.replace("podpot.stack=web", "podpot.stack=atareao")
+        );
+        assert_eq!(entorno.systemd.recargas(), 1, "una sola recarga");
+        assert_eq!(entorno.systemd.acciones(), 0, "renombrar no reinicia");
+        assert_eq!(
+            entorno.generador.conjuntos(),
+            vec![vec!["web.container".to_owned(), "db.container".to_owned()]]
+        );
+    }
+
+    /// Un candidato rechazado deja todos intactos y se nombra.
+    #[tokio::test]
+    async fn un_rechazado_deja_todos_intactos() {
+        let entorno =
+            Entorno::con_generador(FakeGenerador::rechaza_en("db.container", "error: db"));
+        entorno.escribir("db.container", DB);
+        let archivos = vec!["web.container".to_owned(), "db.container".to_owned()];
+
+        let plan = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), Some("atareao"))
+            .await
+            .expect("plan");
+        let error = entorno
+            .pipeline()
+            .ejecutar_etiqueta(&plan.files, Some("web"), Some("atareao"), "usuario-1")
+            .await
+            .expect_err("rechaza");
+        match error {
+            EditorError::NoValida { file_name, .. } => {
+                assert_eq!(file_name.as_deref(), Some("db.container"));
+            }
+            otro => panic!("se esperaba rechazo del generador: {otro:?}"),
+        }
+        assert_eq!(entorno.contenido("web.container"), WEB);
+        assert_eq!(entorno.contenido("db.container"), DB);
+        assert_eq!(entorno.systemd.recargas(), 0);
+    }
+
+    /// Un archivo cambiado desde el plan bloquea el conjunto entero
+    /// y se nombra el que entró en conflicto.
+    #[tokio::test]
+    async fn conflicto_desde_el_plan_no_escribe_ninguno() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        entorno.escribir("db.container", DB);
+        let archivos = vec!["web.container".to_owned(), "db.container".to_owned()];
+
+        let plan = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), Some("atareao"))
+            .await
+            .expect("plan");
+        entorno.escribir("db.container", &DB.replace("postgres", "postgres:17"));
+
+        let error = entorno
+            .pipeline()
+            .ejecutar_etiqueta(&plan.files, Some("web"), Some("atareao"), "usuario-1")
+            .await
+            .expect_err("conflicto");
+        match error {
+            EditorError::ConflictoConjunto { file_name, .. } => {
+                assert_eq!(file_name, "db.container");
+            }
+            otro => panic!("se esperaba conflicto de conjunto: {otro:?}"),
+        }
+        assert_eq!(
+            entorno.contenido("web.container"),
+            WEB,
+            "ninguno se escribió"
+        );
+        assert_eq!(entorno.systemd.recargas(), 0);
+    }
+
+    /// Sin generador el plan se enseña y ejecutar se bloquea sin
+    /// tocar disco, como todo guardado de Quadlet.
+    #[tokio::test]
+    async fn sin_generador_no_se_mueve() {
+        let entorno = Entorno::con_generador(FakeGenerador::no_alcanzable());
+        let archivos = vec!["web.container".to_owned()];
+
+        let plan = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), Some("atareao"))
+            .await
+            .expect("plan");
+        assert!(!plan.generator.available);
+        let error = entorno
+            .pipeline()
+            .ejecutar_etiqueta(&plan.files, Some("web"), Some("atareao"), "usuario-1")
+            .await
+            .expect_err("sin generador");
+        assert!(matches!(error, EditorError::GeneradorNoAlcanzable { .. }));
+        assert_eq!(entorno.contenido("web.container"), WEB);
+        assert_eq!(entorno.systemd.recargas(), 0);
+    }
+
+    /// Fallo de escritura a mitad: lo escrito se restaura y el
+    /// parcial se dice con su lista.
+    #[tokio::test]
+    async fn parcial_restaura_lo_escrito_y_lo_dice() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        entorno.escribir("db.container", DB);
+        let archivos = vec!["web.container".to_owned(), "db.container".to_owned()];
+
+        let plan = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), Some("atareao"))
+            .await
+            .expect("plan");
+        let error = entorno
+            .pipeline_con_fallo("db.container")
+            .ejecutar_etiqueta(&plan.files, Some("web"), Some("atareao"), "usuario-1")
+            .await
+            .expect_err("parcial");
+        match error {
+            EditorError::ParcialEtiqueta {
+                fallo,
+                restaurados,
+                no_restaurados,
+                copias,
+                ..
+            } => {
+                assert_eq!(fallo, "db.container");
+                assert_eq!(restaurados, vec!["web.container".to_owned()]);
+                assert!(no_restaurados.is_empty());
+                assert_eq!(copias.len(), 2);
+            }
+            otro => panic!("se esperaba parcial: {otro:?}"),
+        }
+        assert_eq!(entorno.contenido("web.container"), WEB, "restaurado");
+        assert_eq!(entorno.contenido("db.container"), DB);
+        assert_eq!(entorno.systemd.recargas(), 0);
+    }
+
+    /// Nombre inválido y etiqueta repetida bloquean el plan sin
+    /// tocar disco; el mismo destino es sin-cambios.
+    #[tokio::test]
+    async fn bloqueos_del_plan_y_sin_cambios() {
+        let entorno = Entorno::con_generador(FakeGenerador::valida());
+        let archivos = vec!["web.container".to_owned()];
+
+        let error = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), Some("con espacios"))
+            .await
+            .expect_err("nombre inválido");
+        assert!(matches!(error, EditorError::BloqueoEtiqueta { .. }));
+
+        entorno.escribir(
+            "web.container",
+            "[Container]\nLabel=podpot.stack=web\nLabel=podpot.stack=otra\n",
+        );
+        let error = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), Some("atareao"))
+            .await
+            .expect_err("repetida");
+        match error {
+            EditorError::BloqueoEtiqueta { file_name, motivo } => {
+                assert_eq!(file_name.as_deref(), Some("web.container"));
+                assert!(motivo.contains("se repite"), "{motivo}");
+            }
+            otro => panic!("se esperaba bloqueo: {otro:?}"),
+        }
+
+        entorno.escribir("web.container", WEB);
+        let plan = entorno
+            .pipeline()
+            .plan_etiqueta(&archivos, Some("web"), Some("web"))
+            .await
+            .expect("plan sin cambios");
+        assert!(plan.unchanged);
+        let resultado = entorno
+            .pipeline()
+            .ejecutar_etiqueta(&plan.files, Some("web"), Some("web"), "usuario-1")
+            .await
+            .expect("sin cambios");
+        assert!(resultado.unchanged);
+        assert!(!resultado.reloaded);
+        assert_eq!(entorno.systemd.recargas(), 0);
+        assert_eq!(entorno.generador.llamadas(), 0, "sin cambios no valida");
     }
 }

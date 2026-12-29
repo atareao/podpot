@@ -85,6 +85,35 @@ pub trait ValidadorQuadlet: Send + Sync + fmt::Debug {
         file_name: &str,
         contenido: &str,
     ) -> Result<(), EditorError>;
+
+    /// Valida un conjunto de candidatos como el estado que va a
+    /// existir: todos sustituidos a la vez.
+    ///
+    /// El defecto valida de uno en uno nombrando el que rechaza; la
+    /// implementación real lo hace en un mismo contexto y una sola
+    /// invocación, porque validar contra el disco viejo juzgaría un
+    /// estado que nunca va a existir.
+    async fn validar_conjunto(
+        &self,
+        raiz: &Path,
+        candidatos: &[(String, String)],
+    ) -> Result<(), EditorError> {
+        for (file_name, contenido) in candidatos {
+            if let Err(error) = self.validar(raiz, file_name, contenido).await {
+                return Err(match error {
+                    EditorError::NoValida {
+                        salida,
+                        file_name: None,
+                    } => EditorError::NoValida {
+                        salida,
+                        file_name: Some(file_name.clone()),
+                    },
+                    otro => otro,
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 /// La implementación real: el binario generador por CLI.
@@ -146,41 +175,19 @@ impl GeneradorQuadlet {
     }
 }
 
-#[async_trait]
-impl ValidadorQuadlet for GeneradorQuadlet {
-    fn estado(&self) -> EstadoGenerador {
-        match &self.ruta {
-            Some(ruta) => EstadoGenerador {
-                available: true,
-                path: Some(ruta.display().to_string()),
-                message: None,
-                searched_paths: Vec::new(),
-            },
-            None => EstadoGenerador {
-                available: false,
-                path: self
-                    .declarada
-                    .as_ref()
-                    .map(|ruta| ruta.display().to_string()),
-                message: Some(
-                    "el generador Quadlet no está alcanzable: montar el del \
-                     anfitrión y declarar PODPOT_QUADLET_GENERATOR para poder guardar"
-                        .to_owned(),
-                ),
-                searched_paths: self
-                    .buscadas()
-                    .iter()
-                    .map(|ruta| ruta.display().to_string())
-                    .collect(),
-            },
-        }
-    }
-
-    async fn validar(
+impl GeneradorQuadlet {
+    /// Juzga los candidatos en un mismo contexto: la raíz entera con
+    /// todos sustituidos y una sola invocación `--dryrun`.
+    ///
+    /// El código de salida no basta: el generador sale con cero
+    /// también cuando no parsea ningún archivo del directorio. Se
+    /// exige además el bloque de la unidad esperada de cada
+    /// candidato: sin él, ese candidato no se juzgó y no se guarda,
+    /// y el rechazo lo nombra.
+    async fn juzgar(
         &self,
         raiz: &Path,
-        file_name: &str,
-        contenido: &str,
+        candidatos: &[(String, String)],
     ) -> Result<(), EditorError> {
         let Some(ruta) = &self.ruta else {
             return Err(self.no_alcanzable(
@@ -190,7 +197,7 @@ impl ValidadorQuadlet for GeneradorQuadlet {
             ));
         };
 
-        let contexto = preparar_contexto(raiz, file_name, contenido)
+        let contexto = preparar_contexto(raiz, candidatos)
             .await
             .map_err(|motivo| self.no_alcanzable(motivo))?;
 
@@ -255,25 +262,73 @@ impl ValidadorQuadlet for GeneradorQuadlet {
         let salida = salida.await.unwrap_or_default();
         let errores = errores.await.unwrap_or_default();
 
-        // El código de salida no basta: el generador sale con cero
-        // también cuando no parsea ningún archivo del directorio. Se
-        // exige además el bloque de la unidad esperada en su salida:
-        // sin él, el candidato no se juzgó y no se guarda.
-        if estado.success() && genero_la_unidad(&salida, file_name, contenido) {
-            return Ok(());
-        }
-        if estado.success() {
+        if !estado.success() {
             return Err(EditorError::NoValida {
-                salida: format!(
-                    "el generador no generó la unidad esperada de {file_name}\n{}",
-                    salida_ensenada(&errores, &salida)
-                ),
+                salida: salida_ensenada(&errores, &salida),
+                file_name: None,
             });
         }
+        for (file_name, contenido) in candidatos {
+            if !genero_la_unidad(&salida, file_name, contenido) {
+                return Err(EditorError::NoValida {
+                    salida: format!(
+                        "el generador no generó la unidad esperada de {file_name}\n{}",
+                        salida_ensenada(&errores, &salida)
+                    ),
+                    file_name: Some(file_name.clone()),
+                });
+            }
+        }
+        Ok(())
+    }
+}
 
-        Err(EditorError::NoValida {
-            salida: salida_ensenada(&errores, &salida),
-        })
+#[async_trait]
+impl ValidadorQuadlet for GeneradorQuadlet {
+    fn estado(&self) -> EstadoGenerador {
+        match &self.ruta {
+            Some(ruta) => EstadoGenerador {
+                available: true,
+                path: Some(ruta.display().to_string()),
+                message: None,
+                searched_paths: Vec::new(),
+            },
+            None => EstadoGenerador {
+                available: false,
+                path: self
+                    .declarada
+                    .as_ref()
+                    .map(|ruta| ruta.display().to_string()),
+                message: Some(
+                    "el generador Quadlet no está alcanzable: montar el del \
+                     anfitrión y declarar PODPOT_QUADLET_GENERATOR para poder guardar"
+                        .to_owned(),
+                ),
+                searched_paths: self
+                    .buscadas()
+                    .iter()
+                    .map(|ruta| ruta.display().to_string())
+                    .collect(),
+            },
+        }
+    }
+
+    async fn validar(
+        &self,
+        raiz: &Path,
+        file_name: &str,
+        contenido: &str,
+    ) -> Result<(), EditorError> {
+        self.juzgar(raiz, &[(file_name.to_owned(), contenido.to_owned())])
+            .await
+    }
+
+    async fn validar_conjunto(
+        &self,
+        raiz: &Path,
+        candidatos: &[(String, String)],
+    ) -> Result<(), EditorError> {
+        self.juzgar(raiz, candidatos).await
     }
 }
 
@@ -370,17 +425,16 @@ impl Drop for Contexto {
     }
 }
 
-/// Prepara el temporal con la raíz y el candidato sustituido.
+/// Prepara el temporal con la raíz y los candidatos sustituidos.
 ///
 /// Copia los archivos regulares con extensión Quadlet del primer
 /// nivel —un vecino que es enlace a archivo regular se copia por su
-/// contenido, como lo lee el descubrimiento— y escribe el candidato
-/// encima o nuevo. Todo con permisos cerrados: el contexto puede
-/// llevar secretos escritos en los Quadlets.
+/// contenido, como lo lee el descubrimiento— y escribe cada
+/// candidato encima o nuevo. Todo con permisos cerrados: el
+/// contexto puede llevar secretos escritos en los Quadlets.
 async fn preparar_contexto(
     raiz: &Path,
-    file_name: &str,
-    contenido: &str,
+    candidatos: &[(String, String)],
 ) -> Result<Contexto, String> {
     static CONTADOR: AtomicU64 = AtomicU64::new(0);
 
@@ -400,7 +454,10 @@ async fn preparar_contexto(
             .await;
     }
 
-    let mut total: u64 = contenido.len() as u64;
+    let mut total: u64 = candidatos
+        .iter()
+        .map(|(_, contenido)| contenido.len() as u64)
+        .sum();
     match tokio::fs::read_dir(raiz).await {
         Ok(mut entradas) => {
             let mut nombres: Vec<String> = Vec::new();
@@ -416,7 +473,7 @@ async fn preparar_contexto(
             nombres.sort();
 
             for nombre in nombres {
-                if nombre == file_name
+                if candidatos.iter().any(|(candidato, _)| *candidato == nombre)
                     || !QUADLET_EXTENSIONS
                         .iter()
                         .any(|extension| nombre.ends_with(extension))
@@ -446,15 +503,17 @@ async fn preparar_contexto(
                 escribir_cerrado(&contexto.ruta().join(&nombre), &bytes).await?;
             }
         }
-        // Sin raíz todavía —crear el primer Quadlet— el contexto es
-        // solo el candidato.
+        // Sin raíz todavía —crear el primer Quadlet— el contexto son
+        // solo los candidatos.
         Err(causa) if causa.kind() == std::io::ErrorKind::NotFound => {}
         Err(causa) => {
             return Err(format!("no se pudo leer la raíz de Quadlets: {causa}"));
         }
     }
 
-    escribir_cerrado(&contexto.ruta().join(file_name), contenido.as_bytes()).await?;
+    for (file_name, contenido) in candidatos {
+        escribir_cerrado(&contexto.ruta().join(file_name), contenido.as_bytes()).await?;
+    }
     Ok(contexto)
 }
 
@@ -495,6 +554,9 @@ pub mod fake {
     enum Modo {
         Valida,
         Rechaza(String),
+        /// Rechaza solo el candidato de ese archivo, con su salida:
+        /// para medir que un conjunto no escribe ninguno.
+        RechazaEn(String, String),
         NoAlcanzable,
     }
 
@@ -504,6 +566,7 @@ pub mod fake {
         modo: Modo,
         llamadas: AtomicU32,
         contextos: Mutex<Vec<Vec<String>>>,
+        conjuntos: Mutex<Vec<Vec<String>>>,
     }
 
     impl FakeGenerador {
@@ -517,6 +580,11 @@ pub mod fake {
             Self::con(Modo::Rechaza(salida.to_owned()))
         }
 
+        /// Un doble que rechaza el candidato de un archivo concreto.
+        pub fn rechaza_en(file_name: &str, salida: &str) -> Self {
+            Self::con(Modo::RechazaEn(file_name.to_owned(), salida.to_owned()))
+        }
+
         /// Un doble sin generador alcanzable.
         pub fn no_alcanzable() -> Self {
             Self::con(Modo::NoAlcanzable)
@@ -527,6 +595,7 @@ pub mod fake {
                 modo,
                 llamadas: AtomicU32::new(0),
                 contextos: Mutex::new(Vec::new()),
+                conjuntos: Mutex::new(Vec::new()),
             }
         }
 
@@ -541,6 +610,37 @@ pub mod fake {
                 .lock()
                 .unwrap_or_else(|envenenado| envenenado.into_inner())
                 .clone()
+        }
+
+        /// Los archivos de cada conjunto validado de una vez.
+        pub fn conjuntos(&self) -> Vec<Vec<String>> {
+            self.conjuntos
+                .lock()
+                .unwrap_or_else(|envenenado| envenenado.into_inner())
+                .clone()
+        }
+
+        /// El desenlace programado para un candidato concreto.
+        fn desenlace(&self, file_name: &str) -> Result<(), EditorError> {
+            match &self.modo {
+                Modo::Valida => Ok(()),
+                Modo::Rechaza(salida) => Err(EditorError::NoValida {
+                    salida: salida.clone(),
+                    file_name: Some(file_name.to_owned()),
+                }),
+                Modo::RechazaEn(rechazado, salida) if rechazado == file_name => {
+                    Err(EditorError::NoValida {
+                        salida: salida.clone(),
+                        file_name: Some(file_name.to_owned()),
+                    })
+                }
+                Modo::RechazaEn(_, _) => Ok(()),
+                Modo::NoAlcanzable => Err(EditorError::GeneradorNoAlcanzable {
+                    motivo: "el generador Quadlet no está alcanzable".to_owned(),
+                    ruta: None,
+                    buscadas: vec!["/ruta/buscada/podman-user-generator".into()],
+                }),
+            }
         }
     }
 
@@ -566,7 +666,7 @@ pub mod fake {
         async fn validar(
             &self,
             raiz: &Path,
-            _file_name: &str,
+            file_name: &str,
             _contenido: &str,
         ) -> Result<(), EditorError> {
             self.llamadas.fetch_add(1, Ordering::SeqCst);
@@ -585,17 +685,43 @@ pub mod fake {
                 .unwrap_or_else(|envenenado| envenenado.into_inner())
                 .push(nombres);
 
-            match &self.modo {
-                Modo::Valida => Ok(()),
-                Modo::Rechaza(salida) => Err(EditorError::NoValida {
-                    salida: salida.clone(),
-                }),
-                Modo::NoAlcanzable => Err(EditorError::GeneradorNoAlcanzable {
-                    motivo: "el generador Quadlet no está alcanzable".to_owned(),
-                    ruta: None,
-                    buscadas: vec!["/ruta/buscada/podman-user-generator".into()],
-                }),
+            self.desenlace(file_name)
+        }
+
+        async fn validar_conjunto(
+            &self,
+            raiz: &Path,
+            candidatos: &[(String, String)],
+        ) -> Result<(), EditorError> {
+            // Una sola llamada de conjunto, como la implementación
+            // real: los candidatos se apuntan juntos.
+            self.llamadas.fetch_add(1, Ordering::SeqCst);
+            let mut nombres: Vec<String> = std::fs::read_dir(raiz)
+                .map(|entradas| {
+                    entradas
+                        .filter_map(|entrada| entrada.ok())
+                        .filter_map(|entrada| entrada.file_name().into_string().ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            nombres.sort();
+            self.contextos
+                .lock()
+                .unwrap_or_else(|envenenado| envenenado.into_inner())
+                .push(nombres);
+            self.conjuntos
+                .lock()
+                .unwrap_or_else(|envenenado| envenenado.into_inner())
+                .push(
+                    candidatos
+                        .iter()
+                        .map(|(file_name, _)| file_name.clone())
+                        .collect(),
+                );
+            for (file_name, _) in candidatos {
+                self.desenlace(file_name)?;
             }
+            Ok(())
         }
     }
 }

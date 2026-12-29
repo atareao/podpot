@@ -46,13 +46,21 @@ What podpot is today:
   generator and no reload; a symlink edits its target and says so,
   and an unreachable reference names the exact mount that is missing.
   Podpot's own Quadlet edits validated
-  without applying until the next restart. The phase 0 lock stays
+  without applying until the next restart. Moving a service between
+  cards, taking it out to its own card by removing the label, and
+  renaming a whole card rewrite only the `Label=podpot.stack=...`
+  line of each affected file, byte for byte elsewhere: an exact plan
+  with fingerprints and any join to an existing card is shown before
+  confirming, the whole set validates in one generator context,
+  every file is backed up, one reload happens and nothing restarts;
+  a mid-write failure restores what was written and says partial
+  with its list. Podpot's own card cannot be moved, renamed or
+  joined. The phase 0 lock stays
   intact: allowlist, 7-day session, CSRF header, allowed hosts and
   step-up reauthentication. Logs come from the Podman API, by file
   name, and live state over SSE.
 
-What podpot is **not** yet: move or rename
-card by label, layered deletion, Down, Build or Update per card,
+What podpot is **not** yet: layered deletion, Down, Build or Update per card,
 journald logs, usage graphs, terminal, reference-safe cleanup
 —externals have no exit until then— or governed native auto-update
 (`AutoUpdate=` is shown, not governed). Phase 0 (security and
@@ -94,7 +102,8 @@ old units API is gone.
   and public health reports only status and auth mode. A reverse proxy
   must preserve the public `Host`, declared in `PODPOT_ALLOWED_HOSTS`.
 - **Delicate actions ask again.** Saving, creating or restoring in the
-  editor, deleting a Quadlet and restarting podpot's own declared unit
+  editor, moving or renaming by label, deleting a Quadlet and
+  restarting podpot's own declared unit
   require an authentication no older than 15 minutes; otherwise the API
   answers `403 reauth_required` and the panel sends you through step-up
   reauthentication (`prompt=login`, `max_age=0`) with a validated local
@@ -108,7 +117,8 @@ old units API is gone.
   reading still work.
 - **Declare podpot's own identity** with both `PODPOT_SELF_UNIT` and
   `PODPOT_SELF_QUADLET` (declaring only one is a startup error). Its unit
-  cannot be stopped and its Quadlet cannot be deleted from the panel
+  cannot be stopped, its Quadlet cannot be deleted and its card
+  cannot be moved, renamed or joined from the panel
   (`403 protected_unit`); editing it is allowed validated without
   applying until the next restart, and restarting it asks for step-up.
   Without a declaration podpot does not guess by name.

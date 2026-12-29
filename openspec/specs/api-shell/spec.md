@@ -391,6 +391,26 @@ creación y restauración SHALL registrarse en el journal con actor,
 archivo, acción y resultado, nunca con contenido ni con la salida
 del generador.
 
+Mover un servicio y renombrar una tarjeta SHALL exponerse como
+plan y ejecución: `POST /api/v1/editor/services/{file}/move/plan`
+y `POST /api/v1/editor/services/{file}/move`, y
+`POST /api/v1/editor/cards/{id}/rename/plan` y
+`POST /api/v1/editor/cards/{id}/rename`, con el destino en el
+cuerpo —nombre de tarjeta o nulo para tarjeta propia al mover—.
+El servidor SHALL resolver servicio y tarjeta contra el modelo
+reconstruido: lo no descubierto SHALL contestar `404` sin tocar
+disco y la tarjeta propia de podpot SHALL contestar `403` con
+código `protected_unit`. El plan SHALL devolver origen, destino,
+si el destino ya existe, la lista exacta de archivos con su
+huella y si ya está en el destino, sin escribir nada. Ejecutar
+SHALL llevar además las huellas del plan y SHALL exigir que la
+membresía y cada huella sigan siendo las enseñadas: si no, no
+SHALL escribirse ninguno. Plan y ejecución SHALL exigir la
+guarda CSRF de mutaciones y autenticación reciente antes de
+resolver o tocar el disco. Cada ejecución SHALL registrarse en
+el journal con actor, acción, origen, destino, archivos y
+resultado, nunca con contenido.
+
 #### Scenario: Abrir contenido con sesión
 
 - **WHEN** una sesión permitida abre un Quadlet descubierto
@@ -429,6 +449,28 @@ del generador.
 - **THEN** SHALL responder `403` con `reauth_required` sin enseñar
   contenido
 
+#### Scenario: Plan de mover sin escribir
+
+- **WHEN** se pide el plan de mover un servicio a una tarjeta
+  que ya existe
+- **THEN** SHALL responder con origen, destino, unión a la
+  tarjeta existente y la lista de archivos con su huella, sin
+  cambiar ningún archivo
+
+#### Scenario: Ejecutar con huella vieja no escribe ninguno
+
+- **WHEN** se ejecuta un renombrado y un archivo cambió desde
+  el plan
+- **THEN** SHALL responder conflicto nombrando el archivo y
+  ningún archivo SHALL quedar escrito
+
+#### Scenario: Mover la tarjeta propia de podpot
+
+- **WHEN** se pide mover o renombrar la tarjeta propia de
+  podpot, o unir un servicio a ella
+- **THEN** SHALL responder `403` con código `protected_unit`
+  sin tocar el disco
+
 ### Requirement: Detalle estructurado en el error
 
 La envoltura de error SHALL llevar un campo `details` solo cuando
@@ -440,6 +482,11 @@ no cabe, y motivo, ruta resuelta y montaje que falta cuando un
 referenciado declarado no es editable. Sin detalle, la envoltura
 SHALL ser exactamente código y mensaje como hasta ahora.
 
+El detalle SHALL llevar además el archivo y el motivo cuando un
+candidato de mover o renombrar bloquea el conjunto, y las listas
+de restaurados y no restaurados y el archivo que falló cuando la
+escritura múltiple queda parcial.
+
 #### Scenario: Conflicto con detalle
 
 - **WHEN** guardar contesta conflicto
@@ -450,6 +497,13 @@ SHALL ser exactamente código y mensaje como hasta ahora.
 
 - **WHEN** un error no necesita detalle
 - **THEN** la envoltura SHALL llevar solo código y mensaje
+
+#### Scenario: Parcial con detalle
+
+- **WHEN** la escritura de un renombrado falla a mitad y lo
+  escrito se restaura
+- **THEN** el error SHALL llevar código de parcial y el detalle
+  con restaurados, no restaurados y el archivo que falló
 
 ### Requirement: Límite de cuerpo del editor
 

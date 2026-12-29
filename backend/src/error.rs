@@ -162,6 +162,14 @@ const CODE_REFERENCE_NOT_FOUND: &str = "reference_not_found";
 /// detalle trae motivo, ruta resuelta y montaje que falta.
 const CODE_REFERENCE_NOT_EDITABLE: &str = "reference_not_editable";
 
+/// El código de un mover o renombrar bloqueado antes de tocar
+/// disco; el detalle trae el archivo que bloquea y el motivo.
+const CODE_CARD_MOVE_BLOCKED: &str = "card_move_blocked";
+
+/// El código de una escritura múltiple parcial: lo escrito se
+/// restauró —o se intentó— y el detalle trae las listas exactas.
+const CODE_PARTIAL_CARD_MOVE: &str = "partial_card_move";
+
 /// El mensaje con el que el cliente recibe que su identidad no tiene acceso.
 ///
 /// Genérico a propósito: no revela qué usuarios o grupos sí están permitidos.
@@ -424,12 +432,22 @@ fn traducir_editor(causa: EditorError) -> ErrorResponse {
                 "current_fingerprint": huella,
             }),
         ),
-        EditorError::NoValida { salida } => ErrorResponse::con_detalle(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            CODE_GENERATOR_REJECTED,
-            "el generador Quadlet rechazó el contenido y el archivo quedó intacto",
-            serde_json::json!({ "generator_output": salida }),
-        ),
+        EditorError::NoValida { salida, file_name } => {
+            let mut detalle = serde_json::Map::new();
+            detalle.insert(
+                "generator_output".to_owned(),
+                serde_json::Value::String(salida),
+            );
+            if let Some(file_name) = file_name {
+                detalle.insert("file_name".to_owned(), serde_json::Value::String(file_name));
+            }
+            ErrorResponse::con_detalle(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                CODE_GENERATOR_REJECTED,
+                "el generador Quadlet rechazó el contenido y ningún archivo se escribió",
+                serde_json::Value::Object(detalle),
+            )
+        }
         EditorError::GeneradorNoAlcanzable {
             motivo,
             ruta,
@@ -541,6 +559,100 @@ fn traducir_editor(causa: EditorError) -> ErrorResponse {
                 CODE_REFERENCE_NOT_EDITABLE,
                 motivo,
                 serde_json::Value::Object(detalle),
+            )
+        }
+        EditorError::BloqueoEtiqueta { file_name, motivo } => {
+            tracing::debug!(motivo = %motivo, "mover o renombrar bloqueado");
+            let mut detalle = serde_json::Map::new();
+            detalle.insert(
+                "reason".to_owned(),
+                serde_json::Value::String(motivo.clone()),
+            );
+            if let Some(file_name) = file_name {
+                detalle.insert("file_name".to_owned(), serde_json::Value::String(file_name));
+            }
+            ErrorResponse::con_detalle(
+                StatusCode::CONFLICT,
+                CODE_CARD_MOVE_BLOCKED,
+                motivo,
+                serde_json::Value::Object(detalle),
+            )
+        }
+        EditorError::ConflictoConjunto {
+            file_name,
+            motivo,
+            huella,
+        } => ErrorResponse::con_detalle(
+            StatusCode::CONFLICT,
+            CODE_CONTENT_CONFLICT,
+            format!(
+                "{file_name} cambió desde el plan y no se escribió ningún archivo:                  vuelve a pedir el plan"
+            ),
+            serde_json::json!({
+                "file_name": file_name,
+                "reason": motivo,
+                "current_fingerprint": huella,
+            }),
+        ),
+        EditorError::ParcialEtiqueta {
+            fallo,
+            motivo,
+            restaurados,
+            no_restaurados,
+            copias,
+        } => {
+            tracing::error!(
+                fichero = %fallo,
+                restaurados = ?restaurados,
+                sin_restaurar = ?no_restaurados,
+                "escritura múltiple parcial"
+            );
+            let mensaje = if no_restaurados.is_empty() {
+                format!(
+                    "la escritura quedó parcial al fallar {fallo} y lo escrito se                      restauró: {motivo}"
+                )
+            } else {
+                format!(
+                    "la escritura quedó parcial al fallar {fallo} y no todo se pudo                      restaurar: las copias previas quedaron listadas"
+                )
+            };
+            ErrorResponse::con_detalle(
+                StatusCode::BAD_GATEWAY,
+                CODE_PARTIAL_CARD_MOVE,
+                mensaje,
+                serde_json::json!({
+                    "failed_file": fallo,
+                    "reason": motivo,
+                    "restored": restaurados,
+                    "not_restored": no_restaurados,
+                    "backups": copias
+                        .iter()
+                        .map(|(file_name, backup_id)| serde_json::json!({
+                            "file_name": file_name,
+                            "backup_id": backup_id,
+                        }))
+                        .collect::<Vec<_>>(),
+                }),
+            )
+        }
+        EditorError::RecargaFallidaConjunto { copias, causa } => {
+            tracing::error!(
+                error = %causa,
+                "la recarga falló con los archivos del conjunto ya escritos"
+            );
+            ErrorResponse::con_detalle(
+                StatusCode::BAD_GATEWAY,
+                CODE_RELOAD_FAILED_AFTER_SAVE,
+                "los archivos quedaron escritos pero la recarga de systemd falló:                  las copias previas quedaron listadas para restaurar",
+                serde_json::json!({
+                    "backups": copias
+                        .iter()
+                        .map(|(file_name, backup_id)| serde_json::json!({
+                            "file_name": file_name,
+                            "backup_id": backup_id,
+                        }))
+                        .collect::<Vec<_>>(),
+                }),
             )
         }
     }

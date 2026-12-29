@@ -7,7 +7,9 @@ import type {
   GuardadoReferenciado,
   Huella,
   IdentidadReferencia,
+  PlanDeEtiqueta,
   ReferenciadoAbierto,
+  ResultadoEtiqueta,
 } from '../types/editor'
 
 /**
@@ -151,4 +153,78 @@ export function restaurarCopiaReferenciado(
       base_fingerprint: huellaBase,
     },
   })
+}
+
+/**
+ * `POST …/services/{file}/move/plan`: el plan exacto de mover un
+ * servicio a una tarjeta o a tarjeta propia (`null`), sin escribir.
+ * Pide reautenticación reciente como cualquier edición.
+ */
+export function planMoverServicio(
+  nombre: string,
+  destino: string | null,
+): Promise<PlanDeEtiqueta> {
+  return peticion<PlanDeEtiqueta>(
+    `/editor/services/${encodeURIComponent(nombre)}/move/plan`,
+    { method: 'POST', cuerpo: { destination_card: destino } },
+  )
+}
+
+/**
+ * `POST …/services/{file}/move`: ejecuta el plan enseñado con sus
+ * huellas y si la unión al destino ya se enseñó. No reinicia nada.
+ */
+export function moverServicio(
+  nombre: string,
+  destino: string | null,
+  plan: PlanDeEtiqueta,
+): Promise<ResultadoEtiqueta> {
+  return peticion<ResultadoEtiqueta>(
+    `/editor/services/${encodeURIComponent(nombre)}/move`,
+    {
+      method: 'POST',
+      cuerpo: {
+        destination_card: destino,
+        destination_existed: plan.destination_exists,
+        files: plan.files,
+      },
+    },
+  )
+}
+
+/**
+ * `POST …/cards/{id}/rename/plan`: el plan exacto de renombrar una
+ * tarjeta entera, con la lista de archivos y la unión si el nombre
+ * destino ya existe. Sin escribir nada.
+ */
+export function planRenombrarTarjeta(
+  tarjetaId: string,
+  destino: string,
+): Promise<PlanDeEtiqueta> {
+  return peticion<PlanDeEtiqueta>(
+    `/editor/cards/${encodeURIComponent(tarjetaId)}/rename/plan`,
+    { method: 'POST', cuerpo: { destination_card: destino } },
+  )
+}
+
+/**
+ * `POST …/cards/{id}/rename`: ejecuta el plan enseñado con sus
+ * huellas, una sola recarga y sin reiniciar contenedores.
+ */
+export function renombrarTarjeta(
+  tarjetaId: string,
+  destino: string,
+  plan: PlanDeEtiqueta,
+): Promise<ResultadoEtiqueta> {
+  return peticion<ResultadoEtiqueta>(
+    `/editor/cards/${encodeURIComponent(tarjetaId)}/rename`,
+    {
+      method: 'POST',
+      cuerpo: {
+        destination_card: destino,
+        destination_existed: plan.destination_exists,
+        files: plan.files,
+      },
+    },
+  )
 }

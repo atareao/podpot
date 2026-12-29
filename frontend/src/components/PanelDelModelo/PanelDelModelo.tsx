@@ -11,6 +11,8 @@ import {
 } from '../../lib/filtrosDelModelo'
 import { unidadDeRecurso, unidadDeServicio } from '../../lib/unidadDelModelo'
 import { CopiasPrevias } from '../CopiasPrevias/CopiasPrevias'
+import { DialogoEtiqueta } from './DialogoEtiqueta'
+import type { ResultadoEtiqueta } from '../../types/editor'
 import type { TrabajosEnCurso } from '../../hooks/useTrabajosEnVivo'
 import type { AccionDeUnidad, QuadletUnit } from '../../types/api'
 import type {
@@ -39,6 +41,14 @@ export interface PanelDelModeloProps {
   onAplicarPendiente?: (servicios: string[], contexto: string) => void
   /** Tras restaurar una copia en la ficha: refrescar el modelo. */
   onRestaurarCopia?: () => void
+  /**
+   * Mover o renombrar ejecutado desde el diálogo del panel: la
+   * página avisa del desenlace y refresca el modelo. Sin esta
+   * prop no se ofrecen mover ni renombrar.
+   */
+  onEtiquetaTerminada?: (resultado: ResultadoEtiqueta) => void
+  /** Sin autenticación reciente al mover o renombrar. */
+  onReautenticar?: () => void
   onVerRegistros: (unidad: QuadletUnit) => void
   /** Borrado **confirmado**: la confirmación vive aquí. */
   onBorrar: (unidad: QuadletUnit) => void
@@ -544,6 +554,8 @@ interface AccionesDeTarjetaProps {
   enCurso: string | null
   onAccionTarjeta: PanelDelModeloProps['onAccionTarjeta']
   onAplicarPendiente?: PanelDelModeloProps['onAplicarPendiente']
+  /** Renombrar la tarjeta por su etiqueta, si se ofrece. */
+  onRenombrar?: () => void
 }
 
 /**
@@ -561,6 +573,7 @@ function AccionesDeTarjeta({
   enCurso,
   onAccionTarjeta,
   onAplicarPendiente,
+  onRenombrar,
 }: AccionesDeTarjetaProps) {
   const operando = enCurso === tarjeta.id
   const bloqueado = servicios.find(
@@ -650,6 +663,16 @@ function AccionesDeTarjeta({
           </Button>
         </Tooltip>
       )}
+      {!tarjeta.own_card && !tarjeta.protected && onRenombrar !== undefined && (
+        <Button
+          size="small"
+          aria-label={`Renombrar la tarjeta ${tarjeta.name}`}
+          disabled={operando}
+          onClick={onRenombrar}
+        >
+          Renombrar tarjeta
+        </Button>
+      )}
       <MarcaPendiente
         pendiente={tarjeta.pending_change}
         contexto={`la tarjeta ${tarjeta.name}`}
@@ -680,10 +703,12 @@ interface FichaProps {
   onInspeccionar?: PanelDelModeloProps['onInspeccionar']
   onAplicarPendiente?: PanelDelModeloProps['onAplicarPendiente']
   onRestaurarCopia?: PanelDelModeloProps['onRestaurarCopia']
+  onMoverServicio?: (servicio: ServicioDelModelo) => void
+  onRenombrarTarjeta?: (tarjeta: TarjetaDelModelo) => void
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -711,6 +736,11 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
           enCurso={acciones.enCurso}
           onAccionTarjeta={onAccionTarjeta}
           onAplicarPendiente={onAplicarPendiente}
+          onRenombrar={
+            onRenombrarTarjeta !== undefined
+              ? () => onRenombrarTarjeta(tarjeta)
+              : undefined
+          }
         />
         {!tarjeta.own_card && (
           <p>
@@ -891,6 +921,16 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
             : undefined
         }
       />
+      {servicio !== null && !servicio.protected && onMoverServicio !== undefined && (
+        <Button
+          size="small"
+          aria-label={`Mover ${servicio.id} de tarjeta`}
+          onClick={() => onMoverServicio(servicio)}
+          style={{ marginTop: 8, marginRight: 8 }}
+        >
+          Mover de tarjeta
+        </Button>
+      )}
       {onInspeccionar !== undefined && unidad.kind !== null && (
         <Button
           size="small"
@@ -909,10 +949,13 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
  * La casa según el modelo: tarjetas, recursos, externos y no
  * gobernados, con filtros en una línea y capas degradadas a la vista.
  *
- * Presentacional salvo las copias previas de la ficha, que hablan
- * con la API del editor. Las acciones individuales y de tarjeta se
- * delegan a la página; la tarjeta solo acciona sus servicios, nunca
- * los recursos referenciados.
+ * Presentacional salvo las copias previas de la ficha y el diálogo
+ * de mover o renombrar, que hablan con la API del editor. Las
+ * acciones individuales y de tarjeta se delegan a la página; la
+ * tarjeta solo acciona sus servicios, nunca los recursos
+ * referenciados. Mover y renombrar reescriben solo la etiqueta con
+ * plan exacto confirmado; la propia de podpot no ofrece ni lo uno
+ * ni lo otro.
  */
 export function PanelDelModelo({
   modelo,
@@ -922,6 +965,8 @@ export function PanelDelModelo({
   onEditar,
   onAplicarPendiente,
   onRestaurarCopia,
+  onEtiquetaTerminada,
+  onReautenticar,
   onVerRegistros,
   onBorrar,
   onInspeccionar,
@@ -933,6 +978,11 @@ export function PanelDelModelo({
   const [tipo, setTipo] = useState<string | null>(null)
   const [estado, setEstado] = useState<string | null>(null)
   const [seleccion, setSeleccion] = useState<Seleccion | null>(null)
+  const [dialogoEtiqueta, setDialogoEtiqueta] = useState<
+    | { tipo: 'mover'; servicio: ServicioDelModelo }
+    | { tipo: 'renombrar'; tarjeta: TarjetaDelModelo }
+    | null
+  >(null)
 
   const filtrado = useMemo(
     () =>
@@ -1096,6 +1146,11 @@ export function PanelDelModelo({
                         enCurso={enCurso}
                         onAccionTarjeta={onAccionTarjeta}
                         onAplicarPendiente={onAplicarPendiente}
+                        onRenombrar={
+                          onEtiquetaTerminada !== undefined
+                            ? () => setDialogoEtiqueta({ tipo: 'renombrar', tarjeta })
+                            : undefined
+                        }
                       />
                       {!tarjeta.own_card && (
                         <Link
@@ -1197,6 +1252,18 @@ export function PanelDelModelo({
                               archivoValido={servicio.file.valid}
                               esServicio
                             />
+                            {!servicio.protected &&
+                              onEtiquetaTerminada !== undefined && (
+                                <Button
+                                  size="small"
+                                  aria-label={`Mover ${servicio.id} de tarjeta`}
+                                  onClick={() =>
+                                    setDialogoEtiqueta({ tipo: 'mover', servicio })
+                                  }
+                                >
+                                  Mover de tarjeta
+                                </Button>
+                              )}
                           </article>
                         ))}
                       </div>
@@ -1359,7 +1426,46 @@ export function PanelDelModelo({
         onInspeccionar={onInspeccionar}
         onAplicarPendiente={onAplicarPendiente}
         onRestaurarCopia={onRestaurarCopia}
+        onMoverServicio={
+          onEtiquetaTerminada !== undefined
+            ? (servicio) => setDialogoEtiqueta({ tipo: 'mover', servicio })
+            : undefined
+        }
+        onRenombrarTarjeta={
+          onEtiquetaTerminada !== undefined
+            ? (tarjeta) => setDialogoEtiqueta({ tipo: 'renombrar', tarjeta })
+            : undefined
+        }
       />
+
+      {dialogoEtiqueta !== null && onEtiquetaTerminada !== undefined && (
+        <DialogoEtiqueta
+          key={
+            dialogoEtiqueta.tipo === 'mover'
+              ? `mover-${dialogoEtiqueta.servicio.id}`
+              : `renombrar-${dialogoEtiqueta.tarjeta.id}`
+          }
+          tipo={dialogoEtiqueta.tipo}
+          servicio={
+            dialogoEtiqueta.tipo === 'mover' ? dialogoEtiqueta.servicio : undefined
+          }
+          tarjeta={
+            dialogoEtiqueta.tipo === 'renombrar' ? dialogoEtiqueta.tarjeta : undefined
+          }
+          tarjetasDestino={modelo.cards.filter(
+            (tarjeta) => !tarjeta.own_card && !tarjeta.protected,
+          )}
+          alCerrar={() => setDialogoEtiqueta(null)}
+          alTerminar={(resultado) => {
+            setDialogoEtiqueta(null)
+            onEtiquetaTerminada(resultado)
+          }}
+          alReautenticar={() => {
+            setDialogoEtiqueta(null)
+            onReautenticar?.()
+          }}
+        />
+      )}
     </div>
   )
 }

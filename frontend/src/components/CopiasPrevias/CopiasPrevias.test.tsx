@@ -17,6 +17,10 @@ vi.mock('../../api/editor', () => ({
   listarCopiasReferenciado: vi.fn().mockResolvedValue([]),
   restaurarCopiaReferenciado: vi.fn(),
   restaurarCopia: vi.fn(),
+  planMoverServicio: vi.fn(),
+  moverServicio: vi.fn(),
+  planRenombrarTarjeta: vi.fn(),
+  renombrarTarjeta: vi.fn(),
 }))
 
 vi.mock('../../api/sesion', () => ({
