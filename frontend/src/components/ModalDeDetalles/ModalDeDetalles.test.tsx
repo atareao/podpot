@@ -2,7 +2,8 @@
  * Contrato que fijan estos tests para GREEN:
  * - `ModalDeDetalles({ abierto, unidad, detalle, cargando?, error?, onCerrar })`.
  * - Solo se muestran campos reales de `GET /api/v1/quadlets/{name}`: imagen,
- *   `container_name`, puertos, volúmenes, entornos, red/subred y pod.
+ *   `container_name`, puertos, volúmenes, entornos, red/subred, tarjeta
+ *   (`stack`), redes referenciadas y campos de `.build`.
  * - Con `error`, el modal sigue siendo cerrable y el panel de detrás sigue vivo.
  */
 
@@ -22,7 +23,8 @@ const detalle: QuadletDetalle = {
   environments: ['MODO=produccion'],
   network_name: 'web-red',
   subnet: '10.8.0.0/24',
-  pod_name: 'web-pod',
+  stack: 'atareao',
+  networks: ['web.network'],
 }
 
 function montar(conError = false) {
@@ -56,14 +58,41 @@ describe('ModalDeDetalles', () => {
       'MODO=produccion',
       'web-red',
       '10.8.0.0/24',
-      'web-pod',
+      'atareao',
+      'web.network',
     ]) {
       expect(within(dialog).getByText(valor)).toBeInTheDocument()
     }
 
-    expect(within(dialog).getByText(/imagen/i)).toBeInTheDocument()
-    expect(within(dialog).getByText(/red/i)).toBeInTheDocument()
-    expect(within(dialog).getByText(/pod/i)).toBeInTheDocument()
+    // Etiquetas exactas: una regex suelta como /red/i casa a la vez con el
+    // valor «web-red» y con la etiqueta «Redes referenciadas» del PR 5.
+    expect(within(dialog).getByText('Imagen')).toBeInTheDocument()
+    expect(within(dialog).getByText('Conexión')).toBeInTheDocument()
+    expect(within(dialog).getByText('Redes referenciadas')).toBeInTheDocument()
+    expect(within(dialog).getByText('Tarjeta (Label=podpot.stack)')).toBeInTheDocument()
+  })
+
+  it('muestra los campos mínimos de una .build', () => {
+    render(
+      <ModalDeDetalles
+        abierto
+        unidad={unidad({ name: 'app-build.service', file_name: 'app.build', kind: 'build' })}
+        detalle={{
+          name: 'app',
+          kind: 'build',
+          image_tag: 'localhost/app:2',
+          file: 'Containerfile.web',
+        }}
+        error={null}
+        onCerrar={vi.fn()}
+      />,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Etiqueta de la imagen resultante')).toBeInTheDocument()
+    expect(within(dialog).getByText('localhost/app:2')).toBeInTheDocument()
+    expect(within(dialog).getByText('Archivo de construcción')).toBeInTheDocument()
+    expect(within(dialog).getByText('Containerfile.web')).toBeInTheDocument()
   })
 
   it('usa el token de texto secundario con fallback accesible en las etiquetas de campo', () => {
@@ -77,9 +106,11 @@ describe('ModalDeDetalles', () => {
   it('no presenta datos que el endpoint no expone', () => {
     montar()
 
+    // queryAllByText y no queryByText: si un día casaran varios elementos,
+    // la aserción debe fallar diciendo cuántos, no explotar por ambigua.
     expect(
-      screen.queryByText(/health|healthcheck|estado de salud|labels|etiquetas|actualizaciones|updates/i),
-    ).not.toBeInTheDocument()
+      screen.queryAllByText(/health|healthcheck|estado de salud|labels|etiquetas|actualizaciones|updates/i),
+    ).toHaveLength(0)
   })
 
   it('muestra el error de carga y permite cerrar sin romper el panel', async () => {

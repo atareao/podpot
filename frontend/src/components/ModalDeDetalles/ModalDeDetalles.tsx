@@ -48,7 +48,10 @@ function camposDelDetalle(detalle: QuadletDetalle): CampoProps[] {
   anadir('Entornos', detalle.environments)
   anadir('Nombre del volumen', detalle.volume_name)
   anadir('Conexión', [detalle.network_name, detalle.subnet].filter((valor) => valor !== undefined))
-  anadir('Agrupación', detalle.pod_name)
+  anadir('Tarjeta (Label=podpot.stack)', detalle.stack)
+  anadir('Redes referenciadas', detalle.networks)
+  anadir('Etiqueta de la imagen resultante', detalle.image_tag)
+  anadir('Archivo de construcción', detalle.file)
   return campos
 }
 

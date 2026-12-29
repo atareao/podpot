@@ -2,11 +2,12 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { modeloDesdeUnidades, unidad } from '../../tests/fixtures'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { ErrorDeApi } from '../api/envelope'
 import { accionDeEntidad, accionDeTarjeta, obtenerModelo } from '../api/modelo'
-import { borrarQuadlet, crearQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
+import { borrarQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
 import { irAReautenticar } from '../api/sesion'
 import { guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
 import type { QuadletAfectada, QuadletDetalle, QuadletUnit } from '../types/api'
@@ -66,7 +67,9 @@ function montar() {
   return render(
     <QueryClientProvider client={cliente}>
       <AppDeAntd>
-        <Unidades />
+        <MemoryRouter>
+          <Unidades />
+        </MemoryRouter>
       </AppDeAntd>
     </QueryClientProvider>,
   )
@@ -193,54 +196,43 @@ describe('pantalla de quadlets', () => {
     expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 
-  it('crea una quadlet desde el formulario, avisa y refresca el listado', async () => {
-    const usuario = userEvent.setup()
-    listarUnidades
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([unidad({ name: 'web.service' })])
-    vi.mocked(crearQuadlet).mockResolvedValue({
-      file_name: 'web.container',
-      unit_name: 'web.service',
-      kind: 'container',
-    })
+  it('la principal no lleva el formulario siempre visible y ofrece acceso a crear', async () => {
+    listarUnidades.mockResolvedValue([unidad({ name: 'web.service', stack: 'atareao' })])
 
     montar()
 
-    expect(await screen.findByText('No hay quadlets')).toBeInTheDocument()
-
-    await usuario.type(screen.getByLabelText('Nombre'), 'web')
-    await usuario.type(screen.getByLabelText('Imagen'), 'docker.io/library/nginx')
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
-
-    expect(await screen.findByText(/«web.container» creada/i)).toBeInTheDocument()
-    expect(vi.mocked(crearQuadlet)).toHaveBeenCalledWith({
-      name: 'web',
-      kind: 'container',
-      image: 'docker.io/library/nginx',
-    })
-    // El refresco vuelve a pedir la lista y termina mostrando la quadlet nueva.
     expect(await screen.findByText('web.service')).toBeInTheDocument()
-    await waitFor(() => expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(2))
+    // Crear vive en su página: aquí solo el acceso y los atajos del panel.
+    expect(screen.getByRole('link', { name: 'Crear quadlet' })).toHaveAttribute('href', '/crear')
+    expect(
+      screen.getByRole('link', { name: 'Crear servicio en la tarjeta atareao' }),
+    ).toHaveAttribute('href', '/crear?camino=servicio&tarjeta=atareao')
+    expect(screen.queryByLabelText('Nombre')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Crear' })).not.toBeInTheDocument()
   })
 
-  it('un error de creación (colisión) muestra el mensaje y no refresca el listado', async () => {
-    const usuario = userEvent.setup()
-    listarUnidades.mockResolvedValue([])
-    vi.mocked(crearQuadlet).mockRejectedValue(
-      new ErrorDeApi(409, 'duplicate', 'ya existe una quadlet «web»'),
-    )
+  it('al volver de crear avisa y precarga la búsqueda con el fichero creado', async () => {
+    window.history.replaceState(null, '', '/?creada=web.container')
+    listarUnidades.mockResolvedValue([
+      unidad({ name: 'web.service', stack: 'atareao' }),
+      unidad({ name: 'db.service', stack: 'atareao' }),
+    ])
 
     montar()
 
-    expect(await screen.findByText('No hay quadlets')).toBeInTheDocument()
-
-    await usuario.type(screen.getByLabelText('Nombre'), 'web')
-    await usuario.type(screen.getByLabelText('Imagen'), 'nginx')
-    await usuario.click(screen.getByRole('button', { name: 'Crear' }))
-
-    expect(await screen.findByText('ya existe una quadlet «web»')).toBeInTheDocument()
-    // Sin refresco como si hubiera tenido éxito.
-    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
+    expect(
+      await screen.findByText('Quadlet «web.container» creada. No se ha arrancado nada.'),
+    ).toBeInTheDocument()
+    // La búsqueda precargada enseña lo creado desde el modelo, sin inventar
+    // estado: db queda fuera del filtro y la URL queda limpia.
+    expect(screen.getByLabelText('Buscar en el panel')).toHaveValue('web.container')
+    expect(
+      screen.getByRole('listitem', { name: 'Servicio web.container' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('listitem', { name: 'Servicio db.container' }),
+    ).not.toBeInTheDocument()
+    expect(window.location.search).toBe('')
   })
 })
 
@@ -399,6 +391,128 @@ describe('edición de quadlets desde el panel', () => {
     )
   })
 
+  it('editar un servicio etiquetado conserva etiqueta y referencias por archivo', async () => {
+    const usuario = userEvent.setup()
+    listarUnidades.mockResolvedValue([
+      unidad({ name: 'web.service', stack: 'atareao', unit_file_state: 'generated' }),
+    ])
+    vi.mocked(obtenerQuadlet).mockResolvedValue({
+      ...contenedor,
+      stack: 'atareao',
+      networks: ['web.network'],
+    })
+    vi.mocked(editarQuadlet).mockResolvedValue({
+      file_name: 'web.container',
+      unit_name: 'web.service',
+      kind: 'container',
+    })
+
+    montar()
+
+    await usuario.click(await screen.findByRole('button', { name: 'Editar web.container' }))
+
+    // La etiqueta se enseña ya puesta y no se edita a mano libre.
+    expect(await screen.findByLabelText('Etiqueta de tarjeta')).toHaveValue(
+      'Label=podpot.stack=atareao',
+    )
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(editarQuadlet)).toHaveBeenCalledWith('web.container', {
+        name: 'web',
+        kind: 'container',
+        image: 'docker.io/library/nginx',
+        stack: 'atareao',
+        networks: ['web.network'],
+      }),
+    )
+  })
+
+  it('edita una .image desde el panel, ya sin el bloqueo anterior', async () => {
+    const usuario = userEvent.setup()
+    listarUnidades.mockResolvedValue([
+      unidad({
+        name: 'app-image.service',
+        file_name: 'app.image',
+        kind: 'image',
+        unit_file_state: 'generated',
+      }),
+    ])
+    vi.mocked(obtenerQuadlet).mockResolvedValue({
+      name: 'app',
+      kind: 'image',
+      image: 'docker.io/library/app:1',
+    })
+    vi.mocked(editarQuadlet).mockResolvedValue({
+      file_name: 'app.image',
+      unit_name: 'app-image.service',
+      kind: 'image',
+    })
+
+    montar()
+
+    const editar = await screen.findByRole('button', { name: 'Editar app.image' })
+    expect(editar).toBeEnabled()
+    await usuario.click(editar)
+
+    expect(await screen.findByLabelText('Imagen')).toHaveValue('docker.io/library/app:1')
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(editarQuadlet)).toHaveBeenCalledWith('app.image', {
+        name: 'app',
+        kind: 'image',
+        image: 'docker.io/library/app:1',
+      }),
+    )
+  })
+
+  it('edita una .build desde el panel conservando archivo y etiqueta', async () => {
+    const usuario = userEvent.setup()
+    listarUnidades.mockResolvedValue([
+      unidad({
+        name: 'app-build.service',
+        file_name: 'app.build',
+        kind: 'build',
+        unit_file_state: 'generated',
+      }),
+    ])
+    vi.mocked(obtenerQuadlet).mockResolvedValue({
+      name: 'app',
+      kind: 'build',
+      image_tag: 'localhost/app:2',
+      file: 'Containerfile.web',
+    })
+    vi.mocked(editarQuadlet).mockResolvedValue({
+      file_name: 'app.build',
+      unit_name: 'app-build.service',
+      kind: 'build',
+    })
+
+    montar()
+
+    const editar = await screen.findByRole('button', { name: 'Editar app.build' })
+    expect(editar).toBeEnabled()
+    await usuario.click(editar)
+
+    expect(await screen.findByLabelText('Archivo de construcción (File)')).toHaveValue(
+      'Containerfile.web',
+    )
+    expect(screen.getByLabelText('Etiqueta de la imagen resultante (ImageTag)')).toHaveValue(
+      'localhost/app:2',
+    )
+    await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() =>
+      expect(vi.mocked(editarQuadlet)).toHaveBeenCalledWith('app.build', {
+        name: 'app',
+        kind: 'build',
+        image_tag: 'localhost/app:2',
+        file: 'Containerfile.web',
+      }),
+    )
+  })
+
   it('un error de edición muestra el mensaje de la API y no refresca el listado', async () => {
     const usuario = userEvent.setup()
     listarUnidades.mockResolvedValue([
@@ -420,7 +534,7 @@ describe('edición de quadlets desde el panel', () => {
     expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 
-  it('cancelar la edición vuelve al formulario de creación sin llamar a la API', async () => {
+  it('cancelar la edición cierra el formulario sin llamar a la API', async () => {
     const usuario = userEvent.setup()
     listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', unit_file_state: 'generated' }),
@@ -432,7 +546,11 @@ describe('edición de quadlets desde el panel', () => {
     await usuario.click(await screen.findByRole('button', { name: 'Editar web.container' }))
     await usuario.click(await screen.findByRole('button', { name: 'Cancelar' }))
 
-    expect(await screen.findByRole('button', { name: 'Crear' })).toBeInTheDocument()
+    // Sin formulario de creación al que volver: solo el acceso a su página.
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument(),
+    )
+    expect(screen.getByRole('link', { name: 'Crear quadlet' })).toBeInTheDocument()
     expect(vi.mocked(editarQuadlet)).not.toHaveBeenCalled()
   })
 
@@ -718,8 +836,10 @@ describe('borrado de quadlets desde el panel', () => {
     await usuario.click(await screen.findByRole('button', { name: 'Sí, borrar' }))
 
     // El formulario que editaba esa quadlet ya no tiene nada que editar.
-    expect(await screen.findByRole('button', { name: 'Crear' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Guardar' })).not.toBeInTheDocument(),
+    )
+    expect(screen.getByRole('link', { name: 'Crear quadlet' })).toBeInTheDocument()
   })
 
   it('un error de borrado muestra el mensaje de la API y no refresca el listado', async () => {
@@ -918,10 +1038,8 @@ describe('reautenticación delicada en el panel', () => {
 
     montar()
 
-    // Se espera al formulario de edición —su botón es Guardar—, no a la
-    // etiqueta Imagen: la del formulario de creación ya está en pantalla al
-    // montar, y capturar ese nodo dejaría la aserción mirando un campo
-    // desmontado en cuanto la vuelta abre la edición.
+    // Se espera al formulario de edición —su botón es Guardar—: hasta que
+    // la definición llega no hay campos que mirar.
     expect(await screen.findByRole('button', { name: 'Guardar' })).toBeInTheDocument()
     expect(screen.getByLabelText('Imagen')).toHaveValue('nginx:borrador')
     expect(

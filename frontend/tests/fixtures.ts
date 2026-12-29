@@ -18,7 +18,7 @@ export function unidad(campos: Partial<QuadletUnit> & { name: string }): Quadlet
     // Valor por defecto del contrato: la API publica el nombre de fichero real.
     // Aquí solo se rellena con la forma más común (`<stem>.container`) para que
     // cada prueba escriba únicamente lo que afirma; no es una deducción de
-    // producción. Los casos no triviales (volumen, red, pod, colisión) pasan su
+    // producción. Los casos no triviales (volumen, red, imagen, colisión) pasan su
     // propio `file_name`.
     file_name: `${campos.name.replace(/\.service$/, '')}.container`,
     kind: 'container',
@@ -244,8 +244,8 @@ export function modeloDelPanel(
 
 /**
  * Instantánea equivalente a una lista de unidades del modelo viejo:
- * contenedores como servicios en la tarjeta de su `stack`, volúmenes
- * y redes como recursos. Solo para adaptar pruebas de pantalla que
+ * contenedores como servicios en la tarjeta de su `stack` y el resto de
+ * tipos gobernados como recursos. Solo para adaptar pruebas de pantalla que
  * afirman comportamiento conservado —edición, borrado, reautenticación—.
  */
 export function modeloDesdeUnidades(unidades: QuadletUnit[]): InstantaneaDelModelo {
@@ -254,7 +254,7 @@ export function modeloDesdeUnidades(unidades: QuadletUnit[]): InstantaneaDelMode
   for (const unidad of unidades) {
     const enMarcha = unidad.active_state === 'active'
     const fallida = unidad.active_state === 'failed'
-    if (unidad.kind === 'volume' || unidad.kind === 'network') {
+    if (unidad.kind !== null && unidad.kind !== 'container') {
       resources.push(
         recursoDelModelo({
           id: unidad.file_name,

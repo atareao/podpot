@@ -10,13 +10,18 @@ import type {
  * manejadores actuales ya saben operar.
  *
  * No se reconstruye ningún nombre: la unidad sale de
- * `systemd.expected_unit` y el archivo de la identidad del modelo.
- * `.image` y `.build` no son tipos creables todavía —eso llega en el
- * PR 5—, así que su `kind` es `null` y el panel desactiva editarlos y
- * borrarlos diciendo por qué.
+ * `systemd.expected_unit` y el archivo de la identidad del modelo. Los
+ * cinco tipos gobernados —`.image` y `.build` incluidos desde la página
+ * de creación— conservan su `kind`; cualquier otro llega como `null`.
  */
 function tipoCreable(kind: string): TipoDeQuadlet | null {
-  return kind === 'container' || kind === 'volume' || kind === 'network' ? kind : null
+  return kind === 'container' ||
+    kind === 'volume' ||
+    kind === 'network' ||
+    kind === 'image' ||
+    kind === 'build'
+    ? kind
+    : null
 }
 
 export function unidadDeServicio(servicio: ServicioDelModelo): QuadletUnit {

@@ -55,8 +55,11 @@ export interface QuadletUnit {
   protected: boolean
 }
 
-/** Tipos de quadlet que el panel puede crear. `.desktop` queda excluida. */
-export type TipoDeQuadlet = 'container' | 'volume' | 'network' | 'pod'
+/**
+ * Tipos de quadlet que el panel gobierna: crear y editar. `.pod`, `.kube`,
+ * `.artifact` y `.desktop` quedan excluidos y se enseñan no soportados.
+ */
+export type TipoDeQuadlet = 'container' | 'volume' | 'network' | 'image' | 'build'
 
 /**
  * Cuerpo de `POST /api/v1/quadlets`, espejo **plano** de `QuadletDraft`
@@ -66,18 +69,20 @@ export type TipoDeQuadlet = 'container' | 'volume' | 'network' | 'pod'
  * `fields` ni ninguna anidada, y mandar un campo de más da `400`. El cuerpo del
  * fichero **nunca** viaja: se renderiza en el servidor desde estos campos.
  *
- * Solo `.container` exige un campo (`image`, obligatoria); `volume`, `network` y
- * `pod` se conforman con `name` y `kind`. El resto de campos son opcionales.
+ * `.container` y `.image` exigen `image`; `.build` exige `image_tag` y
+ * `file`; `volume` y `network` se conforman con `name` y `kind`. El resto de
+ * campos son opcionales. Crear no arranca nada: guardar escribe el fichero y
+ * recarga systemd, y el arranque sigue siendo decisión del usuario.
  */
 export interface PeticionDeCreacion {
   /** Stem del fichero, sin extensión (p. ej. `web` para `web.container`). */
   name: string
   kind: TipoDeQuadlet
-  /** `Image=` del contenedor (`.container`, obligatoria). */
+  /** `Image=` del contenedor o de la descarga (`.container` y `.image`, obligatoria). */
   image?: string
   /** `ContainerName=` del contenedor. */
   container_name?: string
-  /** `PublishPort=` del contenedor o del pod, en orden. */
+  /** `PublishPort=` del contenedor, en orden. */
   publish_ports?: string[]
   /** `Volume=` del contenedor, en orden. */
   volumes?: string[]
@@ -89,8 +94,18 @@ export interface PeticionDeCreacion {
   network_name?: string
   /** `Subnet=` de la red. */
   subnet?: string
-  /** `PodName=` del pod. */
-  pod_name?: string
+  /**
+   * Tarjeta del servicio: se renderiza como `Label=podpot.stack=<nombre>`.
+   * Solo `.container`; un recurso nace sin etiqueta. El nombre se valida con
+   * el mismo charset que el stem antes de tocar disco.
+   */
+  stack?: string
+  /** `Network=` del contenedor, en orden: referencias por archivo o por nombre. */
+  networks?: string[]
+  /** `ImageTag=` de la construcción (`.build`, obligatorio). */
+  image_tag?: string
+  /** `File=` de la construcción (`.build`, obligatorio). */
+  file?: string
 }
 
 /** Quadlet recién creada: el fichero escrito, el nombre de unidad y su tipo. */

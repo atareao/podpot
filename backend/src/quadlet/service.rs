@@ -612,4 +612,150 @@ mod tests {
             "se esperaba un nombre inválido: {error}"
         );
     }
+
+    /// Los tres caminos de creación: tarjeta nueva y servicio en tarjeta
+    /// nacen con etiqueta, el recurso sin ella, y nada se arranca.
+    #[tokio::test]
+    async fn los_tres_caminos_crean_sin_arrancar_nada() {
+        let dir = tempfile::tempdir().expect("directorio temporal");
+        let systemd = Arc::new(FakeSystemd::new());
+
+        // Tarjeta nueva: primer servicio con la etiqueta puesta.
+        let mut primero = contenedor("web");
+        primero.stack = Some("atareao".to_owned());
+        crear(dir.path(), systemd.as_ref(), primero)
+            .await
+            .expect("la tarjeta nueva se crea");
+        // Servicio en tarjeta existente: misma etiqueta.
+        let mut segundo = contenedor("db");
+        segundo.stack = Some("atareao".to_owned());
+        segundo.networks = vec!["web-net.network".to_owned()];
+        crear(dir.path(), systemd.as_ref(), segundo)
+            .await
+            .expect("el servicio en tarjeta se crea");
+        // Recurso: sin etiqueta.
+        crear(
+            dir.path(),
+            systemd.as_ref(),
+            QuadletDraft {
+                name: "web-net".to_owned(),
+                kind: "network".to_owned(),
+                ..QuadletDraft::default()
+            },
+        )
+        .await
+        .expect("el recurso se crea");
+
+        let web = std::fs::read_to_string(dir.path().join("web.container")).expect("web existe");
+        assert!(web.contains("Label=podpot.stack=atareao"), "{web}");
+        let db = std::fs::read_to_string(dir.path().join("db.container")).expect("db existe");
+        assert!(db.contains("Label=podpot.stack=atareao"), "{db}");
+        assert!(db.contains("Network=web-net.network"), "{db}");
+        let red = std::fs::read_to_string(dir.path().join("web-net.network")).expect("red existe");
+        assert!(!red.contains("podpot.stack"), "{red}");
+        assert_eq!(systemd.acciones(), 0, "crear no arranca nada");
+        assert_eq!(systemd.recargas(), 3);
+    }
+
+    /// Crear `.pod` se rechaza; crear `.image` y `.build` funciona.
+    #[tokio::test]
+    async fn pod_fuera_image_y_build_dentro() {
+        let dir = tempfile::tempdir().expect("directorio temporal");
+        let systemd = Arc::new(FakeSystemd::new());
+
+        let error = crear(
+            dir.path(),
+            systemd.as_ref(),
+            QuadletDraft {
+                name: "web".to_owned(),
+                kind: "pod".to_owned(),
+                ..QuadletDraft::default()
+            },
+        )
+        .await
+        .expect_err("un pod no se puede crear");
+        assert!(matches!(error, QuadletError::InvalidKind { .. }), "{error}");
+        assert!(!dir.path().join("web.pod").exists());
+
+        crear(
+            dir.path(),
+            systemd.as_ref(),
+            QuadletDraft {
+                name: "web".to_owned(),
+                kind: "image".to_owned(),
+                image: Some("docker.io/library/nginx:latest".to_owned()),
+                ..QuadletDraft::default()
+            },
+        )
+        .await
+        .expect("la imagen se crea");
+        crear(
+            dir.path(),
+            systemd.as_ref(),
+            QuadletDraft {
+                name: "app".to_owned(),
+                kind: "build".to_owned(),
+                image_tag: Some("localhost/app:latest".to_owned()),
+                file: Some("Containerfile".to_owned()),
+                ..QuadletDraft::default()
+            },
+        )
+        .await
+        .expect("la construcción se crea");
+        assert_eq!(systemd.acciones(), 0, "crear no arranca nada");
+    }
+
+    /// Editar un servicio etiquetado conserva etiqueta y referencias; un
+    /// `.pod` existente no se edita.
+    #[tokio::test]
+    async fn editar_etiquetado_conserva_etiqueta_y_referencias() {
+        let dir = tempfile::tempdir().expect("directorio temporal");
+        let systemd = Arc::new(FakeSystemd::new());
+        let mut draft = contenedor("web");
+        draft.stack = Some("atareao".to_owned());
+        draft.networks = vec!["web-net.network".to_owned()];
+        draft.volumes = vec!["datos.volume:/data".to_owned()];
+        crear(dir.path(), systemd.as_ref(), draft.clone())
+            .await
+            .expect("se crea");
+
+        draft.image = Some("docker.io/library/nginx:1.27".to_owned());
+        editar(dir.path(), systemd.as_ref(), "web.container", draft)
+            .await
+            .expect("la edición etiquetada sale bien");
+        let contenido =
+            std::fs::read_to_string(dir.path().join("web.container")).expect("sigue ahí");
+        assert!(
+            contenido.contains("Image=docker.io/library/nginx:1.27"),
+            "{contenido}"
+        );
+        assert!(
+            contenido.contains("Label=podpot.stack=atareao"),
+            "{contenido}"
+        );
+        assert!(contenido.contains("Network=web-net.network"), "{contenido}");
+        assert!(
+            contenido.contains("Volume=datos.volume:/data"),
+            "{contenido}"
+        );
+
+        fichero(dir.path(), "viejo.pod", "[Pod]\nPodName=viejo\n");
+        let error = editar(
+            dir.path(),
+            systemd.as_ref(),
+            "viejo.pod",
+            QuadletDraft {
+                name: "viejo".to_owned(),
+                kind: "pod".to_owned(),
+                ..QuadletDraft::default()
+            },
+        )
+        .await
+        .expect_err("un pod no se edita");
+        assert!(matches!(error, QuadletError::InvalidKind { .. }), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("viejo.pod")).expect("intacto"),
+            "[Pod]\nPodName=viejo\n"
+        );
+    }
 }

@@ -19,7 +19,7 @@ use std::fmt;
 /// Los tipos de Quadlet que el modelo gobierna.
 ///
 /// No es la lista de los que se pueden **crear** hoy
-/// ([`super::QuadletKind`], con `.pod` y sin `.image` ni `.build`): es
+/// ([`super::QuadletKind`], los cinco tipos gobernados, sin `.pod`): es
 /// la de la especificación. La creación se alinea en el PR 5 de la
 /// fase 1; el descubrimiento ya gobierna los cinco.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

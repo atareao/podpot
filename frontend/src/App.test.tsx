@@ -27,17 +27,19 @@ vi.mock('./hooks/useSesion', () => ({
   useCerrarSesion: () => ({ mutate: cerrarSesion }),
 }))
 
-// La pantalla se dobla: estos tests son de cabecera, no de datos ni de SSE.
+// Las pantallas se doblan: estos tests son de cabecera y rutas, no de
+// datos ni de SSE.
 vi.mock('./pages/unidades', () => ({ default: () => 'Panel de quadlets' }))
+vi.mock('./pages/crear', () => ({ default: () => 'Página de creación' }))
 
-function montar() {
+function montar(entrada = '/') {
   const cliente = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <QueryClientProvider client={cliente}>
       <AppDeAntd>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[entrada]}>
           <App />
         </MemoryRouter>
       </AppDeAntd>
@@ -61,6 +63,13 @@ describe('App — cabecera del panel', () => {
     const salidas = screen.getAllByRole('button', { name: /cerrar sesión|salir/i })
     await usuario.click(salidas[0]!)
     expect(cerrarSesion).toHaveBeenCalled()
+  })
+
+  it('la creación vive en su propia ruta /crear', () => {
+    montar('/crear')
+
+    expect(screen.getByText('Página de creación')).toBeInTheDocument()
+    expect(screen.queryByText('Panel de quadlets')).not.toBeInTheDocument()
   })
 
   it('no muestra barra lateral', () => {

@@ -1,6 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
+import { MemoryRouter } from 'react-router-dom'
 import {
   externoDelModelo,
   modeloDelPanel,
@@ -57,9 +58,14 @@ function modeloCompleto(): InstantaneaDelModelo {
     name: 'app',
     image: 'docker.io/library/app:latest',
   })
+  const construccion = recursoDelModelo({
+    id: 'app.build',
+    kind: 'build',
+    name: 'app',
+  })
   return modeloDelPanel({
     services: [web, db, solo],
-    resources: [datos, imagen],
+    resources: [datos, imagen, construccion],
     externals: [externoDelModelo({ id: 'container:ajeno', name: 'ajeno' })],
     unsupported_files: [
       {
@@ -77,6 +83,7 @@ function montar(modelo: InstantaneaDelModelo = modeloCompleto()) {
   const onAccionTarjeta = vi.fn()
   const vista = render(
     <AppDeAntd>
+      <MemoryRouter>
       <PanelDelModelo
         modelo={modelo}
         cargando={false}
@@ -88,6 +95,7 @@ function montar(modelo: InstantaneaDelModelo = modeloCompleto()) {
         enCurso={null}
         progresoPorUnidad={{}}
       />
+      </MemoryRouter>
     </AppDeAntd>,
   )
   return { onAccion, onAccionTarjeta, ...vista }
@@ -139,7 +147,10 @@ describe('panel del modelo', () => {
     montar()
     const viejo = screen.getByRole('listitem', { name: 'Archivo no gobernado viejo.pod' })
     expect(within(viejo).getByText('los .pod no se gobiernan')).toBeInTheDocument()
+    // Un .pod no soportado no ofrece editar, y se dice.
+    expect(within(viejo).getByText(/no se puede editar desde el panel/i)).toBeInTheDocument()
     expect(within(viejo).queryAllByRole('button')).toHaveLength(0)
+    expect(within(viejo).queryAllByRole('link')).toHaveLength(0)
   })
 
   it('parar la tarjeta confirma listando servicios y compartidos respetados', async () => {
@@ -185,10 +196,28 @@ describe('panel del modelo', () => {
     )
   })
 
-  it('una .image no se edita ni se borra desde el panel todavía', () => {
+  it('una .image y una .build ya se editan y se borran desde el panel', () => {
     montar()
-    expect(screen.getByRole('button', { name: 'Editar app.image' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Borrar app.image' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Editar app.image' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Borrar app.image' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Editar app.build' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Borrar app.build' })).toBeEnabled()
+  })
+
+  it('atajos de creación: servicio en la tarjeta etiquetada y recurso en su zona', () => {
+    montar()
+
+    expect(
+      screen.getByRole('link', { name: 'Crear servicio en la tarjeta atareao' }),
+    ).toHaveAttribute('href', '/crear?camino=servicio&tarjeta=atareao')
+    // La propia sin etiqueta no es destino: el servicio nacería etiquetado.
+    expect(
+      screen.queryByRole('link', { name: 'Crear servicio en la tarjeta solo' }),
+    ).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Crear recurso' })).toHaveAttribute(
+      'href',
+      '/crear?camino=recurso',
+    )
   })
 
   it('la ficha de un servicio enseña las tres verdades y enlaza al recurso', async () => {
@@ -243,6 +272,7 @@ describe('panel del modelo', () => {
   it('sin modelo enseña carga y vacío según toque', () => {
     const { rerender } = render(
       <AppDeAntd>
+        <MemoryRouter>
         <PanelDelModelo
           modelo={undefined}
           cargando
@@ -254,12 +284,14 @@ describe('panel del modelo', () => {
           enCurso={null}
           progresoPorUnidad={{}}
         />
+        </MemoryRouter>
       </AppDeAntd>,
     )
     expect(screen.getByLabelText('Cargando quadlets')).toBeInTheDocument()
 
     rerender(
       <AppDeAntd>
+        <MemoryRouter>
         <PanelDelModelo
           modelo={modeloDelPanel()}
           cargando={false}
@@ -271,6 +303,7 @@ describe('panel del modelo', () => {
           enCurso={null}
           progresoPorUnidad={{}}
         />
+        </MemoryRouter>
       </AppDeAntd>,
     )
     expect(screen.getByText('No hay quadlets')).toBeInTheDocument()

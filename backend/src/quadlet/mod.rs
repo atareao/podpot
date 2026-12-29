@@ -11,9 +11,9 @@
 //! 4. recargar systemd y registrar la creación ([`service`]).
 //!
 //! El tipo es un enumerado cerrado y no la extensión en crudo porque las que se
-//! pueden **crear** son sólo cuatro: `.kube`, `.image` y `.build` son quadlets
-//! que podpot sabe **ver**, pero no fabricar, y `.desktop` sale del mismo
-//! generador sin ser una quadlet. La extensión que llega se lee con
+//! pueden **crear** son los cinco tipos gobernados: `.pod`, `.kube` y
+//! `.artifact` se enseñan no soportados y `.desktop` sale del mismo generador
+//! sin ser una quadlet. La extensión que llega se lee con
 //! [`QuadletKind::from_extension`], que es la única puerta a un [`QuadletKind`].
 
 pub mod discovery;
@@ -36,11 +36,11 @@ use crate::systemd::{SystemdError, UnitName};
 /// ningún sistema de ficheros quiera guardar.
 const MAX_STEM: usize = 200;
 
-/// Los tipos de quadlet que podpot sabe **crear**.
+/// Los tipos de quadlet que podpot gobierna: crear y editar.
 ///
 /// No es la lista de los que sabe **leer** ([`crate::systemd::QUADLET_EXTENSIONS`]
-/// los conoce todos): `.kube`, `.image` y `.build` se listan si están, pero su
-/// creación no está en el alcance de esta entrega, así que aquí no están.
+/// los conoce todos): `.pod`, `.kube` y `.artifact` se enseñan no soportados,
+/// pero no se crean ni se editan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum QuadletKind {
@@ -50,17 +50,25 @@ pub enum QuadletKind {
     Volume,
     /// Una red: genera `<stem>-network.service`.
     Network,
-    /// Un pod: genera `<stem>-pod.service`.
-    Pod,
+    /// Una imagen descargada: genera `<stem>-image.service`.
+    Image,
+    /// Una imagen construida: genera `<stem>-build.service`.
+    Build,
 }
 
 impl QuadletKind {
     /// Todos los tipos que se pueden crear.
-    pub const TODAS: [Self; 4] = [Self::Container, Self::Volume, Self::Network, Self::Pod];
+    pub const TODAS: [Self; 5] = [
+        Self::Container,
+        Self::Volume,
+        Self::Network,
+        Self::Image,
+        Self::Build,
+    ];
 
     /// Lee el tipo a partir de la extensión del fichero, sin el punto.
     ///
-    /// Cualquier cosa que no sea una de las cuatro extensiones creables es un
+    /// Cualquier cosa que no sea una de las cinco extensiones gobernadas es un
     /// [`QuadletError::InvalidKind`] y **no** un valor por defecto: aceptar una
     /// extensión desconocida y escribirla sería escribir un fichero que el
     /// generador no sabe leer.
@@ -69,7 +77,8 @@ impl QuadletKind {
             "container" => Ok(Self::Container),
             "volume" => Ok(Self::Volume),
             "network" => Ok(Self::Network),
-            "pod" => Ok(Self::Pod),
+            "image" => Ok(Self::Image),
+            "build" => Ok(Self::Build),
             otra => Err(QuadletError::InvalidKind {
                 kind: otra.to_owned(),
             }),
@@ -82,7 +91,8 @@ impl QuadletKind {
             Self::Container => "container",
             Self::Volume => "volume",
             Self::Network => "network",
-            Self::Pod => "pod",
+            Self::Image => "image",
+            Self::Build => "build",
         }
     }
 
@@ -96,7 +106,8 @@ impl QuadletKind {
             Self::Container => "Container",
             Self::Volume => "Volume",
             Self::Network => "Network",
-            Self::Pod => "Pod",
+            Self::Image => "Image",
+            Self::Build => "Build",
         }
     }
 
@@ -104,7 +115,7 @@ impl QuadletKind {
     ///
     /// El mapeo no es el mismo para todos: un `.container` da `<stem>.service`
     /// —el generador no añade sufijo— y los tipos con sufijo (`.volume`,
-    /// `.network`, `.pod`) dan `<stem>-<ext>.service`. El nombre no se construye
+    /// `.network`, `.image`, `.build`) dan `<stem>-<ext>.service`. El nombre no se construye
     /// con `format!` y se suelta: pasa por [`UnitName::parse`], que es lo que
     /// garantiza que lo que se devuelve es un nombre de unidad de verdad.
     pub fn unit_name(&self, stem: &str) -> Result<UnitName, QuadletError> {
@@ -112,7 +123,8 @@ impl QuadletKind {
             Self::Container => format!("{stem}.service"),
             Self::Volume => format!("{stem}-volume.service"),
             Self::Network => format!("{stem}-network.service"),
-            Self::Pod => format!("{stem}-pod.service"),
+            Self::Image => format!("{stem}-image.service"),
+            Self::Build => format!("{stem}-build.service"),
         };
 
         // El nombre se construye aquí pero se **valida** al envolverlo: si el
@@ -271,15 +283,15 @@ pub enum QuadletError {
 pub struct QuadletDraft {
     /// El stem del fichero, sin la extensión.
     pub name: String,
-    /// La extensión, sin el punto (`container`, `volume`, `network`, `pod`).
+    /// La extensión, sin el punto (`container`, `volume`, `network`, `image`, `build`).
     pub kind: String,
-    /// La imagen del contenedor (`.container`, obligatoria).
+    /// La imagen del contenedor o de la descarga (`.container` y `.image`, obligatoria).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
     /// El `ContainerName=` del contenedor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container_name: Option<String>,
-    /// Los `PublishPort=` del contenedor o del pod, en orden.
+    /// Los `PublishPort=` del contenedor, en orden.
     #[serde(default)]
     pub publish_ports: Vec<String>,
     /// Los `Volume=` del contenedor, en orden.
@@ -297,9 +309,18 @@ pub struct QuadletDraft {
     /// El `Subnet=` de la red.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subnet: Option<String>,
-    /// El `PodName=` del pod.
+    /// La tarjeta del servicio: `Label=podpot.stack=<nombre>` (solo `.container`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pod_name: Option<String>,
+    pub stack: Option<String>,
+    /// Los `Network=` del contenedor, en orden: referencias por archivo o nombre.
+    #[serde(default)]
+    pub networks: Vec<String>,
+    /// El `ImageTag=` de la construcción (`.build`, obligatorio).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_tag: Option<String>,
+    /// El `File=` de la construcción (`.build`, obligatorio).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 impl QuadletDraft {
@@ -320,6 +341,9 @@ impl QuadletDraft {
     }
 
     /// Comprueba el nombre y el tipo, sin tocar el disco.
+    ///
+    /// El nombre de tarjeta se valida con el mismo charset que el stem: es la
+    /// identidad de la tarjeta y el valor de una etiqueta, no texto libre.
     pub fn validate(&self) -> Result<QuadletKind, QuadletError> {
         let stem = self.stem();
 
@@ -327,6 +351,12 @@ impl QuadletDraft {
             return Err(QuadletError::InvalidName {
                 stem: stem.to_owned(),
             });
+        }
+
+        if let Some(stack) = &self.stack
+            && !stem_valido(stack.trim())
+        {
+            return Err(QuadletError::InvalidValue { field: "stack" });
         }
 
         self.kind()
@@ -359,6 +389,13 @@ impl QuadletDraft {
                 })?;
                 fichero.push_str(&format!("Image={}\n", valor_de_campo("image", imagen)?));
 
+                if let Some(stack) = &self.stack {
+                    let stack = valor_de_campo("stack", stack)?;
+                    if !stem_valido(stack) {
+                        return Err(QuadletError::InvalidValue { field: "stack" });
+                    }
+                    fichero.push_str(&format!("Label=podpot.stack={stack}\n"));
+                }
                 if let Some(nombre) = &self.container_name {
                     fichero.push_str(&format!(
                         "ContainerName={}\n",
@@ -370,6 +407,9 @@ impl QuadletDraft {
                         "PublishPort={}\n",
                         valor_de_campo("publish_ports", puerto)?
                     ));
+                }
+                for red in &self.networks {
+                    fichero.push_str(&format!("Network={}\n", valor_de_campo("networks", red)?));
                 }
                 for volumen in &self.volumes {
                     fichero.push_str(&format!("Volume={}\n", valor_de_campo("volumes", volumen)?));
@@ -404,21 +444,37 @@ impl QuadletDraft {
                     fichero.push_str(&format!("Subnet={}\n", valor_de_campo("subnet", subnet)?));
                 }
             }
-            QuadletKind::Pod => {
-                fichero.push_str("[Pod]\n");
+            QuadletKind::Image => {
+                fichero.push_str("[Image]\n");
 
-                if let Some(nombre) = &self.pod_name {
-                    fichero.push_str(&format!(
-                        "PodName={}\n",
-                        valor_de_campo("pod_name", nombre)?
-                    ));
-                }
-                for puerto in &self.publish_ports {
-                    fichero.push_str(&format!(
-                        "PublishPort={}\n",
-                        valor_de_campo("publish_ports", puerto)?
-                    ));
-                }
+                let imagen = self.image.as_deref().ok_or(QuadletError::MissingField {
+                    kind: "image",
+                    field: "image",
+                })?;
+                fichero.push_str(&format!("Image={}\n", valor_de_campo("image", imagen)?));
+            }
+            QuadletKind::Build => {
+                fichero.push_str("[Build]\n");
+
+                let etiqueta = self
+                    .image_tag
+                    .as_deref()
+                    .ok_or(QuadletError::MissingField {
+                        kind: "build",
+                        field: "image_tag",
+                    })?;
+                fichero.push_str(&format!(
+                    "ImageTag={}\n",
+                    valor_de_campo("image_tag", etiqueta)?
+                ));
+                let fichero_build = self.file.as_deref().ok_or(QuadletError::MissingField {
+                    kind: "build",
+                    field: "file",
+                })?;
+                fichero.push_str(&format!(
+                    "File={}\n",
+                    valor_de_campo("file", fichero_build)?
+                ));
             }
         }
 
@@ -485,8 +541,14 @@ impl QuadletDraft {
             match quadlet.kind {
                 QuadletKind::Container => match clave {
                     "Image" => draft.image = Some(valor),
+                    "Label" => {
+                        if let Some(stack) = valor.strip_prefix("podpot.stack=") {
+                            draft.stack = Some(stack.to_owned());
+                        }
+                    }
                     "ContainerName" => draft.container_name = Some(valor),
                     "PublishPort" => draft.publish_ports.push(valor),
+                    "Network" => draft.networks.push(valor),
                     "Volume" => draft.volumes.push(valor),
                     "Environment" => draft.environments.push(valor),
                     _ => {}
@@ -501,9 +563,14 @@ impl QuadletDraft {
                     "Subnet" => draft.subnet = Some(valor),
                     _ => {}
                 },
-                QuadletKind::Pod => match clave {
-                    "PodName" => draft.pod_name = Some(valor),
-                    "PublishPort" => draft.publish_ports.push(valor),
+                QuadletKind::Image => {
+                    if clave == "Image" {
+                        draft.image = Some(valor);
+                    }
+                }
+                QuadletKind::Build => match clave {
+                    "ImageTag" => draft.image_tag = Some(valor),
+                    "File" => draft.file = Some(valor),
                     _ => {}
                 },
             }
@@ -696,8 +763,12 @@ mod tests {
             QuadletKind::Network
         );
         assert_eq!(
-            QuadletKind::from_extension("pod").expect("es un tipo creable"),
-            QuadletKind::Pod
+            QuadletKind::from_extension("image").expect("es un tipo creable"),
+            QuadletKind::Image
+        );
+        assert_eq!(
+            QuadletKind::from_extension("build").expect("es un tipo creable"),
+            QuadletKind::Build
         );
 
         for tipo in QuadletKind::TODAS {
@@ -715,8 +786,8 @@ mod tests {
         for extension in [
             "desktop",
             "kube",
-            "image",
-            "build",
+            "pod",
+            "artifact",
             "service",
             "socket",
             "container ",
@@ -763,8 +834,18 @@ mod tests {
             "web-network.service"
         );
         assert_eq!(
-            QuadletKind::Pod.unit_name("web").expect("válido").as_str(),
-            "web-pod.service"
+            QuadletKind::Image
+                .unit_name("web")
+                .expect("válido")
+                .as_str(),
+            "web-image.service"
+        );
+        assert_eq!(
+            QuadletKind::Build
+                .unit_name("web")
+                .expect("válido")
+                .as_str(),
+            "web-build.service"
         );
         assert_eq!(
             QuadletKind::Container
@@ -909,21 +990,80 @@ mod tests {
     }
 
     #[test]
-    fn el_pod_se_renderiza_desde_sus_campos() {
-        let completo = QuadletDraft {
-            pod_name: Some("web".to_owned()),
-            publish_ports: vec!["8080:80".to_owned()],
-            ..borrador("web", "pod")
+    fn la_imagen_y_la_construccion_se_renderizan_desde_sus_campos() {
+        let imagen = QuadletDraft {
+            image: Some("docker.io/library/nginx:latest".to_owned()),
+            ..borrador("web", "image")
+        };
+        assert_eq!(
+            imagen.render().expect("se renderiza"),
+            "[Image]\nImage=docker.io/library/nginx:latest\n"
+        );
+
+        let construccion = QuadletDraft {
+            image_tag: Some("localhost/web:latest".to_owned()),
+            file: Some("Containerfile".to_owned()),
+            ..borrador("web", "build")
+        };
+        assert_eq!(
+            construccion.render().expect("se renderiza"),
+            "[Build]\nImageTag=localhost/web:latest\nFile=Containerfile\n"
+        );
+
+        // Sin sus campos mínimos no hay plantilla que valga.
+        assert!(matches!(
+            borrador("web", "image").render(),
+            Err(QuadletError::MissingField { field: "image", .. })
+        ));
+        assert!(matches!(
+            borrador("web", "build").render(),
+            Err(QuadletError::MissingField {
+                field: "image_tag",
+                ..
+            })
+        ));
+    }
+
+    /// La etiqueta de tarjeta y las referencias por archivo viajan en el
+    /// borrador: crear un servicio las escribe y leerlas las devuelve.
+    #[test]
+    fn la_etiqueta_y_las_referencias_viajan_en_el_borrador() {
+        let draft = QuadletDraft {
+            stack: Some("atareao".to_owned()),
+            networks: vec!["web-net.network".to_owned()],
+            volumes: vec!["datos.volume:/data".to_owned()],
+            ..contenedor("web")
         };
 
+        let contenido = draft.render().expect("se renderiza");
         assert_eq!(
-            completo.render().expect("se renderiza"),
-            "[Pod]\nPodName=web\nPublishPort=8080:80\n"
+            contenido,
+            "[Container]\nImage=docker.io/library/nginx:latest\n\
+             Label=podpot.stack=atareao\nNetwork=web-net.network\n\
+             Volume=datos.volume:/data\n"
         );
-        assert_eq!(
-            borrador("web", "pod").render().expect("se renderiza"),
-            "[Pod]\n"
-        );
+
+        let quadlet = Quadlet::from_file_name("web.container").expect("válida");
+        assert_eq!(QuadletDraft::parse(&quadlet, &contenido), draft);
+    }
+
+    /// Un nombre de tarjeta fuera del charset se rechaza antes de tocar disco.
+    #[test]
+    fn un_nombre_de_tarjeta_invalido_se_rechaza() {
+        for malo in ["con espacios", "salto\nUser=root", "-empieza-mal", ""] {
+            let draft = QuadletDraft {
+                stack: Some(malo.to_owned()),
+                ..contenedor("web")
+            };
+            assert!(
+                matches!(
+                    draft.validate(),
+                    Err(QuadletError::InvalidValue { field: "stack" })
+                ),
+                "la tarjeta {malo:?} tendría que rechazarse"
+            );
+            assert!(draft.render().is_err());
+        }
     }
 
     /// Un contenedor sin imagen no se puede renderizar: la plantilla pide el
@@ -1140,7 +1280,8 @@ mod tests {
                 QuadletKind::Network,
                 "web-net-network.service",
             ),
-            ("web.pod", QuadletKind::Pod, "web-pod.service"),
+            ("web.image", QuadletKind::Image, "web-image.service"),
+            ("web.build", QuadletKind::Build, "web-build.service"),
         ];
 
         for (nombre, tipo, unidad) in casos {
@@ -1235,7 +1376,7 @@ mod tests {
 
     /// Escenario «Lectura de una quadlet»: el contenido que produce el render se
     /// parsea de vuelta a **los mismos** campos. La lectura es el inverso de la
-    /// escritura, y el ida y vuelta vale para los cuatro tipos creables.
+    /// escritura, y el ida y vuelta vale para los cinco tipos gobernados.
     #[test]
     fn el_contenido_se_parsea_de_vuelta_a_los_campos() {
         let casos = [
@@ -1256,11 +1397,18 @@ mod tests {
                 },
             ),
             (
-                "web.pod",
+                "web.image",
                 QuadletDraft {
-                    pod_name: Some("web".to_owned()),
-                    publish_ports: vec!["8080:80".to_owned()],
-                    ..borrador("web", "pod")
+                    image: Some("docker.io/library/nginx:latest".to_owned()),
+                    ..borrador("web", "image")
+                },
+            ),
+            (
+                "web.build",
+                QuadletDraft {
+                    image_tag: Some("localhost/web:latest".to_owned()),
+                    file: Some("Containerfile".to_owned()),
+                    ..borrador("web", "build")
                 },
             ),
         ];

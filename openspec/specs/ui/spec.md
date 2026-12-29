@@ -61,22 +61,27 @@ El panel SHALL permitir arrancar, parar y reiniciar una unidad y SHALL reflejar 
 
 ### Requirement: Creación desde el panel
 
-El panel SHALL ofrecer un formulario de creación (Ant Design) con un selector de tipo de quadlet y los campos mínimos del tipo elegido. Al crear con éxito SHALL refrescar el listado de quadlets; al fallar SHALL mostrar el `error.message` devuelto por la API.
+El panel SHALL ofrecer una página propia de creación con tres caminos: tarjeta nueva pidiendo nombre de tarjeta y del primer servicio, servicio en una tarjeta existente elegida de las descubiertas, y recurso de tipo volume, network, image o build. Cada camino SHALL precargar la plantilla mínima válida en el formulario tipado, con la etiqueta ya puesta cuando toca, y SHALL decir que el editor llega en la fase 2 sin vender el formulario como editor. Nada SHALL arrancarse al crear. Al crear con éxito SHALL volverse al panel enseñando lo creado desde el modelo refrescado, sin inventar estado; al fallar SHALL mostrarse el `error.message` devuelto por la API. La página principal NO SHALL llevar el formulario siempre visible, y SHALL ofrecer atajos desde la tarjeta a crear servicio en ella y desde recursos a crear recurso.
 
-#### Scenario: Creación correcta desde el panel
+#### Scenario: Tarjeta nueva
 
-- **WHEN** el usuario rellena el formulario y confirma la creación
-- **THEN** el panel SHALL llamar a la API y, al recibir éxito, refrescar el listado de quadlets
+- **WHEN** el usuario crea una tarjeta nueva con su primer servicio
+- **THEN** el servicio SHALL nacer con la etiqueta de la tarjeta y el panel SHALL enseñar la tarjeta creada sin arrancarla
 
-#### Scenario: Selector de tipo
+#### Scenario: Servicio en tarjeta existente
 
-- **WHEN** el usuario elige un tipo en el formulario
-- **THEN** SHALL mostrarse los campos mínimos correspondientes a ese tipo
+- **WHEN** el usuario elige una tarjeta descubierta y crea un servicio en ella
+- **THEN** el servicio SHALL nacer con la etiqueta de esa tarjeta
+
+#### Scenario: Recurso nuevo
+
+- **WHEN** el usuario crea un recurso volume, network, image o build
+- **THEN** el recurso SHALL nacer sin etiqueta y visible en su zona
 
 #### Scenario: Error de creación
 
 - **WHEN** la API responde con error a la creación
-- **THEN** el panel SHALL mostrar el `error.message` recibido sin refrescar el listado como si hubiera tenido éxito
+- **THEN** la página SHALL mostrar el `error.message` recibido sin dar la creación por buena
 
 ### Requirement: Consulta y precarga al editar una quadlet
 
@@ -663,23 +668,14 @@ sin inventar estados de la capa caída.
 
 ### Requirement: Bloqueos dichos sin fingir
 
+Lo que el modelo aún no acciona SHALL desactivarse diciendo por qué: actuar sobre una entidad bloqueada por discrepancia, con el archivo con errores o con la unidad no cargada, editar un `.pod` no soportado, y parar, editar o borrar la unidad propia de podpot, cuyo reinicio SHALL pedir confirmación avisando del corte del panel. Accionar un recurso compartido desde su ficha SHALL pedir confirmación listando las tarjetas y servicios afectados.
 
-Lo que el modelo aún no acciona SHALL desactivarse diciendo por qué:
-editar y borrar `.image` y `.build` hasta el PR 5, actuar sobre una
-entidad bloqueada por discrepancia, con el archivo con errores o con
-la unidad no cargada, y parar, editar o borrar la unidad propia de
-podpot, cuyo reinicio SHALL pedir confirmación avisando del corte
-del panel. Accionar un recurso compartido desde su ficha SHALL
-pedir confirmación listando las tarjetas y servicios afectados.
+#### Scenario: Pod no editable
 
-#### Scenario: Recurso image sin edición todavía
-
-- **WHEN** el usuario ve un recurso `.image`
-- **THEN** editar y borrar SHALL estar desactivados con el motivo
-  visible o en el aviso del control
+- **WHEN** el usuario ve un archivo `.pod` no soportado
+- **THEN** editar SHALL estar desactivado o rechazado con el motivo visible
 
 #### Scenario: Recurso compartido accionado desde su ficha
 
 - **WHEN** el usuario acciona un recurso que usan varias tarjetas
-- **THEN** la confirmación SHALL listar las tarjetas y servicios
-  afectados antes de ejecutar
+- **THEN** la confirmación SHALL listar las tarjetas y servicios afectados antes de ejecutar

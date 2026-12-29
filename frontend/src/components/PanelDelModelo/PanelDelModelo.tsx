@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { Alert, Badge, Button, Empty, Modal, Popconfirm, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd'
 import { etiquetaDeAccionEnCurso } from '../../acciones'
@@ -34,6 +35,12 @@ export interface PanelDelModeloProps {
   onBorrar: (unidad: QuadletUnit) => void
   /** Inspección de la definición tipada, cuando el tipo la admite. */
   onInspeccionar?: (unidad: QuadletUnit) => void
+  /**
+   * Búsqueda con la que arranca el filtro: la vuelta de la página de
+   * creación precarga el fichero creado para enseñarlo sin inventar
+   * estado. Después manda el usuario.
+   */
+  busquedaInicial?: string
   /** Nombre de unidad con una mutación en vuelo. */
   enCurso?: string | null
   progresoPorUnidad?: TrabajosEnCurso
@@ -152,10 +159,8 @@ function AccionesDeEntidad({
       : cargada === false
         ? 'La unidad no está cargada en systemd: pendiente de daemon-reload'
         : null
-  const motivoTipo =
-    kind === 'image' || kind === 'build'
-      ? `Editar y borrar .${kind} llega con la página de creación (PR 5)`
-      : null
+  // `.image` y `.build` ya se editan y borran como el resto: el bloqueo
+  // que los esperaba hasta la página de creación se retiró en el PR 5.
 
   const { nombre: arrancar, icono: iconoArrancar } = iconoYAccion('start')
   const { nombre: parar, icono: iconoParar } = iconoYAccion('stop')
@@ -282,16 +287,15 @@ function AccionesDeEntidad({
           title={
             unidad.protected
               ? 'La Quadlet de podpot no se edita desde el panel'
-              : (motivoTipo ??
-                (!archivoValido
-                  ? 'El archivo tiene errores: corrígelo fuera del panel hasta el editor de la fase 2'
-                  : etiquetaDeAccion('edit')))
+              : !archivoValido
+                ? 'El archivo tiene errores: corrígelo fuera del panel hasta el editor de la fase 2'
+                : etiquetaDeAccion('edit')
           }
         >
           <Button
             size="small"
             aria-label={editar(identidad)}
-            disabled={operando || unidad.protected || motivoTipo !== null || !archivoValido}
+            disabled={operando || unidad.protected || !archivoValido}
             onClick={() => onEditar(unidad)}
           >
             {iconoEditar}
@@ -320,14 +324,14 @@ function AccionesDeEntidad({
             title={
               unidad.protected
                 ? 'La Quadlet de podpot no se borra desde el panel'
-                : (motivoTipo ?? etiquetaDeAccion('borrar'))
+                : etiquetaDeAccion('borrar')
             }
           >
             <Button
               size="small"
               danger
               aria-label={borrar(identidad)}
-              disabled={operando || unidad.protected || motivoTipo !== null}
+              disabled={operando || unidad.protected}
             >
               {iconoBorrar}
             </Button>
@@ -554,6 +558,17 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, onAccionT
           enCurso={acciones.enCurso}
           onAccionTarjeta={onAccionTarjeta}
         />
+        {!tarjeta.own_card && (
+          <p>
+            <Link
+              to={`/crear?camino=servicio&tarjeta=${encodeURIComponent(tarjeta.name)}`}
+              aria-label={`Crear servicio en la tarjeta ${tarjeta.name}`}
+              className="podpot-atajo-creacion"
+            >
+              Crear servicio en esta tarjeta
+            </Link>
+          </p>
+        )}
         <Typography.Text strong>Servicios</Typography.Text>
         <ul className="podpot-referencias">
           {tarjeta.service_ids.map((id) => (
@@ -741,10 +756,11 @@ export function PanelDelModelo({
   onVerRegistros,
   onBorrar,
   onInspeccionar,
+  busquedaInicial = '',
   enCurso = null,
   progresoPorUnidad = {},
 }: PanelDelModeloProps) {
-  const [busqueda, setBusqueda] = useState('')
+  const [busqueda, setBusqueda] = useState(busquedaInicial)
   const [tipo, setTipo] = useState<string | null>(null)
   const [estado, setEstado] = useState<string | null>(null)
   const [seleccion, setSeleccion] = useState<Seleccion | null>(null)
@@ -911,6 +927,15 @@ export function PanelDelModelo({
                         enCurso={enCurso}
                         onAccionTarjeta={onAccionTarjeta}
                       />
+                      {!tarjeta.own_card && (
+                        <Link
+                          to={`/crear?camino=servicio&tarjeta=${encodeURIComponent(tarjeta.name)}`}
+                          aria-label={`Crear servicio en la tarjeta ${tarjeta.name}`}
+                          className="podpot-atajo-creacion"
+                        >
+                          Crear servicio en esta tarjeta
+                        </Link>
+                      )}
                       {/* Solo las de la tarjeta: las de cada servicio van en su ficha de la lista. */}
                       <Discrepancias
                         discrepancias={tarjeta.discrepancies.filter(
@@ -1004,7 +1029,16 @@ export function PanelDelModelo({
 
           {filtrado.recursos.length > 0 && (
             <section aria-label="Recursos" className="podpot-zona">
-              <Typography.Title level={2}>Recursos</Typography.Title>
+              <div className="podpot-cabecera-de-pagina">
+                <Typography.Title level={2}>Recursos</Typography.Title>
+                <Link
+                  to="/crear?camino=recurso"
+                  aria-label="Crear recurso"
+                  className="podpot-atajo-creacion"
+                >
+                  Crear recurso
+                </Link>
+              </div>
               <div role="list" aria-label="Recursos del modelo" className="podpot-grupo__tarjetas">
                 {filtrado.recursos.map((recurso) => (
                   <article
@@ -1115,6 +1149,9 @@ export function PanelDelModelo({
                     <Typography.Text strong>{archivo.file_name}</Typography.Text>
                     <Tag>{archivo.reason === 'excluded' ? 'Excluido' : 'No soportado'}</Tag>
                     <Typography.Text type="secondary">{archivo.message}</Typography.Text>
+                    <Typography.Text type="secondary">
+                      No se puede editar desde el panel.
+                    </Typography.Text>
                   </article>
                 ))}
               </div>

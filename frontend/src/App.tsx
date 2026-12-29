@@ -8,12 +8,15 @@ import { useCerrarSesion, useSesion } from './hooks/useSesion'
 import { useTema } from './hooks/useTema'
 import { capasDeTema } from './lib/capasDeTema'
 import Unidades from './pages/unidades'
+import Crear from './pages/crear'
 
 /**
  * Las rutas del panel, tras una cabecera fija con la marca, el usuario y el
- * control de salida. No hay barra lateral: el panel es una sola vista. El
- * `BrowserRouter` vive en `main.tsx`; aquí solo se dibuja la estructura y se
- * envuelve todo en `ErrorBoundary` y en el tema elegido.
+ * control de salida. No hay barra lateral: el panel es la vista principal y
+ * la creación vive en su propia ruta (`/crear`), sin formulario siempre
+ * visible en la principal. El `BrowserRouter` vive en `main.tsx`; aquí solo
+ * se dibuja la estructura y se envuelve todo en `ErrorBoundary` y en el
+ * tema elegido.
  */
 export default function App() {
   const { sesion } = useSesion()
@@ -64,6 +67,14 @@ export default function App() {
               element={
                 <SoloConSesion>
                   <Unidades />
+                </SoloConSesion>
+              }
+            />
+            <Route
+              path="/crear"
+              element={
+                <SoloConSesion>
+                  <Crear />
                 </SoloConSesion>
               }
             />

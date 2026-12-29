@@ -323,18 +323,26 @@ mod tests {
         assert_eq!(json_auxiliar["stack"], "foo");
         assert_eq!(json_sin_tipo["stack"], "algo");
 
-        // `.kube`, `.image` y `.build` no son tipos creables (`kind` es `null`),
-        // pero son principales a todos los efectos: el stack sale del stem.
-        for (nombre, extension) in [
-            ("foo-kube.service", "kube"),
-            ("foo-image.service", "image"),
-            ("foo-build.service", "build"),
+        // `.image` y `.build` ya son tipos gobernados y publican su `kind`;
+        // `.kube` y `.pod` no (`kind` es `null`). En todos, el stack sale
+        // del stem.
+        for (nombre, extension, kind) in [
+            ("foo-kube.service", "kube", None),
+            ("foo-pod.service", "pod", None),
+            ("foo-image.service", "image", Some("image")),
+            ("foo-build.service", "build", Some("build")),
         ] {
             let origen = format!("/home/lorenzo/.config/containers/systemd/foo.{extension}");
             let json = serde_json::to_value(UnitSummary::from(unidad(nombre, &origen)))
                 .expect("la unidad se serializa");
 
-            assert!(json["kind"].is_null(), "la extensión no es creable: {json}");
+            match kind {
+                Some(kind) => assert_eq!(json["kind"], kind, "tipo gobernado: {json}"),
+                None => assert!(
+                    json["kind"].is_null(),
+                    "la extensión no se gobierna: {json}"
+                ),
+            }
             assert_eq!(
                 json["stack"], "foo",
                 "el stack no depende del nombre: {json}"

@@ -312,3 +312,36 @@ body {
 .podpot-referencias li {
   overflow-wrap: anywhere;
 }
+
+/* Cabecera de página con su acción principal a la derecha. */
+.podpot-cabecera-de-pagina {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Enlace de navegación con aspecto de botón principal de antd: es un
+   enlace de verdad (ruta SPA), no un botón que finge navegar. */
+.podpot-enlace-boton {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 15px;
+  border-radius: var(--ant-border-radius, 6px);
+  background: var(--ant-color-primary, #1677ff);
+  color: var(--ant-color-text-light-solid, #fff);
+  text-decoration: none;
+}
+
+.podpot-enlace-boton:hover,
+.podpot-enlace-boton:focus-visible {
+  color: var(--ant-color-text-light-solid, #fff);
+  text-decoration: underline;
+}
+
+/* Atajo de creación dentro de una tarjeta o zona: enlace discreto. */
+.podpot-atajo-creacion {
+  font-size: 13px;
+}
