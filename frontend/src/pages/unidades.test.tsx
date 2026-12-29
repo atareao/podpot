@@ -14,7 +14,6 @@ import type { UnidadDePrueba } from '../../tests/fixtures'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { ErrorDeApi } from '../api/envelope'
 import { accionDeEntidad, accionDeTarjeta, obtenerModelo } from '../api/modelo'
-import { obtenerQuadlet } from '../api/quadlets'
 import {
   borrarEntidad,
   borrarTarjeta,
