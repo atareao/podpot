@@ -1,30 +1,40 @@
 import { borrarBorrador, guardarBorrador, leerBorrador } from './borradorDeEdicion'
 
-const VALORES = { name: 'web', kind: 'container' as const, image: 'nginx:nueva' }
+const BORRADOR = {
+  file_name: 'web.container',
+  modo: 'editar' as const,
+  texto: '[Container]\nImage=nginx:nueva\n',
+  huella_base: { size: 10, modified_at: 1, digest: 'abc' },
+}
 
 beforeEach(() => {
   sessionStorage.clear()
 })
 
-describe('borrador de edición', () => {
-  it('se guarda y se restaura para la misma Quadlet', () => {
-    guardarBorrador('web.container', VALORES)
-    expect(leerBorrador('web.container')).toEqual(VALORES)
+describe('borrador del editor', () => {
+  it('se guarda y se restaura para el mismo archivo y modo', () => {
+    expect(guardarBorrador(BORRADOR)).toBe(true)
+    expect(leerBorrador('web.container', 'editar')).toEqual(BORRADOR)
   })
 
-  it('uno de otra Quadlet no se restaura en la equivocada y se descarta', () => {
-    guardarBorrador('web.container', VALORES)
-    expect(leerBorrador('db.container')).toBeNull()
-    expect(leerBorrador('web.container')).toBeNull()
+  it('uno de otro archivo no se restaura en el equivocado y se descarta', () => {
+    guardarBorrador(BORRADOR)
+    expect(leerBorrador('db.container', 'editar')).toBeNull()
+    expect(leerBorrador('web.container', 'editar')).toBeNull()
+  })
+
+  it('uno de crear no se restaura editando', () => {
+    guardarBorrador({ ...BORRADOR, modo: 'crear' })
+    expect(leerBorrador('web.container', 'editar')).toBeNull()
   })
 
   it('borrarlo lo deja sin rastro', () => {
-    guardarBorrador('web.container', VALORES)
+    guardarBorrador(BORRADOR)
     borrarBorrador()
-    expect(leerBorrador('web.container')).toBeNull()
+    expect(leerBorrador('web.container', 'editar')).toBeNull()
   })
 
-  it('sin borrador no inventa valores', () => {
-    expect(leerBorrador('web.container')).toBeNull()
+  it('sin borrador no inventa texto', () => {
+    expect(leerBorrador('web.container', 'editar')).toBeNull()
   })
 })

@@ -1,7 +1,7 @@
 # quadlet-creation Specification
 
 ## Purpose
-La creación de quadlets nuevas desde podpot: validación de nombre y tipo, render de la definición desde una plantilla tipada, escritura en el directorio canónico, recarga de systemd, nombres de unidad generados, errores tipados con su mapeo HTTP y registro de cada creación en el journal.
+La creación de quadlets nuevas desde podpot: tres caminos que terminan en el editor con plantilla mínima como texto, validación de nombre y tipo, escritura sin pisar por el pipeline seguro validando con el generador, recarga de systemd sin arrancar, nombres de unidad generados, errores con su mapeo HTTP y registro de cada creación en el journal.
 
 ## Requirements
 
@@ -26,12 +26,21 @@ La aplicación SHALL exigir que el nombre de fichero `<stem>.<kind>` sea único 
 
 ### Requirement: Validación de nombre y tipo
 
-La aplicación SHALL validar el charset del stem y SHALL exigir que la extensión esté entre los cinco tipos gobernados (`container`, `volume`, `network`, `image`, `build`). `.pod`, `.kube`, `.artifact` y `.desktop` SHALL quedar excluidas de la creación. Un nombre inválido SHALL producir `InvalidName` y un tipo no permitido SHALL producir `InvalidKind`. El nombre de tarjeta de la etiqueta `podpot.stack` SHALL validarse con el mismo charset antes de tocar disco.
+La aplicación SHALL validar el charset del stem y SHALL exigir que
+la extensión esté entre los cinco tipos gobernados (`container`,
+`volume`, `network`, `image`, `build`). `.pod`, `.kube`,
+`.artifact` y `.desktop` SHALL quedar excluidas de la creación. Un
+nombre inválido SHALL producir `InvalidName` y un tipo no
+permitido SHALL producir `InvalidKind`. El nombre de tarjeta de la
+etiqueta `podpot.stack` SHALL validarse con el mismo charset en el
+panel antes de abrir el editor, y el contenido final lo juzga el
+generador.
 
 #### Scenario: Caracteres no válidos en el stem
 
 - **WHEN** el stem contiene caracteres fuera del charset permitido
-- **THEN** SHALL devolver un error tipado `InvalidName` y NUNCA escribir en disco
+- **THEN** SHALL devolver un error tipado `InvalidName` y NUNCA
+  escribir en disco
 
 #### Scenario: Extensión no permitida
 
@@ -41,40 +50,14 @@ La aplicación SHALL validar el charset del stem y SHALL exigir que la extensió
 #### Scenario: `.pod` no creable
 
 - **WHEN** se intenta crear una quadlet con extensión `.pod`
-- **THEN** SHALL devolver un error tipado `InvalidKind`, sin escribir en disco
+- **THEN** SHALL devolver un error tipado `InvalidKind`, sin
+  escribir en disco
 
 #### Scenario: Nombre de tarjeta inválido
 
-- **WHEN** la etiqueta de tarjeta trae caracteres fuera del charset permitido
-- **THEN** SHALL rechazarse antes de tocar disco
-
-### Requirement: Render desde plantilla tipada
-
-La aplicación SHALL renderizar el contenido del fichero a partir de un struct tipado según el tipo de quadlet. La aplicación NUNCA SHALL aceptar contenido libre de fichero enviado por el cliente.
-
-#### Scenario: Contenido derivado del tipo
-
-- **WHEN** se crea una quadlet de un tipo soportado con sus campos
-- **THEN** el fichero escrito SHALL derivarse de la plantilla tipada de ese tipo, no de texto libre
-
-#### Scenario: Contenido libre rechazado
-
-- **WHEN** la petición incluye un cuerpo de fichero arbitrario en lugar de los campos tipados
-- **THEN** la aplicación NUNCA SHALL escribirlo tal cual; SHALL construirlo desde la plantilla del tipo
-
-### Requirement: Sanitización de los valores de los campos
-
-La aplicación SHALL rechazar los valores de los campos de texto que contengan `\n`, `\r`, `\0` o caracteres de control. Un valor inválido SHALL producir un error tipado `InvalidValue { field }` (`invalid_value`, `400`) **sin escribir en disco**. Esta validación de valores es independiente del rechazo de un campo `content` libre.
-
-#### Scenario: Inyección por salto de línea
-
-- **WHEN** un campo de texto (p.ej. `image`) contiene `"nginx\nUser=root"`
-- **THEN** SHALL devolver un error tipado `InvalidValue { field: "image" }` (`invalid_value`, `400`) y NUNCA escribir el fichero
-
-#### Scenario: Caracteres de control
-
-- **WHEN** un valor de campo contiene `\r`, `\0` o un carácter de control
-- **THEN** SHALL devolver `InvalidValue { field }` (`invalid_value`, `400`), sin escribir en disco
+- **WHEN** el nombre de tarjeta trae caracteres fuera del charset
+  permitido
+- **THEN** SHALL rechazarse en el panel antes de abrir el editor
 
 ### Requirement: Escritura sin pisar en el directorio configurado
 
@@ -92,93 +75,60 @@ La aplicación SHALL escribir el fichero únicamente en el primer nivel del dire
 
 ### Requirement: Recarga de systemd y nombre de unidad generado
 
-Tras escribir el fichero, la aplicación SHALL pedir a systemd una recarga (`daemon-reload`) por D-Bus y SHALL devolver el nombre de unidad generado. Para `.container` el nombre de unidad SHALL ser `<stem>.service`; para `volume`, `network`, `image` y `build` SHALL ser `<stem>-<ext>.service`. Crear NUNCA SHALL arrancar la unidad.
+Tras escribir el fichero, la aplicación SHALL pedir a systemd una
+recarga (`daemon-reload`) por D-Bus. Para `.container` el nombre de
+unidad generado SHALL ser `<stem>.service`; para `volume`,
+`network`, `image` y `build` SHALL ser `<stem>-<ext>.service`.
+Crear NUNCA SHALL arrancar la unidad.
 
 #### Scenario: Recarga tras crear
 
 - **WHEN** el fichero se ha escrito correctamente
-- **THEN** SHALL invocar `daemon-reload` por D-Bus antes de dar la creación por concluida
-
-#### Scenario: Nombre de unidad de contenedor
-
-- **WHEN** se crea una quadlet `<stem>.container`
-- **THEN** el nombre de unidad devuelto SHALL ser `<stem>.service`
-
-#### Scenario: Nombre de unidad de recurso
-
-- **WHEN** se crea una quadlet `<stem>.volume`, `<stem>.network`, `<stem>.image` o `<stem>.build`
-- **THEN** el nombre de unidad devuelto SHALL ser `<stem>-<ext>.service`
+- **THEN** SHALL invocarse `daemon-reload` por D-Bus antes de dar
+  la creación por concluida
 
 #### Scenario: Crear no arranca
 
 - **WHEN** se crea una quadlet por cualquier camino
 - **THEN** ninguna unidad SHALL arrancarse
 
-## ADDED Requirements
 
 ### Requirement: Errores tipados y mapeo HTTP
 
-La creación SHALL usar errores tipados y SHALL mapearlos a códigos HTTP de forma estable: `Duplicate` → `409`, `InvalidName`/`InvalidKind`/`InvalidValue` → `400`, `WriteFailed` → `500`, `ReloadFailed`/`UnitRejected` → `502`, `Transport` → `503`.
+La creación SHALL usar los errores del pipeline seguro con mapeo
+estable: duplicado `409`, nombre o tipo inválidos `400`, candidato
+rechazado por el generador `422` con su salida en el detalle, sin
+generador alcanzable `503` con motivo y rutas buscadas, contenido
+mayor de 1 MiB `413` y recarga fallida con el archivo ya guardado
+dicha como tal con su detalle.
 
 #### Scenario: Nombre duplicado
 
 - **WHEN** falla la unicidad del nombre
-- **THEN** la respuesta SHALL ser `409` con un error tipado `Duplicate`
+- **THEN** la respuesta SHALL ser `409` sin pisar el existente
 
-#### Scenario: Nombre o tipo inválidos
+#### Scenario: Candidato rechazado
 
-- **WHEN** falla la validación de nombre o de tipo
-- **THEN** la respuesta SHALL ser `400` con `InvalidName` o `InvalidKind` respectivamente
-
-#### Scenario: Valor de campo inválido
-
-- **WHEN** un valor de campo contiene `\n`, `\r`, `\0` o un carácter de control
-- **THEN** la respuesta SHALL ser `400` con un error tipado `InvalidValue { field }`
-
-#### Scenario: Fallo de escritura
-
-- **WHEN** la escritura del fichero falla por un error de E/S
-- **THEN** la respuesta SHALL ser `500` con un error tipado `WriteFailed`
-
-#### Scenario: Fallo de recarga o unidad rechazada
-
-- **WHEN** falla `daemon-reload` o systemd rechaza la unidad resultante
-- **THEN** la respuesta SHALL ser `502` con `ReloadFailed` o `UnitRejected`
-
-#### Scenario: Fallo de transporte
-
-- **WHEN** la comunicación por D-Bus no está disponible
-- **THEN** la respuesta SHALL ser `503` con un error tipado `Transport`
+- **WHEN** el generador rechaza la plantilla editada
+- **THEN** la respuesta SHALL ser `422` con la salida del generador
+  y ningún archivo SHALL escribirse
 
 ### Requirement: Registro de la creación
 
-La aplicación SHALL registrar cada creación de quadlet como evento estructurado de tracing, que en despliegue Quadlet acaba en el journal de la unidad, con actor `sub` si hay sesión, nombre de fichero, acción y resultado. Nunca SHALL registrar contenido, secretos ni email o grupos completos.
+La aplicación SHALL registrar cada creación como evento
+estructurado de tracing, que en despliegue Quadlet acaba en el
+journal de la unidad, con actor `sub` si hay sesión, nombre de
+fichero, acción y resultado. Nunca SHALL registrar contenido,
+secretos ni email o grupos completos.
 
 #### Scenario: Creación registrada
 
 - **WHEN** una quadlet se crea correctamente
-- **THEN** SHALL emitirse un evento de registro con el nombre de fichero, la acción de creación y el resultado
+- **THEN** SHALL emitirse un evento con el nombre de fichero, la
+  acción de creación y el resultado, sin contenido
 
 #### Scenario: Creación fallida registrada como fallo
 
 - **WHEN** la creación falla antes de completarse
-- **THEN** SHALL emitirse un evento con el resultado de fallo, sin fingir una creación que no ocurrió
-
-### Requirement: Etiqueta de tarjeta y referencias por archivo en el borrador
-
-El borrador tipado de un `.container` SHALL admitir la etiqueta de tarjeta y las referencias a recursos por archivo (`Network=<archivo>.network`, `Volume=<archivo>.volume:<ruta>`, `Image=<archivo>.image` o `.build`), y el render SHALL escribirlas como `Label=podpot.stack=<nombre>` y las claves de referencia correspondientes. Un recurso SHALL nacer sin etiqueta. La plantilla NO SHALL escribir `AutoUpdate=` hasta que exista la política de ajustes.
-
-#### Scenario: Servicio con etiqueta
-
-- **WHEN** se crea un servicio para una tarjeta
-- **THEN** el fichero SHALL llevar `Label=podpot.stack=<nombre>`
-
-#### Scenario: Recurso sin etiqueta
-
-- **WHEN** se crea un recurso
-- **THEN** el fichero NO SHALL llevar etiqueta de tarjeta
-
-#### Scenario: Referencias por archivo conservadas
-
-- **WHEN** el borrador lleva referencias por archivo
-- **THEN** el render SHALL escribirlas y la lectura SHALL devolverlas
+- **THEN** SHALL emitirse un evento con el resultado de fallo, sin
+  fingir una creación que no ocurrió

@@ -1,18 +1,20 @@
 //! Las rutas de contenido del editor seguro.
 //!
-//! `GET` y `PUT /api/v1/editor/quadlets/{file}/content`, `GET
-//! …/backups` y `POST …/restore` sobre un Quadlet descubierto,
+//! `GET`, `PUT` y `POST /api/v1/editor/quadlets/{file}/content`,
+//! `GET …/backups`, `POST …/restore` y `GET /api/v1/editor/generator`
+//! sobre un Quadlet descubierto,
 //! identificado por su nombre de archivo. La ruta no decide nada: el
 //! pipeline vive en [`crate::editor`] y la traducción de errores en
 //! [`crate::error`], con detalle estructurado cuando el desenlace lo
 //! necesita.
 //!
 //! Abrir no pide reautenticación reciente, como leer la definición
-//! hoy. Guardar y restaurar son delicados: guarda de la Quadlet
-//! propia primero —bloqueada hasta que el editor llegue al panel— y
-//! autenticación reciente después, antes de tocar el disco. Cada
-//! guardado y restauración se registra con actor, archivo, acción y
-//! resultado, nunca con contenido ni con la salida del generador.
+//! hoy. Guardar, crear y restaurar son delicados: autenticación
+//! reciente antes de tocar el disco. La Quadlet propia se edita
+//! validada sin aplicar hasta el siguiente reinicio; parar y borrar
+//! siguen bloqueados en sus rutas. Cada guardado, creación y
+//! restauración se registra con actor, archivo, acción y resultado,
+//! nunca con contenido ni con la salida del generador.
 //!
 //! El cuerpo se deserializa a mano, como en el resto de la casa, para
 //! que el rechazo lleve la envoltura y no cite el valor recibido.
@@ -26,6 +28,7 @@ use crate::api::response::ApiResponse;
 use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::editor::copias::CopiaInfo;
+use crate::editor::generador::EstadoGenerador;
 use crate::editor::{Abierto, EditorError, Guardado, GuardadoSeguro, Huella};
 use crate::error::AppError;
 use crate::state::AppState;
@@ -36,6 +39,13 @@ use crate::state::AppState;
 struct Guardar {
     content: String,
     base_fingerprint: Huella,
+}
+
+/// El cuerpo de crear: el texto entero de la plantilla editada.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Crear {
+    content: String,
 }
 
 /// El cuerpo de restaurar: copia por identificador y huella base.
@@ -63,19 +73,11 @@ fn actor(identidad: Option<&Extension<SessionIdentity>>) -> &str {
         .unwrap_or("sin-sesion")
 }
 
-/// Las guardas de guardar y restaurar, antes de tocar el disco.
-fn guarda(
-    state: &AppState,
-    identidad: Option<&Extension<SessionIdentity>>,
-    nombre: &str,
-    verbo: &str,
-) -> Result<(), AppError> {
-    if state.config.es_quadlet_propia(nombre) {
-        return Err(AppError::ProtectedUnit(format!(
-            "esta es la Quadlet de podpot y no se puede {verbo} desde el panel"
-        )));
-    }
-
+/// La guarda de guardar, crear y restaurar, antes de tocar el
+/// disco: autenticación reciente. La Quadlet propia también pasa
+/// por aquí: editarla validada está permitido y lo que sigue
+/// bloqueado es pararla y borrarla.
+fn guarda(identidad: Option<&Extension<SessionIdentity>>) -> Result<(), AppError> {
     exigir_autenticacion_reciente(identidad.map(|Extension(i)| i))
 }
 
@@ -99,8 +101,51 @@ pub async fn abrir(
     State(state): State<AppState>,
     Path(nombre): Path<String>,
 ) -> Result<(StatusCode, ApiResponse<Abierto>), AppError> {
-    let abierto = pipeline(&state).abrir(&nombre).await?;
+    let mut abierto = pipeline(&state).abrir(&nombre).await?;
+    abierto.protected = state.config.es_quadlet_propia(&nombre);
     Ok((StatusCode::OK, ApiResponse::new(abierto)))
+}
+
+/// `GET /api/v1/editor/generator` — el estado del generador, para
+/// que crear también nazca en solo lectura con motivo cuando no hay
+/// generador alcanzable.
+pub async fn estado_generador(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, ApiResponse<EstadoGenerador>), AppError> {
+    Ok((StatusCode::OK, ApiResponse::new(state.generador.estado())))
+}
+
+/// `POST /api/v1/editor/quadlets/{file}/content` — crea un archivo
+/// nuevo por el pipeline, sin pisar y sin arrancar nada.
+pub async fn crear(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(nombre): Path<String>,
+    bytes: Bytes,
+) -> Result<(StatusCode, ApiResponse<Guardado>), AppError> {
+    if let Err(error) = guarda(identidad.as_ref()) {
+        registrar_accion(
+            identidad.as_ref().map(|Extension(i)| i),
+            "create-content",
+            &nombre,
+            "error",
+        );
+        return Err(error);
+    }
+
+    let peticion: Crear = cuerpo(&bytes, "una creación de contenido")?;
+    let resultado = pipeline(&state).crear(&nombre, &peticion.content).await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(i)| i),
+        "create-content",
+        &nombre,
+        if resultado.is_ok() { "ok" } else { "error" },
+    );
+    if cambio_el_disco(&resultado) {
+        avisar_modelo(&state);
+    }
+
+    Ok((StatusCode::CREATED, ApiResponse::new(resultado?)))
 }
 
 /// `GET /api/v1/editor/quadlets/{file}/backups` — las copias previas.
@@ -120,7 +165,7 @@ pub async fn guardar(
     Path(nombre): Path<String>,
     bytes: Bytes,
 ) -> Result<(StatusCode, ApiResponse<Guardado>), AppError> {
-    if let Err(error) = guarda(&state, identidad.as_ref(), &nombre, "editar") {
+    if let Err(error) = guarda(identidad.as_ref()) {
         registrar_accion(
             identidad.as_ref().map(|Extension(i)| i),
             "edit-content",
@@ -160,7 +205,7 @@ pub async fn restaurar(
     Path(nombre): Path<String>,
     bytes: Bytes,
 ) -> Result<(StatusCode, ApiResponse<Guardado>), AppError> {
-    if let Err(error) = guarda(&state, identidad.as_ref(), &nombre, "restaurar") {
+    if let Err(error) = guarda(identidad.as_ref()) {
         registrar_accion(
             identidad.as_ref().map(|Extension(i)| i),
             "restore-content",
@@ -370,10 +415,11 @@ mod tests {
         assert!(cuerpo["error"]["details"]["current_fingerprint"].is_object());
     }
 
-    /// Guardar y restaurar exigen autenticación reciente y la Quadlet
-    /// propia sigue bloqueada; abrir no pide reauth.
+    /// Guardar y restaurar exigen autenticación reciente; la Quadlet
+    /// propia se edita validada con autenticación reciente y abrir
+    /// dice que es la propia sin pedir reauth.
     #[tokio::test]
-    async fn guardar_exige_reauth_y_la_propia_sigue_bloqueada() {
+    async fn guardar_exige_reauth_y_la_propia_se_edita_validada() {
         let entorno = entorno_oidc_con_editor(
             Arc::new(FakeGenerador::valida()),
             &[
@@ -415,14 +461,17 @@ mod tests {
             WEB
         );
 
-        // La propia, ni con autenticación reciente.
-        let (_, cuerpo) = peticion_con_cookie(
+        // La propia se abre marcada y se guarda validada con
+        // autenticación reciente, sin aplicar hasta el reinicio.
+        let (status, cuerpo) = peticion_con_cookie(
             &entorno.app(),
             Method::GET,
             "/api/v1/editor/quadlets/podpot.container/content",
             &reciente,
         )
         .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["protected"], true);
         let huella_propia = cuerpo["data"]["fingerprint"].clone();
         let (status, cuerpo) = peticion_json_con_cookie(
             &entorno.app(),
@@ -432,8 +481,50 @@ mod tests {
             json!({"content": WEB_NUEVA, "base_fingerprint": huella_propia}),
         )
         .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{cuerpo}");
-        assert_eq!(cuerpo["error"]["code"], "protected_unit");
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("podpot.container")).expect("leer"),
+            WEB_NUEVA
+        );
+    }
+
+    /// Crear por la API valida y no pisa; el estado del generador se
+    /// consulta sin abrir ningún archivo.
+    #[tokio::test]
+    async fn crear_por_la_api_y_estado_del_generador() {
+        let entorno = entorno_con_editor(Arc::new(FakeGenerador::valida())).await;
+
+        let (status, cuerpo) =
+            peticion(&entorno.app(), Method::GET, "/api/v1/editor/generator").await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["available"], true);
+
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/quadlets/web.container/content",
+            json!({"content": WEB}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{cuerpo}");
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("web.container")).expect("leer"),
+            WEB
+        );
+
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/editor/quadlets/web.container/content",
+            json!({"content": WEB_NUEVA}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "duplicate");
+        assert_eq!(
+            std::fs::read_to_string(entorno.quadlet_dir().join("web.container")).expect("leer"),
+            WEB
+        );
     }
 
     /// Restaurar por la API vuelve el contenido y copia lo sustituido.

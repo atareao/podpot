@@ -1,9 +1,9 @@
 # Editor seguro: generador y copias previas
 
-Estado: cimientos en backend (fase 2, PR 1). La API de contenido ya
-guarda con la red completa; el editor en el panel llega en el PR 2 de
-la fase y hasta entonces el panel sigue editando por el formulario
-tipado con su guarda.
+Estado: editor en el panel (fase 2, PR 2). La ruta diferida del
+editor edita el texto entero, la creación por los tres caminos termina
+en él con plantilla y el formulario tipado con su guarda canónica
+murió. Los archivos referenciados llegan en el PR 3.
 
 ## Qué hace guardar
 

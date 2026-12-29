@@ -78,9 +78,6 @@ const CODE_INVALID_NAME: &str = "invalid_name";
 /// El código de un tipo de quadlet que no se puede crear.
 const CODE_INVALID_KIND: &str = "invalid_kind";
 
-/// El código de un valor de campo que no se puede aceptar.
-const CODE_INVALID_VALUE: &str = "invalid_value";
-
 /// El código de una quadlet que no se pudo escribir.
 const CODE_WRITE_FAILED: &str = "write_failed";
 
@@ -121,13 +118,9 @@ const CODE_PAYLOAD_TOO_LARGE: &str = "payload_too_large";
 /// hay sesión, pero toca reautenticarse antes de ejecutarla.
 const CODE_REAUTH_REQUIRED: &str = "reauth_required";
 
-/// El código de la unidad propia declarada: no se puede parar ni borrar o
-/// editar su Quadlet desde el panel.
+/// El código de la unidad propia declarada: no se puede parar ni
+/// borrar su Quadlet desde el panel; editarla validada sí.
 const CODE_PROTECTED_UNIT: &str = "protected_unit";
-
-/// El código de una edición bloqueada porque el fichero actual lleva
-/// contenido que el formulario no modela y se perdería al reescribir.
-const CODE_UNMODELLED_CONTENT: &str = "unmodelled_content";
 
 /// El código del conflicto en disco al guardar: el archivo cambió
 /// desde que se abrió y el detalle trae lo que hay ahora.
@@ -642,22 +635,8 @@ fn traducir_quadlet(causa: QuadletError) -> (StatusCode, &'static str, String) {
                 StatusCode::BAD_REQUEST,
                 CODE_INVALID_KIND,
                 "el tipo de quadlet no es de los que se pueden crear: se espera \
-                 `container`, `volume`, `network` o `pod`"
+                 `container`, `volume`, `network`, `image` o `build`"
                     .to_owned(),
-            )
-        }
-        QuadletError::MissingField { kind, field } => (
-            StatusCode::BAD_REQUEST,
-            CODE_BAD_REQUEST,
-            format!("el tipo `{kind}` exige el campo `{field}`"),
-        ),
-        QuadletError::InvalidValue { field } => {
-            tracing::debug!(campo = field, "valor de campo rechazado");
-
-            (
-                StatusCode::BAD_REQUEST,
-                CODE_INVALID_VALUE,
-                format!("el campo `{field}` tiene un valor no válido"),
             )
         }
         QuadletError::WriteFailed { file_name, causa } => {
@@ -685,21 +664,6 @@ fn traducir_quadlet(causa: QuadletError) -> (StatusCode, &'static str, String) {
                 StatusCode::NOT_FOUND,
                 CODE_NOT_FOUND,
                 "no existe una quadlet con ese nombre en el directorio de quadlets".to_owned(),
-            )
-        }
-        QuadletError::UnmodelledContent { file_name } => {
-            tracing::debug!(
-                fichero = %file_name,
-                "edición bloqueada: el fichero lleva contenido no modelado"
-            );
-
-            (
-                StatusCode::CONFLICT,
-                CODE_UNMODELLED_CONTENT,
-                "el fichero actual lleva contenido que el formulario no modela \
-                 —comentarios, claves o secciones ajenas— y editarlo desde el \
-                 panel lo perdería: edítalo fuera del panel"
-                    .to_owned(),
             )
         }
         QuadletError::Systemd(causa) => traducir_systemd(causa),
@@ -1058,28 +1022,6 @@ mod tests {
         let cuerpo = body_json(respuesta).await;
 
         assert_eq!(cuerpo["error"]["code"], "duplicate");
-    }
-
-    /// Escenario «Valor con estructura»: un valor de campo con caracteres de
-    /// control es un `400` con `invalid_value`, que **nombra el campo** y no el
-    /// valor.
-    #[tokio::test]
-    async fn un_valor_de_campo_invalido_da_400_nombrando_el_campo() {
-        let respuesta =
-            AppError::Quadlet(QuadletError::InvalidValue { field: "image" }).into_response();
-
-        assert_eq!(respuesta.status(), StatusCode::BAD_REQUEST);
-
-        let cuerpo = body_json(respuesta).await;
-
-        assert_eq!(cuerpo["error"]["code"], "invalid_value");
-        assert!(
-            cuerpo["error"]["message"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("image"),
-            "el 400 tiene que nombrar el campo: {cuerpo}"
-        );
     }
 
     // --- Los registros del contenedor ----------------------------------------

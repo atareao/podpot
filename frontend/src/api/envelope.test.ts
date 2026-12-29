@@ -5,6 +5,7 @@ import {
   SIN_SESION,
   esErrorDeReautenticacion,
   esErrorDeSesion,
+  desenvolver,
   esErrorSinAcceso,
 } from './envelope'
 
@@ -69,5 +70,35 @@ describe('esErrorDeReautenticacion', () => {
     expect(esErrorDeReautenticacion(new ErrorDeApi(403, 'forbidden', 'sin acceso'))).toBe(false)
     expect(esErrorDeReautenticacion(new ErrorDeApi(401, 'unauthorized', 'sin sesión'))).toBe(false)
     expect(esErrorDeReautenticacion(null)).toBe(false)
+  })
+})
+
+describe('detalle estructurado del error', () => {
+  it('desenvolver conserva details cuando el desenlace lo trae', () => {
+    try {
+      desenvolver({
+        http: 409,
+        cuerpo: {
+          error: {
+            code: 'content_conflict',
+            message: 'cambió en disco',
+            details: { current_content: '[Container]\n' },
+          },
+        },
+      })
+      expect.unreachable('tenía que lanzar')
+    } catch (error) {
+      expect(error).toBeInstanceOf(ErrorDeApi)
+      expect((error as ErrorDeApi).details).toEqual({ current_content: '[Container]\n' })
+    }
+  })
+
+  it('sin details el error no inventa detalle', () => {
+    try {
+      desenvolver({ http: 404, cuerpo: { error: { code: 'not_found', message: 'no' } } })
+      expect.unreachable('tenía que lanzar')
+    } catch (error) {
+      expect((error as ErrorDeApi).details).toBeUndefined()
+    }
   })
 })

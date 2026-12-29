@@ -6,6 +6,7 @@
 
 import type { ProgresoDeJob, QuadletUnit } from '../src/types/api'
 import type {
+  CambioPendiente,
   ExternoDelModelo,
   InstantaneaDelModelo,
   RecursoDelModelo,
@@ -54,6 +55,11 @@ export function progresoDeJob(campos: Partial<ProgresoDeJob> & { unit: string })
 }
 
 
+/** Sin cambio pendiente, salvo sobrescritura. */
+export function sinPendiente(): CambioPendiente {
+  return { status: 'none', affected_cards: [], affected_services: [] }
+}
+
 /** Un servicio del modelo con las tres verdades casando, salvo sobrescritura. */
 export function servicioDelModelo(
   campos: Partial<ServicioDelModelo> & { id: string },
@@ -92,6 +98,7 @@ export function servicioDelModelo(
     },
     references: [],
     dependencies: [],
+    pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
   }
@@ -134,6 +141,7 @@ export function recursoDelModelo(
       state: 'created',
     },
     references: [],
+    pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
   }
@@ -150,6 +158,7 @@ export function tarjetaDelModelo(
     service_ids: [],
     resource_ids: [],
     shared_resource_ids: [],
+    pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
   }

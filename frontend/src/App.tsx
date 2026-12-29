@@ -1,6 +1,7 @@
+import { Suspense, lazy } from 'react'
 import type { CSSProperties } from 'react'
 import { Route, Routes } from 'react-router-dom'
-import { Button, ConfigProvider, Space, theme, Typography } from 'antd'
+import { Button, ConfigProvider, Space, Spin, theme, Typography } from 'antd'
 import { MoonOutlined, SunOutlined } from '@ant-design/icons'
 import { ErrorBoundary } from './components/ErrorBoundary/ErrorBoundary'
 import { SoloConSesion } from './components/SoloConSesion/SoloConSesion'
@@ -11,10 +12,17 @@ import Unidades from './pages/unidades'
 import Crear from './pages/crear'
 
 /**
+ * El editor va en ruta diferida: su código no entra en la primera
+ * carga del panel y solo baja al abrirlo, como el terminal de dockrs.
+ */
+const Editor = lazy(() => import('./pages/editor'))
+
+/**
  * Las rutas del panel, tras una cabecera fija con la marca, el usuario y el
  * control de salida. No hay barra lateral: el panel es la vista principal y
- * la creación vive en su propia ruta (`/crear`), sin formulario siempre
- * visible en la principal. El `BrowserRouter` vive en `main.tsx`; aquí solo
+ * la creación vive en su propia ruta (`/crear`) y el editor en la suya
+ * diferida (`/editar/<archivo>` y `/crear/editor`), sin formulario
+ * siempre visible en la principal. El `BrowserRouter` vive en `main.tsx`; aquí solo
  * se dibuja la estructura y se envuelve todo en `ErrorBoundary` y en el
  * tema elegido.
  */
@@ -75,6 +83,26 @@ export default function App() {
               element={
                 <SoloConSesion>
                   <Crear />
+                </SoloConSesion>
+              }
+            />
+            <Route
+              path="/editar/:archivo"
+              element={
+                <SoloConSesion>
+                  <Suspense fallback={<Spin tip="Cargando el editor…" />}>
+                    <Editor modo="editar" />
+                  </Suspense>
+                </SoloConSesion>
+              }
+            />
+            <Route
+              path="/crear/editor"
+              element={
+                <SoloConSesion>
+                  <Suspense fallback={<Spin tip="Cargando el editor…" />}>
+                    <Editor modo="crear" />
+                  </Suspense>
                 </SoloConSesion>
               }
             />

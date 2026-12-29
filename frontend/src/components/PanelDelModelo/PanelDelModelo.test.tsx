@@ -9,7 +9,22 @@ import {
   servicioDelModelo,
 } from '../../../tests/fixtures'
 import type { InstantaneaDelModelo } from '../../types/modelo'
+import { listarCopias } from '../../api/editor'
 import { PanelDelModelo } from './PanelDelModelo'
+
+// Las copias previas de la ficha hablan con la API del editor.
+vi.mock('../../api/editor', () => ({
+  abrirContenido: vi.fn(),
+  guardarContenido: vi.fn(),
+  crearContenido: vi.fn(),
+  estadoDelGenerador: vi.fn(),
+  listarCopias: vi.fn(),
+  restaurarCopia: vi.fn(),
+}))
+
+beforeEach(() => {
+  vi.mocked(listarCopias).mockResolvedValue([])
+})
 
 const referenciaADatos = {
   key: 'Volume',

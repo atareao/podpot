@@ -120,8 +120,8 @@ pub async fn escribir(dir: &Path, file_name: &str, contenido: &str) -> Result<()
 /// temporal no termina en extensión de quadlet, así que el descubrimiento no lo
 /// confundiría con una quadlet ni en el hueco entre el fallo y su limpieza.
 ///
-/// La existencia del destino **no** se comprueba aquí: la comprueba quien llama
-/// antes de renderizar ([`crate::quadlet::service::editar`]). Queda una carrera
+/// La existencia del destino **no** se comprueba aquí: la comprueba quien
+/// llama antes de guardar. Queda una carrera
 /// **benigna** y aceptada a conciencia: si el fichero se borra entre esa
 /// comprobación y el `rename`, el `rename` lo **resucita** con el contenido nuevo
 /// —el borrado concurrente no se deshace, se solapa— y la respuesta dice que la
