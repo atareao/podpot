@@ -3433,25 +3433,29 @@ mod tests {
             "[Build]\nFile=Containerfile\nImageTag=localhost/app:latest\n",
         )
         .expect("build");
-        let modificado = std::fs::metadata(raiz.join("web.container"))
-            .expect("metadatos")
-            .modified()
-            .expect("fecha")
-            .duration_since(UNIX_EPOCH)
-            .expect("época")
-            .as_secs();
-        // Los referenciados nacen en el segundo siguiente al arranque
-        // fijado: la comparación del modelo es en segundos.
-        while SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("reloj")
-            .as_secs()
-            <= modificado
-        {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
         std::fs::write(&env, "CLAVE=valor\n").expect("env");
         std::fs::write(raiz.join("Containerfile"), "FROM nginx\n").expect("containerfile");
+
+        // Fechas fijas y separadas, estampadas a mano: los Quadlets
+        // quedan antes del arranque y los referenciados después, así
+        // la marca solo puede venir del referenciado. Nada de fiar la
+        // separación al reloj de pared contra la fecha que el sistema
+        // de archivos estampe al escribir: la comparación del modelo
+        // es en segundos y un referenciado estampado en el mismo
+        // segundo que el arranque no marca, que es lo correcto.
+        let arranque = 1_700_001_800;
+        let estampar = |ruta: &Path, segundos: u64| {
+            std::fs::File::options()
+                .write(true)
+                .open(ruta)
+                .expect("abrir para estampar")
+                .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(segundos))
+                .expect("estampar fecha");
+        };
+        estampar(&raiz.join("web.container"), arranque - 1800);
+        estampar(&raiz.join("app.build"), arranque - 1800);
+        estampar(&env, arranque + 1800);
+        estampar(&raiz.join("Containerfile"), arranque + 1800);
 
         let unidades = vec![
             unidad_con_arranque(
@@ -3459,14 +3463,14 @@ mod tests {
                 "web.service",
                 "web.container",
                 ActiveState::Active,
-                Some(modificado),
+                Some(arranque),
             ),
             unidad_con_arranque(
                 &raiz,
                 "app-build.service",
                 "app.build",
                 ActiveState::Active,
-                Some(modificado),
+                Some(arranque),
             ),
         ];
         let inventario = Inventario {
