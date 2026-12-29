@@ -640,6 +640,29 @@ fn es_origen_de_quadlet(origen: &str) -> bool {
     termina_en(origen, QUADLET_EXTENSIONS)
 }
 
+/// Una unidad cargada tal como la lee el modelo de tres verdades.
+///
+/// Envuelve [`UnitStatus`] con el `LoadState` que el listado viejo no
+/// necesitaba: para el modelo, una unidad presente en `ListUnits` con
+/// carga `loaded` y procedencia que casa con el archivo es la unidad
+/// suya; una ausente, o con otra procedencia, es pendiente de
+/// daemon-reload. Sin este dato, «no cargada» y «parada» se
+/// confundirían.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnidadCargada {
+    /// Nombre, estados y procedencia de la unidad.
+    pub estado: UnitStatus,
+    /// El `LoadState` que informa el gestor (`loaded`, `not-found`, …).
+    pub load_state: String,
+}
+
+impl UnidadCargada {
+    /// ¿El gestor la tiene cargada de verdad?
+    pub fn esta_cargada(&self) -> bool {
+        self.load_state == "loaded"
+    }
+}
+
 /// El contrato del cliente de systemd.
 ///
 /// Es un trait y no un tipo concreto porque hay dos formas de hablar con
@@ -656,6 +679,30 @@ pub trait SystemdClient: Send + Sync + fmt::Debug {
     /// las que no genera nadie. Si no hay ninguna, la lista viene vacía y **no**
     /// es un error: un usuario sin quadlets es un usuario con el panel vacío.
     async fn quadlets(&self) -> Result<Vec<UnitStatus>, SystemdError>;
+
+    /// Las unidades cargadas que el modelo necesita contrastar.
+    ///
+    /// Devuelve las esperadas por los archivos descubiertos —aunque no
+    /// sean Quadlets reconocidas, para ver el choque cuando una unidad
+    /// ajena lleva el nombre esperado— y las Quadlets generadas —para
+    /// ver la unidad vieja cuando un `ServiceName=` cambió sin
+    /// daemon-reload—. La implementación por defecto contesta con el
+    /// listado de Quadlets dado por cargado; el cliente real y el
+    /// doble la afinan con lo que cada uno sabe.
+    async fn unidades_para_modelo(
+        &self,
+        _esperadas: &[UnitName],
+    ) -> Result<Vec<UnidadCargada>, SystemdError> {
+        Ok(self
+            .quadlets()
+            .await?
+            .into_iter()
+            .map(|estado| UnidadCargada {
+                estado,
+                load_state: "loaded".to_owned(),
+            })
+            .collect())
+    }
 
     /// El estado de una unidad concreta.
     async fn status(&self, unit: &UnitName) -> Result<UnitStatus, SystemdError>;

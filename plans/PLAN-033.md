@@ -15,7 +15,7 @@ Lorenzo, línea base de ligereza medida y aprobación expresa).
 | Orden | PR | Rama | Estado |
 |---:|---|---|---|
 | 1 | Descubrimiento y parseo en solo lectura | `feature/discovery-and-parsing` | hecho en este PR: raíz escaneada, cinco tipos, inválidos visibles, sin tocar API ni panel |
-| 2 | Tres verdades: systemd, Podman, referencias y discrepancias | `feature/three-truths-model` | pendiente |
+| 2 | Tres verdades: systemd, Podman, referencias y discrepancias | `feature/three-truths-model` | hecho en este PR: modelo completo en backend con `/api/v1/model` y su SSE conviviendo con la API vieja, capas degradables y sin tocar el panel |
 | 3 | Panel de tarjetas, recursos y externos | `feature/cards-panel` | pendiente |
 | 4 | Acciones adaptadas al modelo | `feature/model-actions` | pendiente |
 | 5 | Página de creación con tres caminos (issue #74) | `feature/creation-page` | pendiente |

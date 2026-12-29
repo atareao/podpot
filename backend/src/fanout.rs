@@ -36,6 +36,7 @@ pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
     let AppState {
         systemd,
         eventos,
+        avisos_modelo,
         mut apagado,
         ..
     } = estado;
@@ -63,6 +64,11 @@ pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
                 Err(broadcast::error::RecvError::Closed) => return,
             },
         }
+
+        // El modelo se reconstruye tras cada aviso aunque el listado
+        // viejo falle: su capa systemd se declarará degradada en la
+        // instantánea en vez de quedarse con la foto anterior.
+        let _ = avisos_modelo.send(());
 
         match systemd.quadlets().await {
             // Sin suscriptores el envío falla, y no es un error: nadie mira.

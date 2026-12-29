@@ -24,8 +24,8 @@ use async_trait::async_trait;
 use tokio::sync::broadcast;
 
 use super::{
-    ActiveState, ProgresoDeJob, ProgresoDeTrabajos, SystemdClient, SystemdError, UnitAction,
-    UnitFileState, UnitName, UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
+    ActiveState, ProgresoDeJob, ProgresoDeTrabajos, SystemdClient, SystemdError, UnidadCargada,
+    UnitAction, UnitFileState, UnitName, UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
 };
 
 /// Cuántos avisos de cambio caben antes de perder el más viejo.
@@ -196,6 +196,31 @@ impl SystemdClient for FakeSystemd {
             .values()
             .filter(|unidad| unidad.is_quadlet())
             .cloned()
+            .collect())
+    }
+
+    async fn unidades_para_modelo(
+        &self,
+        esperadas: &[UnitName],
+    ) -> Result<Vec<UnidadCargada>, SystemdError> {
+        // El doble conoce todas sus unidades: devuelve las esperadas
+        // aunque no sean Quadlets —el choque de nombre tiene que
+        // verse— y las Quadlets generadas, como el cliente real.
+        let conocidas = self.bloquear();
+
+        Ok(conocidas
+            .values()
+            .filter(|unidad| {
+                unidad.is_quadlet()
+                    || esperadas
+                        .iter()
+                        .any(|esperada| esperada.as_str() == unidad.name.as_str())
+            })
+            .cloned()
+            .map(|estado| UnidadCargada {
+                estado,
+                load_state: "loaded".to_owned(),
+            })
             .collect())
     }
 

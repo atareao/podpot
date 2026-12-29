@@ -21,8 +21,8 @@ use axum::extract::{Extension, Path, State};
 use axum::http::StatusCode;
 use serde::Serialize;
 
-use crate::api::registrar_accion;
 use crate::api::response::ApiResponse;
+use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::error::AppError;
 use crate::quadlet::{Quadlet, QuadletDraft, QuadletKind, service};
@@ -103,6 +103,7 @@ pub async fn crear(
         if resultado.is_ok() { "ok" } else { "error" },
     );
     let quadlet = resultado?;
+    avisar_modelo(&state);
 
     Ok((StatusCode::CREATED, ApiResponse::new(quadlet.into())))
 }
@@ -167,6 +168,7 @@ pub async fn editar(
         if resultado.is_ok() { "ok" } else { "error" },
     );
     let quadlet = resultado?;
+    avisar_modelo(&state);
 
     Ok((StatusCode::OK, ApiResponse::new(quadlet.into())))
 }
@@ -222,6 +224,7 @@ pub async fn borrar(
         if resultado.is_ok() { "ok" } else { "error" },
     );
     let quadlet = resultado?;
+    avisar_modelo(&state);
 
     Ok((StatusCode::OK, ApiResponse::new(quadlet.into())))
 }

@@ -16,6 +16,8 @@ use tokio::sync::{broadcast, watch};
 use tower::ServiceExt;
 
 use crate::config::Config;
+use crate::podman::FuenteInventario;
+use crate::podman::fake::FakeInventario;
 use crate::registros::fake::FakeRegistros;
 use crate::secret::SecretString;
 use crate::state::{AppState, CAPACIDAD_DE_EVENTOS};
@@ -129,6 +131,25 @@ pub async fn entorno_con(systemd: Arc<dyn SystemdClient>) -> Entorno {
 /// sigue manejando después para emitir líneas con la conexión ya abierta.
 pub async fn entorno_con_registros(registros: Arc<FakeRegistros>) -> Entorno {
     montar_con_vars(Arc::new(FakeSystemd::demo()), None, &[], registros).await
+}
+
+/// Un entorno con systemd e inventario de Podman inyectados.
+///
+/// Es la puerta del modelo: la prueba escribe los Quadlets en el
+/// directorio del entorno y da las unidades y el inventario que las
+/// tres verdades tienen que unir, sin bus ni socket.
+pub async fn entorno_con_modelo(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<dyn FuenteInventario>,
+) -> Entorno {
+    montar_con_todo(
+        systemd,
+        None,
+        &[],
+        Arc::new(FakeRegistros::new()),
+        inventario,
+    )
+    .await
 }
 
 /// Un entorno con el doble de systemd, devolviendo además su trazo de vigilante.
@@ -290,6 +311,24 @@ async fn montar_con_vars(
     extra: &[(&str, &str)],
     registros: Arc<FakeRegistros>,
 ) -> Entorno {
+    montar_con_todo(
+        systemd,
+        panel,
+        extra,
+        registros,
+        Arc::new(FakeInventario::new()),
+    )
+    .await
+}
+
+/// Compone el entorno con todas las piezas inyectables.
+async fn montar_con_todo(
+    systemd: Arc<dyn SystemdClient>,
+    panel: Option<&std::path::Path>,
+    extra: &[(&str, &str)],
+    registros: Arc<FakeRegistros>,
+    inventario: Arc<dyn FuenteInventario>,
+) -> Entorno {
     // El directorio de quadlets es temporal: la creación **escribe** en
     // él, así que no puede apuntar al del usuario que compila.
     let quadlets = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
@@ -298,6 +337,7 @@ async fn montar_con_vars(
     // queda aquí: el de los eventos no hace falta —el fan-out publica con el que
     // guarda el estado—, pero el del cierre sí, y es lo que `cerrar()` dispara.
     let (eventos, _) = broadcast::channel(CAPACIDAD_DE_EVENTOS);
+    let (avisos_modelo, _) = broadcast::channel(CAPACIDAD_DE_EVENTOS);
     let (cierre, apagado) = watch::channel(false);
 
     // El doble del progreso de los trabajos: propio del entorno, para que una prueba
@@ -310,6 +350,8 @@ async fn montar_con_vars(
             systemd,
             trabajos.clone(),
             registros.clone(),
+            inventario,
+            avisos_modelo,
             eventos,
             apagado,
         ),
