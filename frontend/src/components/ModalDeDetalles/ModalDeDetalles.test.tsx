@@ -64,9 +64,12 @@ describe('ModalDeDetalles', () => {
       expect(within(dialog).getByText(valor)).toBeInTheDocument()
     }
 
-    expect(within(dialog).getByText(/imagen/i)).toBeInTheDocument()
-    expect(within(dialog).getByText(/red/i)).toBeInTheDocument()
-    expect(within(dialog).getByText(/tarjeta/i)).toBeInTheDocument()
+    // Etiquetas exactas: una regex suelta como /red/i casa a la vez con el
+    // valor «web-red» y con la etiqueta «Redes referenciadas» del PR 5.
+    expect(within(dialog).getByText('Imagen')).toBeInTheDocument()
+    expect(within(dialog).getByText('Conexión')).toBeInTheDocument()
+    expect(within(dialog).getByText('Redes referenciadas')).toBeInTheDocument()
+    expect(within(dialog).getByText('Tarjeta (Label=podpot.stack)')).toBeInTheDocument()
   })
 
   it('muestra los campos mínimos de una .build', () => {
@@ -86,7 +89,9 @@ describe('ModalDeDetalles', () => {
     )
 
     const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Etiqueta de la imagen resultante')).toBeInTheDocument()
     expect(within(dialog).getByText('localhost/app:2')).toBeInTheDocument()
+    expect(within(dialog).getByText('Archivo de construcción')).toBeInTheDocument()
     expect(within(dialog).getByText('Containerfile.web')).toBeInTheDocument()
   })
 
@@ -101,9 +106,11 @@ describe('ModalDeDetalles', () => {
   it('no presenta datos que el endpoint no expone', () => {
     montar()
 
+    // queryAllByText y no queryByText: si un día casaran varios elementos,
+    // la aserción debe fallar diciendo cuántos, no explotar por ambigua.
     expect(
-      screen.queryByText(/health|healthcheck|estado de salud|labels|etiquetas|actualizaciones|updates/i),
-    ).not.toBeInTheDocument()
+      screen.queryAllByText(/health|healthcheck|estado de salud|labels|etiquetas|actualizaciones|updates/i),
+    ).toHaveLength(0)
   })
 
   it('muestra el error de carga y permite cerrar sin romper el panel', async () => {
