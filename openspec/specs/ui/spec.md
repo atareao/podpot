@@ -7,35 +7,38 @@ El panel web (React + Ant Design) que muestra el estado de las quadlets y permit
 
 ### Requirement: Listado de quadlets
 
-El panel SHALL mostrar un listado con cada unidad quadlet y su estado actual, obtenido de la API. Cada quadlet SHALL llevar su identidad real —el `file_name` publicado por la API— que es la clave con la que se la opera. La tabla SHALL mostrar el `file_name` como identidad primaria de cada fila, con el nombre de unidad systemd (`name`) como dato secundario visible, y SHALL usar el `file_name` en los nombres accesibles de las acciones y del progreso. La comparación interna del progreso y de la acción en curso SHALL seguir usando el nombre de unidad, porque es el identificador que publican el canal de trabajos y la API de acciones.
+El panel SHALL mostrar la casa desde la instantánea del modelo
+(`GET /api/v1/model`): tarjetas por `Label=podpot.stack`, tarjeta
+propia sin etiqueta, recursos sin dueña, externos sin Quadlet y
+archivos no soportados o excluidos. Cada servicio y recurso SHALL
+llevar su identidad real —el nombre de archivo que publica el
+modelo— como identidad primaria, con el nombre de unidad como dato
+secundario visible, y SHALL usar esa identidad en los nombres
+accesibles de las acciones y del progreso. Ninguna vista SHALL
+agrupar por prefijo de nombre ni leer `groups.toml`, y el panel NO
+SHALL consumir el campo `stack` de la API vieja. La comparación
+interna del progreso y de la acción en curso SHALL seguir usando el
+nombre de unidad, porque es el identificador que publican el canal de
+trabajos y la API de acciones.
 
-#### Scenario: Vista de estado
+#### Scenario: Vista de tarjetas
 
 - **WHEN** el usuario abre el panel
-- **THEN** SHALL ver cada quadlet con su estado (en ejecución, parada, fallida, …)
+- **THEN** SHALL ver cada tarjeta con su estado agregado, sus
+  servicios con estado individual y sus referencias a recursos
 
-#### Scenario: Identidad publicada por la API
+#### Scenario: Tarjeta propia sin etiqueta
 
-- **WHEN** el panel recibe el listado de `GET /api/v1/units`
-- **THEN** SHALL tomar el `file_name` de cada quadlet como su identidad, sin reconstruirlo a partir del nombre de unidad
+- **WHEN** un `.container` no lleva `Label=podpot.stack`
+- **THEN** SHALL aparecer en su tarjeta propia, señalada como tal, sin
+  tarjeta común de no agrupados
 
-#### Scenario: Identidad primaria de la fila
+#### Scenario: Identidad publicada por el modelo
 
-- **WHEN** el panel muestra el listado de quadlets
-- **THEN** cada fila SHALL mostrar el `file_name` como identidad primaria
-- **AND** SHALL mostrar el nombre de unidad como dato secundario
-
-#### Scenario: Nombres accesibles coherentes con la identidad
-
-- **WHEN** una fila ofrece acciones o muestra progreso
-- **THEN** los nombres accesibles de las acciones y del progreso SHALL usar el `file_name` de la quadlet
-
-#### Scenario: Estado de acción en curso por nombre de unidad
-
-- **WHEN** una acción está en curso sobre una unidad
-- **THEN** la tabla SHALL casar el indicador de progreso y el bloqueo de acciones por el nombre de unidad, que es el identificador que publican el canal de trabajos y la API de acciones
-
----
+- **WHEN** el panel recibe la instantánea del modelo
+- **THEN** SHALL tomar el nombre de archivo de cada servicio y
+  recurso como su identidad, sin reconstruirlo desde el nombre de
+  unidad
 
 ### Requirement: Control desde el panel
 
@@ -339,50 +342,60 @@ El panel SHALL identificar la quadlet en los avisos de creación, edición y acc
 
 ### Requirement: Listado agrupado por stack
 
-Además de la identidad y el estado definidos en «Listado de quadlets», el panel SHALL mostrar tarjetas agrupadas por cada `stack` distinto, con una cabecera que identifique el stack y permita expandir o colapsar el grupo mediante ratón y teclado (`aria-expanded`); dentro, una tarjeta por unidad con su estado y acciones. Los grupos SHALL ordenarse por nombre de stack de forma case-insensitive; las unidades dentro de un grupo SHALL ordenarse de forma determinista (principales antes que auxiliares, luego por nombre). La vista sin filtros SHALL mostrar todas las unidades. La cabecera del grupo SHALL NO sustituir la identidad `file_name` ni las acciones de cada tarjeta.
+El panel SHALL mostrar tarjetas agrupadas por el valor de
+`Label=podpot.stack` que publica el modelo, con cabecera que
+identifique la tarjeta, su estado agregado honesto —nunca verde con
+un servicio fallido dentro— y el contador de servicios en marcha.
+Dentro, un servicio por `.container` con su estado, sus
+discrepancias explicadas y sus acciones individuales. Las referencias
+a recursos SHALL enlazar con la ficha del recurso, marcada compartida
+cuando lo usan varias tarjetas. El orden SHALL ser el determinista
+del modelo, de modo que un evento en vivo no reordene tarjetas bajo
+el dedo del usuario.
 
-#### Scenario: Unidades del mismo stack juntas
+#### Scenario: Servicios de la misma etiqueta juntos
 
-- **GIVEN** tres unidades con `stack == "foo"` y una con `stack == "bar"`
+- **GIVEN** dos servicios con la misma etiqueta y uno con otra
 - **WHEN** se renderiza el listado
-- **THEN** SHALL aparecer dos grupos, `bar` antes que `foo`, y las tres unidades de `foo` dentro del mismo grupo
+- **THEN** SHALL aparecer dos tarjetas, con los dos primeros servicios
+  dentro de la suya
 
-#### Scenario: Estado visible por unidad
+#### Scenario: Recurso compartido referenciado
 
-- **GIVEN** un grupo con una unidad activa y otra parada
-- **WHEN** se renderiza el grupo
-- **THEN** cada tarjeta SHALL mostrar su propio estado y sus acciones sin que la cabecera del grupo sustituya esa información
+- **WHEN** dos tarjetas usan el mismo recurso
+- **THEN** cada una SHALL referenciarlo marcado compartido y la ficha
+  del recurso SHALL decir quién lo usa
 
 #### Scenario: Actualización en vivo sin reordenar
 
-- **GIVEN** el listado agrupado visible
-- **WHEN** llega un cambio de estado de una unidad
-- **THEN** la unidad SHALL permanecer en su grupo y posición determinista, actualizándose solo su estado
-
-#### Scenario: Expansión y colapso por teclado
-
-- **GIVEN** un grupo visible con unidades
-- **WHEN** el usuario activa el encabezado del grupo con ratón o teclado
-- **THEN** las tarjetas SHALL ocultarse o mostrarse y el encabezado SHALL actualizar `aria-expanded`
+- **WHEN** llega una instantánea nueva por el canal del modelo
+- **THEN** cada tarjeta y servicio SHALL permanecer en su posición,
+  actualizándose solo su estado
 
 ### Requirement: Filtros secundarios por tipo y estado
 
-El listado SHALL ofrecer filtros por tipo de unidad (`kind`) y por estado (`active_state`), combinables entre sí y con la agrupación por stack.
+El panel SHALL ofrecer búsqueda, filtro por tipo y filtro por estado
+en una línea, envolviendo en móvil sin esconder acciones: la mitad de
+layout del issue #74. El tipo SHALL acotar servicios, recursos de ese
+tipo, externos o no soportados; el estado SHALL casar con el agregado
+de la tarjeta, el estado del servicio, el del recurso o el del
+externo. Los tres criterios SHALL combinarse.
 
-#### Scenario: Filtro por tipo
+#### Scenario: Filtros en una línea
 
-- **WHEN** el usuario selecciona el tipo `container`
-- **THEN** SHALL mostrarse solo las unidades de ese tipo, agrupadas por sus stacks
+- **WHEN** el usuario abre el panel
+- **THEN** búsqueda, tipo y estado SHALL compartir una línea de
+  filtros
 
-#### Scenario: Filtros combinados
+#### Scenario: Filtro por tipo de recurso
 
-- **WHEN** el usuario selecciona tipo `volume` y estado `inactive`
-- **THEN** SHALL mostrarse solo las unidades que cumplan ambas condiciones
+- **WHEN** el usuario selecciona el tipo `volume`
+- **THEN** SHALL mostrarse solo los recursos de ese tipo
 
 #### Scenario: Sin resultados
 
-- **WHEN** ninguna unidad cumple los filtros
-- **THEN** SHALL mostrarse un estado vacío explícito, sin errores ni grupos vacíos
+- **WHEN** ninguna tarjeta, recurso ni externo cumple los filtros
+- **THEN** SHALL mostrarse un estado vacío explícito, sin errores
 
 ### Requirement: Controles de acción con iconos
 
@@ -424,36 +437,36 @@ El panel SHALL mostrar una cabecera fija con la marca «podpot», la identidad d
 
 ### Requirement: Métricas resumidas del panel
 
-El panel SHALL mostrar cuatro tarjetas de métricas calculadas a partir de la instantánea de unidades: total, en ejecución, paradas y fallidas. El panel NO SHALL mostrar una métrica de actualizaciones porque el backend no expone ese dato.
+El panel SHALL mostrar cuatro tarjetas de métricas calculadas desde
+los servicios del modelo: total, en ejecución, parados y fallidos.
+Los recursos NO SHALL contar en esos recuentos. El panel NO SHALL
+mostrar una métrica de actualizaciones porque el backend no expone
+ese dato en esta fase.
 
-#### Scenario: Conteo desde la instantánea
+#### Scenario: Conteo desde el modelo
 
-- **WHEN** llega una instantánea con unidades en estados activo, inactivo y fallido
-- **THEN** cada tarjeta SHALL reflejar el recuento correspondiente y actualizarse con el siguiente evento SSE
-
-#### Scenario: Sin unidades
-
-- **WHEN** la instantánea está vacía
-- **THEN** las cuatro tarjetas SHALL mostrar cero
+- **WHEN** llega una instantánea con servicios en marcha, parados y
+  fallidos
+- **THEN** cada tarjeta de métrica SHALL reflejar el recuento
+  correspondiente y actualizarse con el siguiente evento del canal
 
 ### Requirement: Búsqueda con debounce
 
-El panel SHALL ofrecer un campo de búsqueda que filtre por `file_name`, `name`, `stack` y `kind` con un retardo aproximado de 250 ms, combinable con los filtros existentes por `kind` y `active_state`.
+El panel SHALL ofrecer un campo de búsqueda que filtre por tarjeta,
+servicio, recurso, externo y nombre de archivo, combinable con los
+filtros de tipo y estado.
 
-#### Scenario: Búsqueda por identidad
+#### Scenario: Búsqueda por tarjeta
 
-- **WHEN** el usuario escribe un fragmento del `file_name`
-- **THEN** tras el retardo SHALL mostrarse solo las unidades coincidentes
+- **WHEN** el usuario escribe el nombre de una tarjeta
+- **THEN** SHALL mostrarse esa tarjeta con sus servicios y los
+  recursos que referencia
 
 #### Scenario: Combinación con filtros
 
-- **WHEN** hay un filtro de estado activo y se escribe texto de búsqueda
+- **WHEN** hay un filtro de estado activo y se escribe texto de
+  búsqueda
 - **THEN** SHALL aplicarse ambos criterios a la vez
-
-#### Scenario: Sin resultados
-
-- **WHEN** ninguna unidad coincide
-- **THEN** SHALL mostrarse un estado vacío explícito, sin grupos vacíos ni errores
 
 ### Requirement: Modal de inspección de quadlet
 
@@ -520,53 +533,39 @@ El panel SHALL exponer tres niveles de fondo mediante las variables CSS `--podpo
 
 ### Requirement: Acciones masivas por stack
 
-La cabecera de cada stack SHALL ofrecer un control para arrancar y otro para parar todos sus elementos accionables. Se considera accionable para arrancar un elemento cuyo `active_state` esté en `inactive`, `failed` o `maintenance`, y accionable para parar uno cuyo `active_state` esté en `active`, `activating` o `reloading`. Los elementos ya en el estado destino SHALL omitirse. Los controles SHALL deshabilitarse cuando no exista elemento accionable o cuando haya una operación en curso en el stack. El resultado SHALL notificarse de forma agregada, indicando éxitos y fallos.
+Hasta el PR 4 de la fase 1, las acciones de tarjeta en lote SHALL
+estar desactivadas con el motivo visible en la tarjeta: accionar en
+lote sobre el modelo nuevo llega en ese PR y, mientras tanto, el
+panel NO SHALL parar ni arrancar recursos compartidos por la puerta
+de atrás reutilizando el lote del modelo anterior. Las acciones
+individuales de servicio y recurso SHALL seguir disponibles.
 
-#### Scenario: Arrancar un stack mixto
+#### Scenario: Lote desactivado con motivo
 
-- **GIVEN** un stack con dos elementos parados, dos en ejecución y uno fallido
-- **WHEN** el usuario pulsa «Arrancar stack»
-- **THEN** SHALL enviarse `start` a los dos elementos parados y al fallido, SHALL omitirse los dos en ejecución y SHALL mostrarse una notificación agregada
+- **WHEN** el usuario ve una tarjeta
+- **THEN** arrancar, parar y reiniciar en lote SHALL estar
+  desactivados y el motivo SHALL leerse en la tarjeta
 
-#### Scenario: Parar un stack
+#### Scenario: Individual sigue disponible
 
-- **GIVEN** un stack con elementos en ejecución y parados
-- **WHEN** el usuario pulsa «Parar stack»
-- **THEN** SHALL enviarse `stop` solo a los elementos en ejecución y SHALL deshabilitarse el botón mientras la operación esté en curso
-
-#### Scenario: Fallo parcial
-
-- **GIVEN** una acción masiva en la que una de las unidades devuelve error
-- **WHEN** terminan todas las peticiones
-- **THEN** SHALL notificarse el número de éxitos y fallos sin interrumpir las demás acciones
+- **WHEN** el usuario acciona un servicio concreto de la tarjeta
+- **THEN** la acción individual SHALL ejecutarse como antes
 
 ### Requirement: Indicador y contador de estado del stack
 
-Cada stack SHALL mostrar un indicador con tres estados —`correcto` (verde), `parcial` (amarillo) y `parado` (rojo)— y un contador con el formato `(funcionando/total)`. Un elemento SHALL contarse como funcionando cuando su `active_state` esté en `active`, `activating` o `reloading`. El indicador SHALL acompañarse de texto o `aria-label` que exprese el mismo significado que el color.
+Cada tarjeta SHALL mostrar su estado agregado en lenguaje llano —
+todo en marcha, todo parado, mezcla, algún fallido, bloqueada o
+desconocido— y un contador `(en marcha/total)` de sus servicios. El
+indicador SHALL acompañarse de texto o `aria-label` que exprese el
+mismo significado que el color. Un agregado verde con un servicio
+fallido dentro NO SHALL mostrarse.
 
-#### Scenario: Todo funcionando
+#### Scenario: Tarjeta con un fallido
 
-- **GIVEN** un stack de cinco elementos con `active_state = active`
-- **WHEN** se renderiza la cabecera del stack
-- **THEN** SHALL mostrarse el indicador verde, el contador `(5/5)` y un `aria-label` que indique que los cinco elementos están en marcha
-
-#### Scenario: Estado parcial
-
-- **GIVEN** un stack de cinco elementos de los cuales cuatro están activos y uno parado
-- **WHEN** se renderiza la cabecera del stack
-- **THEN** SHALL mostrarse el indicador amarillo y el contador `(4/5)`
-
-#### Scenario: Sin elementos en marcha
-
-- **GIVEN** un stack cuyos elementos están parados o fallidos
-- **WHEN** se renderiza la cabecera del stack
-- **THEN** SHALL mostrarse el indicador rojo y el contador `(0/N)`
-
-#### Scenario: Stack vacío y actualización en vivo
-
-- **GIVEN** un stack sin elementos y, posteriormente, una actualización SSE que inicia una unidad
-- **WHEN** llega el evento
-- **THEN** el contador SHALL pasar de `(0/0)` a `(1/1)` y el indicador SHALL pasar a verde sin recargar la página
+- **GIVEN** una tarjeta con un servicio en marcha y otro fallido
+- **WHEN** se renderiza su cabecera
+- **THEN** el estado agregado SHALL decir que hay un servicio fallido,
+  no que todo está en marcha
 
 ### Requirement: Cliente del panel con cabecera CSRF
 
@@ -602,3 +601,70 @@ La unidad propia declarada SHALL enseñarse como protegida: parar, editar y borr
 
 - **WHEN** el listado trae la unidad propia con `protected: true`
 - **THEN** el panel SHALL marcarla protegida, deshabilitar parar, editar y borrar, y pedir confirmación con aviso de corte para reiniciarla
+
+### Requirement: Ficha con tres verdades
+
+La ficha de un servicio y la de un recurso SHALL enseñar las tres
+verdades: archivo y ruta, unidad esperada con su estado de carga y
+actividad, y objeto real con su nombre y estado, incluidos los tres
+nombres cuando difieren. SHALL enseñar imagen declarada, política
+`AutoUpdate=` declarada en el servicio, referencias resueltas —por
+nombre marcada como tal— y discrepancias con su explicación y acción
+posible. La ficha de un recurso SHALL listar quién lo usa, con
+enlaces a las fichas de esos servicios, y la referencia desde una
+tarjeta SHALL enlazar con la ficha del recurso. Logs y edición SHALL
+abrirse desde la ficha reutilizando el visor y el formulario
+actuales, con sus guardas.
+
+#### Scenario: Tres nombres distintos
+
+- **WHEN** un servicio declara `ContainerName=` distinto del nombre
+  por defecto
+- **THEN** su ficha SHALL enseñar archivo, unidad y contenedor real
+
+#### Scenario: Quién usa un recurso
+
+- **WHEN** el usuario abre la ficha de un recurso usado por dos
+  tarjetas
+- **THEN** SHALL ver ambos usos y la marca de compartido con quién
+
+### Requirement: Externos y no soportados sin acciones
+
+Los objetos de Podman sin archivo descubierto SHALL mostrarse en su
+zona, marcados *sin Quadlet*, con tipo, nombre, estado e imagen
+cuando aplique, sin acciones de ciclo de vida y con el aviso de que
+su salida llega con la limpieza de la fase 4. Los archivos no
+soportados o excluidos SHALL mostrarse con su motivo, sin acciones.
+
+#### Scenario: Externo visible sin acciones
+
+- **WHEN** Podman tiene un contenedor que ningún archivo reclama
+- **THEN** SHALL aparecer en externos marcado *sin Quadlet* y sin
+  botones de acción
+
+### Requirement: Capas degradadas en el panel
+
+Cuando una capa del modelo —archivos, systemd o Podman— llegue
+degradada, el panel SHALL marcarla con su explicación y seguir
+enseñando el resto de la instantánea, sin pantalla de error entera y
+sin inventar estados de la capa caída.
+
+#### Scenario: Sin socket de Podman
+
+- **WHEN** la instantánea declara la capa Podman degradada
+- **THEN** el panel SHALL avisar de esa capa y seguir enseñando
+  tarjetas y servicios con lo que systemd y los archivos dicen
+
+### Requirement: Bloqueos dichos sin fingir
+
+Lo que el modelo aún no acciona SHALL desactivarse diciendo por qué:
+editar y borrar `.image` y `.build` hasta el PR 5, actuar sobre una
+entidad bloqueada por discrepancia o con la unidad no cargada, y
+parar, editar o borrar la unidad propia de podpot, cuyo reinicio
+SHALL pedir confirmación avisando del corte del panel.
+
+#### Scenario: Recurso image sin edición todavía
+
+- **WHEN** el usuario ve un recurso `.image`
+- **THEN** editar y borrar SHALL estar desactivados con el motivo
+  visible o en el aviso del control

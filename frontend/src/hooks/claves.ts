@@ -4,6 +4,8 @@
  */
 export const claves = {
   units: ['units'] as const,
+  /** `GET /model` — la instantánea del modelo de tres verdades. */
+  modelo: ['modelo'] as const,
   /** Definición de una quadlet concreta, por nombre de fichero. */
   quadlet: (fileName: string) => ['quadlet', fileName] as const,
   /** `GET /health` — estado y modo de autenticación (`auth_mode`). */

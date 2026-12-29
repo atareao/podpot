@@ -273,3 +273,42 @@ body {
 .podpot-registro--stderr {
   color: #ff7875;
 }
+
+/* Panel del modelo: filtros en una línea que envuelve en móvil. */
+.podpot-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.podpot-filtros__busqueda {
+  flex: 1 1 260px;
+  max-width: 420px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+}
+
+.podpot-zona {
+  margin-bottom: 24px;
+}
+
+.podpot-tarjeta-grande {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+}
+
+.podpot-discrepancias,
+.podpot-referencias {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.podpot-discrepancias li,
+.podpot-referencias li {
+  overflow-wrap: anywhere;
+}

@@ -2,8 +2,8 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
-import { progresoDeJob, unidad } from '../../tests/fixtures'
-import { listarUnidades } from '../api/units'
+import { modeloDesdeUnidades, progresoDeJob, unidad } from '../../tests/fixtures'
+import { obtenerModelo } from '../api/modelo'
 import Unidades from './unidades'
 
 // La capa de red se dobla entera: esta prueba solo ejercita el canal de trabajos.
@@ -12,12 +12,35 @@ vi.mock('../api/units', () => ({
   accionDeUnidad: vi.fn(),
 }))
 
+vi.mock('../api/modelo', () => ({
+  obtenerModelo: vi.fn(),
+}))
+
 vi.mock('../api/quadlets', () => ({
   crearQuadlet: vi.fn(),
   editarQuadlet: vi.fn(),
   borrarQuadlet: vi.fn(),
   obtenerQuadlet: vi.fn(),
 }))
+
+/**
+ * Doble de la carga inicial: las pruebas escriben unidades y aquí se
+ * convierten a la instantánea del modelo que la página consume ahora.
+ */
+const listarUnidades = {
+  mockResolvedValue(unidades: QuadletUnit[]) {
+    vi.mocked(obtenerModelo).mockResolvedValue(modeloDesdeUnidades(unidades))
+    return listarUnidades
+  },
+  mockResolvedValueOnce(unidades: QuadletUnit[]) {
+    vi.mocked(obtenerModelo).mockResolvedValueOnce(modeloDesdeUnidades(unidades))
+    return listarUnidades
+  },
+  mockRejectedValueOnce(error: unknown) {
+    vi.mocked(obtenerModelo).mockRejectedValueOnce(error)
+    return listarUnidades
+  },
+}
 
 function montar() {
   const cliente = new QueryClient({
@@ -47,7 +70,7 @@ beforeEach(() => {
 
 describe('progreso de acciones por job', () => {
   it('marca la unidad «en curso» con el tipo de acción al llegar un job `new`', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', active_state: 'inactive', sub_state: 'dead' }),
     ])
 
@@ -64,7 +87,7 @@ describe('progreso de acciones por job', () => {
   })
 
   it('deja de marcar la unidad al llegar la fase `done`', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([unidad({ name: 'web.service' })])
+    listarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
     montar()
     expect(await screen.findByText('web.service')).toBeInTheDocument()
@@ -86,7 +109,7 @@ describe('progreso de acciones por job', () => {
   })
 
   it('con dos jobs sobre la misma unidad, mantiene el indicador hasta que terminan los dos', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([unidad({ name: 'web.service' })])
+    listarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
     montar()
     expect(await screen.findByText('web.service')).toBeInTheDocument()
@@ -123,7 +146,7 @@ describe('progreso de acciones por job', () => {
   })
 
   it('sigue funcionando sin el canal de trabajos (degradación a la carga inicial)', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([unidad({ name: 'web.service' })])
+    listarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
     montar()
 
@@ -133,7 +156,7 @@ describe('progreso de acciones por job', () => {
   })
 
   it('cierra la suscripción al canal de trabajos al desmontar', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([unidad({ name: 'web.service' })])
+    listarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
     const { unmount } = montar()
     expect(await screen.findByText('web.service')).toBeInTheDocument()

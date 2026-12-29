@@ -1,0 +1,241 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { App as AppDeAntd } from 'antd'
+import {
+  externoDelModelo,
+  modeloDelPanel,
+  recursoDelModelo,
+  servicioDelModelo,
+} from '../../../tests/fixtures'
+import type { InstantaneaDelModelo } from '../../types/modelo'
+import { MOTIVO_LOTE, PanelDelModelo } from './PanelDelModelo'
+
+const referenciaADatos = {
+  key: 'Volume',
+  value: 'datos.volume:/data',
+  kind: 'resource',
+  resolution: 'file',
+  target_id: 'datos.volume',
+  by_name: false,
+}
+
+function modeloCompleto(): InstantaneaDelModelo {
+  const web = servicioDelModelo({
+    id: 'web.container',
+    card_id: 'label:atareao',
+    card_name: 'atareao',
+    image: 'docker.io/library/nginx:latest',
+    references: [referenciaADatos],
+    discrepancies: [
+      {
+        code: 'log_driver_not_journald',
+        message: 'el LogDriver no es journald',
+        subject: 'web.container',
+      },
+    ],
+  })
+  const db = servicioDelModelo({
+    id: 'db.container',
+    card_id: 'label:atareao',
+    card_name: 'atareao',
+    state: 'failed',
+    references: [referenciaADatos],
+  })
+  const solo = servicioDelModelo({ id: 'solo.container', state: 'stopped' })
+  const datos = recursoDelModelo({
+    id: 'datos.volume',
+    shared: true,
+    shared_with: ['atareao'],
+    used_by: [
+      { service_id: 'web.container', card_id: 'label:atareao', card_name: 'atareao' },
+      { service_id: 'db.container', card_id: 'label:atareao', card_name: 'atareao' },
+    ],
+  })
+  const imagen = recursoDelModelo({
+    id: 'app.image',
+    kind: 'image',
+    name: 'app',
+    image: 'docker.io/library/app:latest',
+  })
+  return modeloDelPanel({
+    services: [web, db, solo],
+    resources: [datos, imagen],
+    externals: [externoDelModelo({ id: 'container:ajeno', name: 'ajeno' })],
+    unsupported_files: [
+      {
+        file_name: 'viejo.pod',
+        path: '/raiz/viejo.pod',
+        reason: 'unsupported',
+        message: 'los .pod no se gobiernan',
+      },
+    ],
+  })
+}
+
+function montar(modelo: InstantaneaDelModelo = modeloCompleto()) {
+  const onAccion = vi.fn()
+  const vista = render(
+    <AppDeAntd>
+      <PanelDelModelo
+        modelo={modelo}
+        cargando={false}
+        onAccion={onAccion}
+        onEditar={vi.fn()}
+        onVerRegistros={vi.fn()}
+        onBorrar={vi.fn()}
+        enCurso={null}
+        progresoPorUnidad={{}}
+      />
+    </AppDeAntd>,
+  )
+  return { onAccion, ...vista }
+}
+
+describe('panel del modelo', () => {
+  it('enseña la tarjeta etiquetada con sus servicios y la propia sin etiqueta', () => {
+    montar()
+
+    const atareao = screen.getByRole('article', { name: 'Tarjeta atareao' })
+    expect(within(atareao).getByText('web.container')).toBeInTheDocument()
+    expect(within(atareao).getByText('db.container')).toBeInTheDocument()
+    expect(within(atareao).getByText('(1/2)')).toBeInTheDocument()
+
+    const solo = screen.getByRole('article', { name: 'Tarjeta solo' })
+    expect(within(solo).getByText(/Tarjeta propia/)).toBeInTheDocument()
+    expect(within(solo).getByText('solo.container')).toBeInTheDocument()
+  })
+
+  it('el recurso compartido dice con quién y quién lo usa', () => {
+    montar()
+
+    const datos = screen.getByRole('article', { name: 'Recurso datos.volume' })
+    expect(within(datos).getByText(/Compartido con atareao/)).toBeInTheDocument()
+    expect(within(datos).getByText(/Lo usan: web\.container \(atareao\), db\.container/)).toBeInTheDocument()
+  })
+
+  it('los externos van en su zona, sin acciones', () => {
+    montar()
+
+    const ajeno = screen.getByRole('article', { name: 'Externo ajeno' })
+    expect(within(ajeno).getByText('Sin Quadlet')).toBeInTheDocument()
+    expect(within(ajeno).queryAllByRole('button')).toHaveLength(0)
+    expect(screen.getByText(/solo lectura/i)).toBeInTheDocument()
+  })
+
+  it('la discrepancia se enseña con su explicación', () => {
+    montar()
+    expect(screen.getByText(/el LogDriver no es journald/)).toBeInTheDocument()
+  })
+
+  it('los no gobernados se enseñan con su motivo y sin acciones', () => {
+    montar()
+    const viejo = screen.getByRole('article', { name: 'Archivo no gobernado viejo.pod' })
+    expect(within(viejo).getByText('los .pod no se gobiernan')).toBeInTheDocument()
+    expect(within(viejo).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('el lote está desactivado con motivo y lo individual sigue vivo', async () => {
+    const usuario = userEvent.setup()
+    const { onAccion } = montar()
+
+    expect(
+      screen.getByRole('button', { name: 'Arrancar todo en la tarjeta atareao' }),
+    ).toBeDisabled()
+    expect(screen.getAllByText(MOTIVO_LOTE).length).toBeGreaterThan(0)
+
+    await usuario.click(screen.getByRole('button', { name: 'Parar web.container' }))
+    expect(onAccion).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'web.service', file_name: 'web.container' }),
+      'stop',
+    )
+  })
+
+  it('una .image no se edita ni se borra desde el panel todavía', () => {
+    montar()
+    expect(screen.getByRole('button', { name: 'Editar app.image' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Borrar app.image' })).toBeDisabled()
+  })
+
+  it('la ficha de un servicio enseña las tres verdades y enlaza al recurso', async () => {
+    const usuario = userEvent.setup()
+    montar()
+
+    await usuario.click(screen.getByRole('button', { name: 'Ficha del servicio web.container' }))
+
+    const ficha = await screen.findByRole('dialog')
+    expect(within(ficha).getByText('/raiz/web.container')).toBeInTheDocument()
+    expect(within(ficha).getByText('web.service')).toBeInTheDocument()
+    expect(within(ficha).getByText(/Objeto real esperado/)).toBeInTheDocument()
+
+    await usuario.click(
+      within(ficha).getByRole('button', { name: 'Ficha del recurso datos.volume' }),
+    )
+    expect(await screen.findByText(/Quién lo usa/)).toBeInTheDocument()
+  })
+
+  it('los filtros van en una línea y filtran de verdad', async () => {
+    const usuario = userEvent.setup()
+    montar()
+
+    const filtros = screen.getByRole('group', { name: 'Filtros del panel' })
+    expect(within(filtros).getByLabelText('Buscar en el panel')).toBeInTheDocument()
+    expect(within(filtros).getByRole('combobox', { name: 'Filtrar por tipo' })).toBeInTheDocument()
+    expect(
+      within(filtros).getByRole('combobox', { name: 'Filtrar por estado' }),
+    ).toBeInTheDocument()
+
+    await usuario.type(screen.getByLabelText('Buscar en el panel'), 'solo')
+    expect(screen.getByRole('article', { name: 'Tarjeta solo' })).toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: 'Tarjeta atareao' })).not.toBeInTheDocument()
+
+    await usuario.clear(screen.getByLabelText('Buscar en el panel'))
+    await usuario.click(screen.getByRole('combobox', { name: 'Filtrar por tipo' }))
+    await usuario.click(await screen.findByTitle('Volúmenes'))
+    expect(screen.getByRole('article', { name: 'Recurso datos.volume' })).toBeInTheDocument()
+    expect(screen.queryByRole('article', { name: 'Tarjeta atareao' })).not.toBeInTheDocument()
+  })
+
+  it('una capa degradada se enseña sin romper el panel', () => {
+    const modelo = modeloCompleto()
+    modelo.layers.podman = { status: 'degraded', message: 'socket no disponible' }
+    montar(modelo)
+
+    expect(screen.getByText(/Capa Podman degradada/)).toBeInTheDocument()
+    expect(screen.getByText(/socket no disponible/)).toBeInTheDocument()
+    expect(screen.getByRole('article', { name: 'Tarjeta atareao' })).toBeInTheDocument()
+  })
+
+  it('sin modelo enseña carga y vacío según toque', () => {
+    const { rerender } = render(
+      <AppDeAntd>
+        <PanelDelModelo
+          modelo={undefined}
+          cargando
+          onAccion={vi.fn()}
+          onEditar={vi.fn()}
+          onVerRegistros={vi.fn()}
+          onBorrar={vi.fn()}
+          enCurso={null}
+          progresoPorUnidad={{}}
+        />
+      </AppDeAntd>,
+    )
+    expect(screen.getByLabelText('Cargando quadlets')).toBeInTheDocument()
+
+    rerender(
+      <AppDeAntd>
+        <PanelDelModelo
+          modelo={modeloDelPanel()}
+          cargando={false}
+          onAccion={vi.fn()}
+          onEditar={vi.fn()}
+          onVerRegistros={vi.fn()}
+          onBorrar={vi.fn()}
+          enCurso={null}
+          progresoPorUnidad={{}}
+        />
+      </AppDeAntd>,
+    )
+    expect(screen.getByText('No hay quadlets')).toBeInTheDocument()
+  })
+})

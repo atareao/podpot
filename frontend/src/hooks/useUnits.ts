@@ -36,7 +36,10 @@ export function useAccionDeUnidad() {
   return useMutation({
     mutationFn: ({ name, accion }: { name: string; accion: AccionDeUnidad }) =>
       accionDeUnidad(name, accion),
-    onSuccess: () => cliente.invalidateQueries({ queryKey: claves.units }),
+    onSuccess: () => {
+      void cliente.invalidateQueries({ queryKey: claves.units })
+      return cliente.invalidateQueries({ queryKey: claves.modelo })
+    },
   })
 }
 
@@ -49,7 +52,10 @@ export function useCrearQuadlet() {
   const cliente = useQueryClient()
   return useMutation({
     mutationFn: (datos: PeticionDeCreacion): Promise<QuadletCreada> => crearQuadlet(datos),
-    onSuccess: () => cliente.invalidateQueries({ queryKey: claves.units }),
+    onSuccess: () => {
+      void cliente.invalidateQueries({ queryKey: claves.units })
+      return cliente.invalidateQueries({ queryKey: claves.modelo })
+    },
   })
 }
 
@@ -72,7 +78,8 @@ export function useEditarQuadlet() {
     }): Promise<QuadletAfectada> => editarQuadlet(nombre, datos),
     onSuccess: (_afectada, variables) => {
       void cliente.invalidateQueries({ queryKey: claves.quadlet(variables.nombre) })
-      return cliente.invalidateQueries({ queryKey: claves.units })
+      void cliente.invalidateQueries({ queryKey: claves.units })
+      return cliente.invalidateQueries({ queryKey: claves.modelo })
     },
   })
 }
@@ -88,7 +95,8 @@ export function useBorrarQuadlet() {
     mutationFn: (nombre: string): Promise<QuadletAfectada> => borrarQuadlet(nombre),
     onSuccess: (_afectada, nombre) => {
       void cliente.invalidateQueries({ queryKey: claves.quadlet(nombre) })
-      return cliente.invalidateQueries({ queryKey: claves.units })
+      void cliente.invalidateQueries({ queryKey: claves.units })
+      return cliente.invalidateQueries({ queryKey: claves.modelo })
     },
   })
 }

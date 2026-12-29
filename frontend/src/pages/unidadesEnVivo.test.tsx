@@ -2,8 +2,8 @@ import { act, render, screen } from '@testing-library/react'
 import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
-import { unidad } from '../../tests/fixtures'
-import { listarUnidades } from '../api/units'
+import { modeloDesdeUnidades, unidad } from '../../tests/fixtures'
+import { obtenerModelo } from '../api/modelo'
 import Unidades from './unidades'
 
 // La capa de red se dobla entera: esta prueba solo ejercita el canal SSE.
@@ -12,12 +12,35 @@ vi.mock('../api/units', () => ({
   accionDeUnidad: vi.fn(),
 }))
 
+vi.mock('../api/modelo', () => ({
+  obtenerModelo: vi.fn(),
+}))
+
 vi.mock('../api/quadlets', () => ({
   crearQuadlet: vi.fn(),
   editarQuadlet: vi.fn(),
   borrarQuadlet: vi.fn(),
   obtenerQuadlet: vi.fn(),
 }))
+
+/**
+ * Doble de la carga inicial: las pruebas escriben unidades y aquí se
+ * convierten a la instantánea del modelo que la página consume ahora.
+ */
+const listarUnidades = {
+  mockResolvedValue(unidades: QuadletUnit[]) {
+    vi.mocked(obtenerModelo).mockResolvedValue(modeloDesdeUnidades(unidades))
+    return listarUnidades
+  },
+  mockResolvedValueOnce(unidades: QuadletUnit[]) {
+    vi.mocked(obtenerModelo).mockResolvedValueOnce(modeloDesdeUnidades(unidades))
+    return listarUnidades
+  },
+  mockRejectedValueOnce(error: unknown) {
+    vi.mocked(obtenerModelo).mockRejectedValueOnce(error)
+    return listarUnidades
+  },
+}
 
 function montar() {
   const cliente = new QueryClient({
@@ -42,7 +65,7 @@ beforeEach(() => {
 
 describe('panel en vivo', () => {
   it('refleja el cambio de estado de una quadlet sin acción del usuario', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([
+    listarUnidades.mockResolvedValue([
       unidad({ name: 'web.service', active_state: 'inactive', sub_state: 'dead' }),
     ])
 
@@ -52,17 +75,19 @@ describe('panel en vivo', () => {
 
     // Un cambio hecho fuera del panel llega como instantánea por el canal.
     act(() => {
-      EventSourceFalso.instancias[0]!.emitir('units', {
-        data: [unidad({ name: 'web.service', active_state: 'active', sub_state: 'running' })],
+      EventSourceFalso.instancias[0]!.emitir('model', {
+        data: modeloDesdeUnidades([
+          unidad({ name: 'web.service', active_state: 'active', sub_state: 'running' }),
+        ]),
       })
     })
 
     expect(await screen.findByText('En ejecución')).toBeInTheDocument()
-    expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 
   it('con un evento ilegible conserva el listado de la carga inicial', async () => {
-    vi.mocked(listarUnidades).mockResolvedValue([unidad({ name: 'web.service' })])
+    listarUnidades.mockResolvedValue([unidad({ name: 'web.service' })])
 
     montar()
 
@@ -71,10 +96,10 @@ describe('panel en vivo', () => {
     // Un evento que no cumple el contrato del canal no debe tumbar la vista: la
     // lista de la carga inicial se queda como está y no se repite la petición.
     act(() => {
-      EventSourceFalso.instancias[0]!.emitir('units', { inesperado: true })
+      EventSourceFalso.instancias[0]!.emitir('model', { inesperado: true })
     })
 
     expect(screen.getByText('web.service')).toBeInTheDocument()
-    expect(vi.mocked(listarUnidades)).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })
 })
