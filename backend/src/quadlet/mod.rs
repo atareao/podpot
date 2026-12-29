@@ -6,7 +6,7 @@
 //! pipeline seguro del editor; aquí viven la identidad
 //! ([`Quadlet::from_file_name`]), el descubrimiento, el parseo
 //! conservador del modelo y la lectura tipada de la definición
-//! ([`QuadletDraft::parse`]) para la ficha de inspección.
+//! ([`DefinicionLeida::parse`]) para la ficha de inspección.
 //!
 //! El tipo es un enumerado cerrado y no la extensión en crudo porque
 //! los que se gobiernan son cinco: `.pod`, `.kube` y `.artifact` se
@@ -22,7 +22,7 @@ pub mod store;
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thiserror::Error;
 
 use crate::systemd::{SystemdError, UnitName};
@@ -222,13 +222,14 @@ pub enum QuadletError {
 ///
 /// Es un struct con campos y no un cuerpo de fichero: la lectura
 /// publica solo las claves modeladas y el contenido entero vive en
-/// la API del editor. Los campos por tipo van todos en el mismo
+/// la API del editor. Es solo lectura: no se deserializa desde un
+/// cuerpo ni se escribe desde sus campos; crear y editar son texto
+/// entero por el pipeline seguro. Los campos por tipo van todos en el mismo
 /// struct porque la respuesta es un solo objeto JSON; los que no
 /// aplican a ese tipo quedan ausentes. Los opcionales ausentes **no**
 /// se serializan —ni `null` ni inventados—.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct QuadletDraft {
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct DefinicionLeida {
     /// El stem del fichero, sin la extensión.
     pub name: String,
     /// La extensión, sin el punto (`container`, `volume`, `network`, `image`, `build`).
@@ -271,23 +272,7 @@ pub struct QuadletDraft {
     pub file: Option<String>,
 }
 
-impl QuadletDraft {
-    /// El stem, ya sin la extensión aunque el nombre la traiga puesta.
-    fn stem(&self) -> &str {
-        let sufijo = format!(".{}", self.kind);
-        self.name.strip_suffix(&sufijo).unwrap_or(&self.name)
-    }
-
-    /// El nombre de fichero que se va a escribir: `<stem>.<ext>`.
-    pub fn file_name(&self) -> String {
-        format!("{}.{}", self.stem(), self.kind)
-    }
-
-    /// El tipo, leído de la extensión.
-    pub fn kind(&self) -> Result<QuadletKind, QuadletError> {
-        QuadletKind::from_extension(&self.kind)
-    }
-
+impl DefinicionLeida {
     /// Parsea el **contenido de un fichero** a los campos tipados de su
     /// tipo para la ficha de inspección.
     ///
@@ -302,8 +287,7 @@ impl QuadletDraft {
     /// Un campo que no esté en el fichero se queda con el valor por defecto:
     /// `None` para los opcionales y vacío para los vectores. La lectura
     /// **no** exige campos —un `.container` sin `Image=` se lee con
-    /// `image: None`—: quien lee informa
-    /// de lo que el fichero tiene, y es la escritura la que vuelve a exigirlos.
+    /// `image: None`—: quien lee informa de lo que el fichero tiene.
     ///
     /// No es falible: el contenido de un fichero que existe se lee tal cual, y las
     /// líneas que no encajan en el contrato se ignoran en vez de rechazar la
@@ -384,18 +368,6 @@ impl QuadletDraft {
         }
 
         draft
-    }
-
-    /// Resuelve el nombre de fichero y el de unidad generado.
-    pub fn quadlet(&self) -> Result<Quadlet, QuadletError> {
-        let kind = self.kind()?;
-        let stem = self.stem();
-
-        Ok(Quadlet {
-            file_name: self.file_name(),
-            unit_name: kind.unit_name(stem)?,
-            kind,
-        })
     }
 }
 
@@ -495,26 +467,15 @@ pub(crate) fn stem_valido(stem: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
 
-    use crate::systemd::UnitName;
+    use super::{DefinicionLeida, Quadlet, QuadletError, QuadletKind};
 
-    use super::{Quadlet, QuadletDraft, QuadletError, QuadletKind};
-
-    /// Un borrador con sólo el nombre y el tipo.
-    fn borrador(name: &str, kind: &str) -> QuadletDraft {
-        QuadletDraft {
+    /// Una definición leída con solo el nombre y el tipo.
+    fn definicion(name: &str, kind: &str) -> DefinicionLeida {
+        DefinicionLeida {
             name: name.to_owned(),
             kind: kind.to_owned(),
-            ..QuadletDraft::default()
-        }
-    }
-
-    /// Un contenedor con lo mínimo que exige su tipo.
-    fn contenedor(name: &str) -> QuadletDraft {
-        QuadletDraft {
-            image: Some("docker.io/library/nginx:latest".to_owned()),
-            ..borrador(name, "container")
+            ..DefinicionLeida::default()
         }
     }
 
@@ -662,36 +623,14 @@ mod tests {
         }
     }
 
-    /// Escenario «Contenido libre rechazado»: un campo `content` (o cualquier
-    /// otro que no esté declarado) no encaja en el contrato, así que la petición
-    /// se rechaza antes de llegar a tocar nada.
-    #[test]
-    fn el_contrato_no_admite_un_cuerpo_de_fichero_arbitrario() {
-        let cuerpo = json!({
-            "name": "web",
-            "kind": "container",
-            "content": "[Container]\nImage=lo-que-sea\n",
-        });
-
-        let error = serde_json::from_value::<QuadletDraft>(cuerpo)
-            .expect_err("un cuerpo de fichero libre no puede colarse en el contrato");
-
-        assert!(
-            error.to_string().contains("content"),
-            "el rechazo tiene que nombrar el campo que no encaja: {error}"
-        );
-    }
-
     /// Documenta el comportamiento actual de una colisión de stem entre tipos
     /// distintos: la unicidad es por `file_name` completo y no por stem, así que
     /// `web.container` y `web.volume` conviven —es el ajuste del spec a la
     /// decisión real de directorio canónico único—.
     #[test]
     fn dos_tipos_con_el_mismo_stem_conviven() {
-        let contenedor = contenedor("web").quadlet().expect("un contenedor válido");
-        let volumen = borrador("web", "volume")
-            .quadlet()
-            .expect("un volumen válido");
+        let contenedor = Quadlet::from_file_name("web.container").expect("un contenedor válido");
+        let volumen = Quadlet::from_file_name("web.volume").expect("un volumen válido");
 
         assert_eq!(contenedor.file_name, "web.container");
         assert_eq!(volumen.file_name, "web.volume");
@@ -699,47 +638,6 @@ mod tests {
             contenedor.unit_name, volumen.unit_name,
             "cada tipo genera su propia unidad"
         );
-    }
-
-    /// El borrador resuelve el fichero y la unidad que le toca.
-    #[test]
-    fn el_borrador_resuelve_fichero_y_unidad() {
-        let quadlet = contenedor("web").quadlet().expect("un contenedor válido");
-
-        assert_eq!(quadlet.file_name, "web.container");
-        assert_eq!(
-            quadlet.unit_name,
-            UnitName::parse("web.service").expect("es un nombre válido")
-        );
-        assert_eq!(quadlet.kind, QuadletKind::Container);
-    }
-
-    /// Un nombre que ya trae la extensión se recorta: no se acaba con
-    /// `web.container.container`.
-    #[test]
-    fn un_nombre_que_ya_trae_la_extension_no_la_duplica() {
-        let draft = QuadletDraft {
-            image: Some("nginx".to_owned()),
-            ..borrador("web.container", "container")
-        };
-
-        assert_eq!(draft.file_name(), "web.container");
-        assert_eq!(
-            draft.quadlet().expect("se resuelve").file_name,
-            "web.container"
-        );
-    }
-
-    /// Un recurso resuelve su nombre de unidad con su sufijo.
-    #[test]
-    fn un_recurso_resuelve_la_unidad_con_su_sufijo() {
-        let quadlet = borrador("web-data", "volume")
-            .quadlet()
-            .expect("un volumen válido");
-
-        assert_eq!(quadlet.file_name, "web-data.volume");
-        assert_eq!(quadlet.unit_name.as_str(), "web-data-volume.service");
-        assert_eq!(quadlet.kind, QuadletKind::Volume);
     }
 
     /// Escenario «Edición correcta» (identidad): el nombre de fichero
@@ -821,14 +719,14 @@ mod tests {
 
     /// Un contenedor con todos sus campos opcionales rellenos, para el ida y
     /// vuelta del parseo.
-    fn contenedor_completo(name: &str) -> QuadletDraft {
-        QuadletDraft {
+    fn contenedor_completo(name: &str) -> DefinicionLeida {
+        DefinicionLeida {
             image: Some("docker.io/library/nginx:latest".to_owned()),
             container_name: Some("web".to_owned()),
             publish_ports: vec!["8080:80".to_owned(), "8443:443".to_owned()],
             volumes: vec!["web-data:/data:Z".to_owned()],
             environments: vec!["TZ=Europe/Madrid".to_owned()],
-            ..borrador(name, "container")
+            ..definicion(name, "container")
         }
     }
 
@@ -845,35 +743,35 @@ mod tests {
             (
                 "web-data.volume",
                 "[Volume]\nVolumeName=web-data\n",
-                QuadletDraft {
+                DefinicionLeida {
                     volume_name: Some("web-data".to_owned()),
-                    ..borrador("web-data", "volume")
+                    ..definicion("web-data", "volume")
                 },
             ),
             (
                 "web-net.network",
                 "[Network]\nNetworkName=web-net\nSubnet=10.88.0.0/24\n",
-                QuadletDraft {
+                DefinicionLeida {
                     network_name: Some("web-net".to_owned()),
                     subnet: Some("10.88.0.0/24".to_owned()),
-                    ..borrador("web-net", "network")
+                    ..definicion("web-net", "network")
                 },
             ),
             (
                 "web.image",
                 "[Image]\nImage=docker.io/library/nginx:latest\n",
-                QuadletDraft {
+                DefinicionLeida {
                     image: Some("docker.io/library/nginx:latest".to_owned()),
-                    ..borrador("web", "image")
+                    ..definicion("web", "image")
                 },
             ),
             (
                 "web.build",
                 "[Build]\nImageTag=localhost/web:latest\nFile=Containerfile\n",
-                QuadletDraft {
+                DefinicionLeida {
                     image_tag: Some("localhost/web:latest".to_owned()),
                     file: Some("Containerfile".to_owned()),
-                    ..borrador("web", "build")
+                    ..definicion("web", "build")
                 },
             ),
         ];
@@ -882,7 +780,7 @@ mod tests {
             let quadlet = Quadlet::from_file_name(file_name).expect("es una quadlet válida");
 
             assert_eq!(
-                QuadletDraft::parse(&quadlet, contenido),
+                DefinicionLeida::parse(&quadlet, contenido),
                 esperado,
                 "el parseo de {file_name:?} no devolvió los campos esperados"
             );
@@ -896,9 +794,9 @@ mod tests {
     fn un_campo_ausente_queda_ausente() {
         let quadlet = Quadlet::from_file_name("web.container").expect("es una quadlet válida");
 
-        let leido = QuadletDraft::parse(&quadlet, "[Container]\n");
+        let leido = DefinicionLeida::parse(&quadlet, "[Container]\n");
 
-        assert_eq!(leido, borrador("web", "container"));
+        assert_eq!(leido, definicion("web", "container"));
         assert_eq!(
             leido.image, None,
             "un contenedor sin imagen leída no la inventa"
@@ -916,7 +814,7 @@ mod tests {
                          Volume=web-data:/data\nVolume=otra:/otra\n\
                          Environment=TZ=Europe/Madrid\nEnvironment=LANG=es_ES.UTF-8\n";
 
-        let leido = QuadletDraft::parse(&quadlet, contenido);
+        let leido = DefinicionLeida::parse(&quadlet, contenido);
 
         assert_eq!(leido.publish_ports, ["8080:80", "8443:443"]);
         assert_eq!(leido.volumes, ["web-data:/data", "otra:/otra"]);
@@ -942,7 +840,7 @@ Network=host\n\
 [Service]\n\
 ExecStart=/usr/bin/algo\n";
 
-        let leido = QuadletDraft::parse(&quadlet, contenido);
+        let leido = DefinicionLeida::parse(&quadlet, contenido);
 
         assert_eq!(
             leido.image.as_deref(),
@@ -956,7 +854,7 @@ ExecStart=/usr/bin/algo\n";
         let clave_en_otra_seccion = "[Volume]\nVolumeName=otra\n[Container]\nImage=nginx\n";
 
         assert_eq!(
-            QuadletDraft::parse(&quadlet, clave_en_otra_seccion).volume_name,
+            DefinicionLeida::parse(&quadlet, clave_en_otra_seccion).volume_name,
             None,
             "una clave de otro tipo no puede colarse en la lectura"
         );

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Comprobación de la línea base de publicación (fases 0 y 1).
+# Comprobación de la línea base de publicación (fases 0, 1 y 2).
 #
 # Falla si el escaparate público vuelve a ser falso o inseguro: licencia
 # ausente o sin titular, manifiestos sin MIT, versiones desalineadas, ejemplo
@@ -7,7 +7,10 @@
 # Quadlet degradado (sin OIDC, lista, hosts, secretos por archivo, keep-id o
 # identidad propia, o con un secreto en claro), o modelo anterior de vuelta
 # como vigente (agrupación por prefijo prometida, guía de migración a
-# etiquetas ausente o sin enlazar, módulos retirados reaparecidos).
+# etiquetas ausente o sin enlazar, módulos retirados reaparecidos) o
+# editor inseguro de vuelta como vigente (formulario provisional o
+# guarda canónica prometidos, guía del editor ausente o sin enlazar,
+# plan de la fase 2 sin archivar).
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -135,8 +138,43 @@ for retirado in \
     [ ! -e "${retirado}" ] || fail "ha reaparecido un módulo retirado en la fase 1: ${retirado}"
 done
 
+
+# Fase 2: el editor seguro es el estado y la vía tipada no vuelve como
+# vigente. Frases concretas de estado, no la palabra suelta: la historia
+# puede nombrar lo retirado sin prometerlo.
+if grep -qiE 'typed form provisional|provisional typed form' README.md; then
+    fail "README.md promete el formulario tipado provisional como vigente"
+fi
+if grep -qiE 'formulario tipado provisional|aviso provisional' README.es.md; then
+    fail "README.es.md promete el formulario tipado provisional como vigente"
+fi
+if grep -q 'unmodelled_content' README.md README.es.md AGENTS.md; then
+    fail "la guarda canónica unmodelled_content vuelve como estado en README o AGENTS"
+fi
+if [ ! -f docs/editor-seguro.md ]; then
+    fail "falta la guía del editor seguro"
+else
+    grep -q 'docs/editor-seguro\.md' README.md \
+        || fail "README.md no enlaza la guía del editor seguro"
+    grep -q 'docs/editor-seguro\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía del editor seguro"
+    grep -q 'Sin generador' docs/editor-seguro.md \
+        || fail "la guía del editor no dice qué pasa sin generador"
+fi
+if [ -e plans/PLAN-034.md ]; then
+    fail "plans/PLAN-034.md sigue sin archivar tras cerrar la fase 2"
+fi
+if [ ! -f plans/PLAN-034-ARCHIVED.md ]; then
+    fail "falta plans/PLAN-034-ARCHIVED.md con la fase 2 cerrada"
+else
+    grep -q 'plans/PLAN-034-ARCHIVED\.md' README.md \
+        || fail "README.md no enlaza el plan archivado de la fase 2"
+    grep -q 'plans/PLAN-034-ARCHIVED\.md' README.es.md \
+        || fail "README.es.md no enlaza el plan archivado de la fase 2"
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa y modelo de la fase 1 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1 y editor seguro de la fase 2 como estado."
