@@ -11,7 +11,7 @@ import { accionDeEntidad, accionDeTarjeta, obtenerModelo } from '../api/modelo'
 import { borrarQuadlet, editarQuadlet, obtenerQuadlet } from '../api/quadlets'
 import { irAReautenticar } from '../api/sesion'
 import { guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
-import type { QuadletAfectada, QuadletDetalle, UnidadDePrueba } from '../types/api'
+import type { QuadletAfectada, QuadletDetalle } from '../types/api'
 import Unidades from './unidades'
 
 // La capa de red se dobla entera: las pruebas de pantalla no hablan con la API.
