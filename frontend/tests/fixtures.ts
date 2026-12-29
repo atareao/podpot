@@ -60,6 +60,36 @@ export function sinPendiente(): CambioPendiente {
   return { status: 'none', affected_cards: [], affected_services: [] }
 }
 
+/**
+ * La marca de una tarjeta agrega la de sus servicios y la de los
+ * recursos que referencia, como hace el modelo real: pendiente gana
+ * a desconocido y las afectadas se unen sin repetir.
+ */
+function pendienteDeTarjeta(marcas: CambioPendiente[]): CambioPendiente {
+  const tarjetas = new Set<string>()
+  const servicios = new Set<string>()
+  let desconocido = false
+  for (const marca of marcas) {
+    if (marca.status === 'pending') {
+      marca.affected_cards.forEach((tarjeta) => tarjetas.add(tarjeta))
+      marca.affected_services.forEach((servicio) => servicios.add(servicio))
+    } else if (marca.status === 'unknown') {
+      desconocido = true
+    }
+  }
+  if (servicios.size > 0) {
+    return {
+      status: 'pending',
+      affected_cards: [...tarjetas].sort(),
+      affected_services: [...servicios].sort(),
+    }
+  }
+  if (desconocido) {
+    return { status: 'unknown', affected_cards: [], affected_services: [] }
+  }
+  return sinPendiente()
+}
+
 /** Un servicio del modelo con las tres verdades casando, salvo sobrescritura. */
 export function servicioDelModelo(
   campos: Partial<ServicioDelModelo> & { id: string },
@@ -201,8 +231,17 @@ export function modeloDelPanel(
       grupo.push(servicio)
       porId.set(servicio.card_id, grupo)
     }
-    cards = [...porId.entries()].map(([id, grupo]) =>
-      tarjetaDelModelo({
+    cards = [...porId.entries()].map(([id, grupo]) => {
+      const resourceIds = [
+        ...new Set(
+          grupo.flatMap((servicio) =>
+            servicio.references
+              .map((referencia) => referencia.target_id)
+              .filter((destino): destino is string => destino !== undefined),
+          ),
+        ),
+      ]
+      return tarjetaDelModelo({
         id,
         name: grupo[0]!.card_name,
         protected: grupo.some((servicio) => servicio.protected),
@@ -214,29 +253,19 @@ export function modeloDelPanel(
               ? 'all_stopped'
               : 'mixed',
         service_ids: grupo.map((servicio) => servicio.id),
-        resource_ids: [
-          ...new Set(
-            grupo.flatMap((servicio) =>
-              servicio.references
-                .map((referencia) => referencia.target_id)
-                .filter((destino): destino is string => destino !== undefined),
-            ),
-          ),
-        ],
+        resource_ids: resourceIds,
         shared_resource_ids: resources
-          .filter(
-            (recurso) =>
-              recurso.shared &&
-              grupo.some((servicio) =>
-                servicio.references.some(
-                  (referencia) => referencia.target_id === recurso.id,
-                ),
-              ),
-          )
+          .filter((recurso) => recurso.shared && resourceIds.includes(recurso.id))
           .map((recurso) => recurso.id),
+        pending_change: pendienteDeTarjeta([
+          ...grupo.map((servicio) => servicio.pending_change),
+          ...resources
+            .filter((recurso) => resourceIds.includes(recurso.id))
+            .map((recurso) => recurso.pending_change),
+        ]),
         discrepancies: grupo.flatMap((servicio) => servicio.discrepancies),
-      }),
-    )
+      })
+    })
   }
   return {
     generated_at: 0,

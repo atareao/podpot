@@ -87,6 +87,25 @@ function montarCrear(entrada: string) {
   )
 }
 
+/**
+ * Teclea contenido INI en el editor.
+ *
+ * `usuario.type` interpreta `[…]` como descriptor de tecla física, no
+ * como texto: teclear `[Container]` tal cual no escribe la sección y
+ * el guardado saldría sin ella. Los corchetes se teclean por su código
+ * de tecla para que el texto llegue entero, como al escribirlo a mano.
+ */
+async function teclear(
+  usuario: ReturnType<typeof userEvent.setup>,
+  area: HTMLElement,
+  texto: string,
+) {
+  const escapado = texto.replace(/[[\]]/g, (corchete) =>
+    corchete === '[' ? '[BracketLeft]' : '[BracketRight]',
+  )
+  await usuario.type(area, escapado)
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
   sessionStorage.clear()
@@ -114,7 +133,7 @@ describe('editor de texto', () => {
     expect(area).toHaveValue(CONTENIDO)
 
     await usuario.clear(area)
-    await usuario.type(area, '[Container]\nImage=docker.io/library/nginx:1.27\n')
+    await teclear(usuario, area, '[Container]\nImage=docker.io/library/nginx:1.27\n')
     await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
 
     await waitFor(() =>
@@ -139,7 +158,7 @@ describe('editor de texto', () => {
 
     const area = await screen.findByLabelText('Contenido de web.container')
     await usuario.clear(area)
-    await usuario.type(area, '[Container]\nImagee=mal\n')
+    await teclear(usuario, area, '[Container]\nImagee=mal\n')
     await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
 
     expect(
@@ -162,7 +181,7 @@ describe('editor de texto', () => {
 
     const area = await screen.findByLabelText('Contenido de web.container')
     await usuario.clear(area)
-    await usuario.type(area, '[Container]\nImage=mia\n')
+    await teclear(usuario, area, '[Container]\nImage=mia\n')
     await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
 
     expect(
@@ -217,7 +236,7 @@ describe('editor de texto', () => {
 
     const area = await screen.findByLabelText('Contenido de web.container')
     await usuario.clear(area)
-    await usuario.type(area, '[Container]\nImage=nueva\n')
+    await teclear(usuario, area, '[Container]\nImage=nueva\n')
     await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
 
     expect(
@@ -263,7 +282,7 @@ describe('editor de texto', () => {
 
     const area = await screen.findByLabelText('Contenido de web.container')
     await usuario.clear(area)
-    await usuario.type(area, '[Container]\nImage=nueva\n')
+    await teclear(usuario, area, '[Container]\nImage=nueva\n')
     await usuario.click(screen.getByRole('button', { name: 'Guardar' }))
 
     expect(

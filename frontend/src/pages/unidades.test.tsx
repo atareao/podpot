@@ -677,8 +677,13 @@ describe('editor y cambio pendiente desde el panel', () => {
         name: 'Aplicar cambio pendiente de la tarjeta atareao',
       }),
     )
-    // La confirmación lista solo el que corría y las tarjetas afectadas.
-    expect(await screen.findByText(/web\.container/)).toBeInTheDocument()
+    // La confirmación lista solo el que corría y las tarjetas afectadas:
+    // texto exacto, que una regex con el nombre casa con medio panel.
+    expect(
+      await screen.findByText(
+        'Se reiniciarán solo los servicios afectados que ya corrían: web.container. Tarjetas afectadas: atareao. Un servicio parado no se levanta por aplicar.',
+      ),
+    ).toBeInTheDocument()
     await usuario.click(screen.getByRole('button', { name: 'Sí, aplicar' }))
 
     await waitFor(() =>
@@ -686,7 +691,9 @@ describe('editor y cambio pendiente desde el panel', () => {
     )
     expect(vi.mocked(accionDeEntidad)).not.toHaveBeenCalledWith('api.container', 'restart')
     expect(
-      await screen.findByText(/cambio pendiente de la tarjeta atareao aplicado/i),
+      await screen.findByText(
+        'Cambio pendiente de la tarjeta atareao aplicado: web.container: bien.',
+      ),
     ).toBeInTheDocument()
   })
 
@@ -704,9 +711,12 @@ describe('editor y cambio pendiente desde el panel', () => {
 
     montar()
 
-    expect(
-      await screen.findByText('Cambio pendiente: desconocido'),
-    ).toBeInTheDocument()
+    // La marca se enseña en la tarjeta y en el servicio: se acota al
+    // servicio, que una consulta suelta casaría con las dos.
+    const servicio = await screen.findByRole('listitem', {
+      name: 'Servicio web.container',
+    })
+    expect(within(servicio).getByText('Cambio pendiente: desconocido')).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /aplicar cambio pendiente/i }),
     ).not.toBeInTheDocument()

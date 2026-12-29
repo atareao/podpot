@@ -123,7 +123,9 @@ describe('copias previas', () => {
     // La invalidación relee la lista: entra la copia de lo sustituido.
     const fecha = new Date(1767000000 * 1000).toLocaleString('es-ES')
     expect(await screen.findByText(`${fecha} · guardó bautista`)).toBeInTheDocument()
-    expect(alRestaurar).toHaveBeenCalledTimes(1)
+    // El aviso a la ficha sale tras invalidar la lista: puede llegar
+    // una vuelta después de que la lista nueva ya se vea.
+    await waitFor(() => expect(alRestaurar).toHaveBeenCalledTimes(1))
   })
 
   it('un conflicto al restaurar se dice y sobrevive a la recarga de la lista', async () => {

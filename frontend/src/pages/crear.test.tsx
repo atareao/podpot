@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -105,7 +105,16 @@ describe('página de creación', () => {
     const usuario = userEvent.setup()
     montar('/crear?camino=servicio&tarjeta=atareao')
 
-    await usuario.type(await screen.findByLabelText('Nombre del servicio'), 'api')
+    // La preseleccionada solo vale cuando el modelo la descubre: sin
+    // esperar a que cargue, el botón aún está desactivado y el clic
+    // se pierde.
+    expect(
+      await screen.findByRole('combobox', { name: 'Tarjeta existente' }),
+    ).toBeInTheDocument()
+    await usuario.type(screen.getByLabelText('Nombre del servicio'), 'api')
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Abrir en el editor' })).not.toBeDisabled(),
+    )
     await usuario.click(screen.getByRole('button', { name: 'Abrir en el editor' }))
 
     expect(
