@@ -12,12 +12,12 @@ Quadlets, tarjetas por etiqueta `podpot.stack`, recursos sin dueña, tres
 verdades con discrepancias visibles, OIDC obligatorio fuera de loopback y
 despliegue como contenedor con su propio Quadlet.
 
-**Estado: fase 0 cerrada y fase 1 en curso (PR 4 de 6).**
+**Estado: fase 0 cerrada y fase 1 en curso (PR 5 de 6).**
 Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
 archivada en `plans/PLAN-032-ARCHIVED.md`; la fase 1, en
 `plans/PLAN-033.md`, ya tiene descubrimiento, modelo de tres verdades,
-panel de tarjetas y acciones adaptadas al grafo. Quedan la página de
-creación con tres caminos y la retirada del modelo anterior. No presentes
+panel de tarjetas, acciones adaptadas al grafo y página de creación
+con tres caminos. Queda la retirada del modelo anterior. No presentes
 el objetivo como si ya existiera, ni el estado actual como si fuera el
 objetivo.
 
@@ -27,7 +27,7 @@ objetivo.
 |---|---|---|---|
 | Agrupación | Tarjetas por `Label=podpot.stack=<nombre>`, clave fija, y propia sin etiqueta; el prefijo y `groups.toml` solo quedan en la API vieja hasta el PR 6 | Igual | Hecho en fase 1 PR 3; retirada en PR 6 |
 | Descubrimiento | Raíz de `~/.config/containers/systemd`, sin recursión ni drop-ins; accionar y logs solo sobre lo descubierto en la raíz | Igual | Hecho en fase 1 PR 1 y 4 |
-| Tipos | `.pod` creable, `.kube` listable | `.container`, `.volume`, `.network`, `.image`, `.build` | Fase 1 |
+| Tipos | Cinco tipos gobernados creables y editables en campos mínimos; `.pod`, `.kube` y `.artifact` no soportados | Igual | Hecho en fase 1 PR 5 |
 | Recursos | Ficha propia sin dueña, referencias desde tarjetas, compartido con quién; la tarjeta solo acciona sus `.container` | Igual | Hecho en fase 1 PR 2-4 |
 | Editor | Formulario tipado con guarda canónica desde el PR 6: editar un fichero que difiere del render de los campos modelados se bloquea (`unmodelled_content`) sin tocarlo | Editor seguro con validación del generador, conflicto y copia previa | Editor en fase 2 |
 | Logs | API de Podman | journald por unidad más salida de acciones | Fase 3 |

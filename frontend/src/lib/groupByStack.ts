@@ -11,7 +11,13 @@ export interface GrupoDeStack {
  * reconocida por el panel) también se considera auxiliar: la tabla sigue siendo
  * operable con unidades que el backend no sabe clasificar.
  */
-const AUXILIARES: ReadonlySet<TipoDeQuadlet | null> = new Set(['volume', 'network', null])
+const AUXILIARES: ReadonlySet<TipoDeQuadlet | null> = new Set([
+  'volume',
+  'network',
+  'image',
+  'build',
+  null,
+])
 
 /** Comparación determinista, sin depender del locale del navegador. */
 function compararTextos(a: string, b: string): number {

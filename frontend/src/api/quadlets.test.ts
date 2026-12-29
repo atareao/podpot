@@ -39,6 +39,57 @@ describe('api de creación de quadlets', () => {
     })
   })
 
+  it('crearQuadlet manda la etiqueta de tarjeta en el cuerpo plano, sin anidar', async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      respuesta({
+        data: { file_name: 'api.container', unit_name: 'api.service', kind: 'container' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetch)
+
+    await crearQuadlet({
+      name: 'api',
+      kind: 'container',
+      image: 'docker.io/library/nginx:latest',
+      stack: 'atareao',
+      networks: ['web.network'],
+    })
+
+    const [, init] = fetch.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).toEqual({
+      name: 'api',
+      kind: 'container',
+      image: 'docker.io/library/nginx:latest',
+      stack: 'atareao',
+      networks: ['web.network'],
+    })
+  })
+
+  it('crearQuadlet manda image_tag y file al crear una .build', async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      respuesta({
+        data: { file_name: 'app.build', unit_name: 'app-build.service', kind: 'build' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetch)
+
+    const creada = await crearQuadlet({
+      name: 'app',
+      kind: 'build',
+      image_tag: 'localhost/app:latest',
+      file: 'Containerfile',
+    })
+
+    expect(creada.unit_name).toBe('app-build.service')
+    const [, init] = fetch.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).toEqual({
+      name: 'app',
+      kind: 'build',
+      image_tag: 'localhost/app:latest',
+      file: 'Containerfile',
+    })
+  })
+
   it('un 409 de colisión se traduce en ErrorDeApi con su código y mensaje', async () => {
     const fetch = vi.fn().mockResolvedValue(
       respuesta({ error: { code: 'duplicate', message: 'ya existe una quadlet «web»' } }, 409),

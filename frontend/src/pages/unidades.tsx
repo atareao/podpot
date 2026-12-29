@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Alert, App, Button, Card, Space, Spin, Typography } from 'antd'
 import { PanelDelModelo } from '../components/PanelDelModelo/PanelDelModelo'
 import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPanel'
@@ -9,7 +10,6 @@ import { FormularioDeCreacion } from '../components/FormularioDeCreacion/Formula
 import type { ValoresDeFormulario } from '../components/FormularioDeCreacion/FormularioDeCreacion'
 import {
   useBorrarQuadlet,
-  useCrearQuadlet,
   useDetalleDeQuadlet,
   useEditarQuadlet,
   useVerificarQuadlet,
@@ -44,7 +44,13 @@ type TipoDeAviso = 'success' | 'error'
 
 /** Valores de arranque del formulario: los que expone, tal cual se leyeron. */
 function valoresDeEdicion(definicion: QuadletDetalle): Partial<ValoresDeFormulario> {
-  return { kind: definicion.kind, name: definicion.name, image: definicion.image }
+  return {
+    kind: definicion.kind,
+    name: definicion.name,
+    image: definicion.image,
+    image_tag: definicion.image_tag,
+    file: definicion.file,
+  }
 }
 
 /**
@@ -68,22 +74,31 @@ function completarConDefinicion(
     volume_name: definicion.volume_name,
     network_name: definicion.network_name,
     subnet: definicion.subnet,
-    pod_name: definicion.pod_name,
+    // La etiqueta y las referencias por archivo se conservan: la etiqueta
+    // la enseña el formulario ya puesta y manda en la petición; las redes
+    // no se exponen y vuelven tal cual se leyeron.
+    stack: definicion.stack,
+    networks: definicion.networks,
+    image_tag: definicion.image_tag,
+    file: definicion.file,
     ...peticion,
   }
 }
 
 /**
  * Pantalla principal: tarjetas, recursos y externos del modelo de tres
- * verdades, sus acciones individuales y el formulario de creación —que se reutiliza, precargado, para editar—.
+ * verdades y sus acciones individuales. Crear vive en su propia página
+ * (`/crear`, con atajos desde cada tarjeta y desde recursos); aquí ya no
+ * hay formulario siempre visible. El formulario tipado solo aparece para
+ * editar, precargado con la definición leída.
  *
  * Una acción avisa por `notification` con su desenlace y deja que la mutación
  * refresque el listado (el estado lo manda systemd). Mientras corre, los
  * botones de esa unidad se deshabilitan para no encadenar acciones.
  *
- * La creación sigue el mismo patrón: al crear con éxito la mutación invalida el
- * listado —la quadlet solo aparece cuando systemd la conoce—; al fallar se
- * muestra el `error.message` de la API (colisión incluida) y **no** se refresca.
+ * La vuelta de la página de creación llega con `?creada=<fichero>`: se
+ * avisa y la búsqueda del panel arranca precargada con ese fichero, para
+ * enseñar lo creado desde el modelo refrescado sin inventar estado.
  *
  * La edición lee primero la definición (`GET`), precarga el formulario con ese
  * tipo y esos campos y guarda con `PATCH` sobre el **nombre de fichero** que
@@ -128,11 +143,16 @@ export default function Unidades() {
   // del modelo.
   const trabajosEnCurso = useTrabajosEnVivo()
   const accion = useAccionDelModelo()
-  const creacion = useCrearQuadlet()
   const edicion = useEditarQuadlet()
   const verificacion = useVerificarQuadlet()
   const borrado = useBorrarQuadlet()
   const [enEdicion, setEnEdicion] = useState<QuadletUnit | null>(null)
+  // Fichero recién creado en `/crear`: precarga la búsqueda del panel una
+  // sola vez, al montar. La URL se limpia en el efecto de vuelta y la
+  // búsqueda queda en manos del usuario.
+  const [busquedaInicial] = useState(
+    () => new URLSearchParams(window.location.search).get('creada') ?? '',
+  )
   // Borrador restaurado tras reautenticarse editando: manda sobre los
   // valores leídos al precargar el formulario de esa misma Quadlet.
   const [borrador, setBorrador] = useState<{
@@ -185,8 +205,13 @@ export default function Unidades() {
     if (modelo.data === undefined) return
     const parametros = new URLSearchParams(window.location.search)
     const editar = parametros.get('editar')
-    if (editar === null && parametros.get('reautenticado') === null) return
+    const creada = parametros.get('creada')
+    if (editar === null && creada === null && parametros.get('reautenticado') === null) return
     window.history.replaceState(null, '', window.location.pathname)
+    if (creada !== null) {
+      avisar('success', `Quadlet «${creada}» creada. No se ha arrancado nada.`)
+      return
+    }
     const reabreEdicion =
       editar !== null &&
       unidades.some((candidata) => candidata.file_name === editar)
@@ -290,17 +315,6 @@ export default function Unidades() {
     }
   }
 
-  const alCrear = async (peticion: PeticionDeCreacion): Promise<boolean> => {
-    try {
-      const creada = await creacion.mutateAsync(peticion)
-      avisar('success', `Quadlet «${creada.file_name}» creada.`)
-      return true
-    } catch (error) {
-      avisar('error', mensajeDeError(error))
-      return false
-    }
-  }
-
   /** Entra en edición: el fichero a leer es la identidad publicada por la API. */
   const alEditar = (unidad: QuadletUnit) => {
     setEnEdicion(unidad)
@@ -370,9 +384,14 @@ export default function Unidades() {
 
   return (
     <section className="podpot-pagina" aria-labelledby="titulo-de-la-pantalla">
-      <Typography.Title id="titulo-de-la-pantalla" level={1} style={{ marginTop: 0 }}>
-        Quadlets
-      </Typography.Title>
+      <div className="podpot-cabecera-de-pagina">
+        <Typography.Title id="titulo-de-la-pantalla" level={1} style={{ marginTop: 0 }}>
+          Quadlets
+        </Typography.Title>
+        <Link to="/crear" className="podpot-enlace-boton">
+          Crear quadlet
+        </Link>
+      </div>
 
       <div className="podpot-resumen">
         <MetricasDelPanel unidades={serviciosComoUnidades} />
@@ -393,11 +412,7 @@ export default function Unidades() {
         />
       )}
 
-      {enEdicion === null ? (
-        <Card title="Nueva quadlet" size="small" style={{ marginBottom: 16 }}>
-          <FormularioDeCreacion onCrear={alCrear} creando={creacion.isPending} />
-        </Card>
-      ) : (
+      {enEdicion !== null && (
         <Card
           title={`Editar quadlet «${identidadDe(enEdicion)}»`}
           size="small"
@@ -414,8 +429,15 @@ export default function Unidades() {
                       kind: borrador.valores.kind,
                       name: borrador.valores.name,
                       image: borrador.valores.image,
+                      image_tag: borrador.valores.image_tag,
+                      file: borrador.valores.file,
                     }
                   : valoresDeEdicion(lectura.data)
+              }
+              stack={
+                borrador !== null && borrador.file_name === enEdicion.file_name
+                  ? borrador.valores.stack
+                  : lectura.data.stack
               }
               etiquetaDeEnvio="Guardar"
               identidadFija
@@ -456,6 +478,7 @@ export default function Unidades() {
       )}
 
       <PanelDelModelo
+        busquedaInicial={busquedaInicial}
         modelo={modelo.data}
         cargando={modelo.isPending}
         enCurso={enCurso}

@@ -164,8 +164,8 @@ mod tests {
     }
 
     #[test]
-    fn pod_es_principal_y_no_recorta_su_sufijo_de_unidad() {
-        let stack = stack_name(Some("foo.pod"), Some(QuadletKind::Pod), "foo-pod.service");
+    fn pod_no_gobernado_deriva_del_nombre() {
+        let stack = stack_name(Some("foo.pod"), None, "foo-pod.service");
 
         assert_eq!(stack, "foo");
     }

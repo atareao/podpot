@@ -52,13 +52,14 @@ describe('groupByStack', () => {
       u('z-volume.service', 'foo', 'volume'),
       u('a-network.service', 'foo', 'network'),
       u('z.service', 'foo'),
-      u('a.service', 'foo', 'pod'),
+      u('a.service', 'foo', 'image'),
     ]
 
+    // La .image es auxiliar como volumen y red: principales primero.
     expect(groupByStack(unidades)[0]?.unidades.map((unidad) => unidad.name)).toEqual([
-      'a.service',
       'z.service',
       'a-network.service',
+      'a.service',
       'z-volume.service',
     ])
   })

@@ -2,7 +2,8 @@
  * Contrato que fijan estos tests para GREEN:
  * - `ModalDeDetalles({ abierto, unidad, detalle, cargando?, error?, onCerrar })`.
  * - Solo se muestran campos reales de `GET /api/v1/quadlets/{name}`: imagen,
- *   `container_name`, puertos, volúmenes, entornos, red/subred y pod.
+ *   `container_name`, puertos, volúmenes, entornos, red/subred, tarjeta
+ *   (`stack`), redes referenciadas y campos de `.build`.
  * - Con `error`, el modal sigue siendo cerrable y el panel de detrás sigue vivo.
  */
 
@@ -22,7 +23,8 @@ const detalle: QuadletDetalle = {
   environments: ['MODO=produccion'],
   network_name: 'web-red',
   subnet: '10.8.0.0/24',
-  pod_name: 'web-pod',
+  stack: 'atareao',
+  networks: ['web.network'],
 }
 
 function montar(conError = false) {
@@ -56,14 +58,36 @@ describe('ModalDeDetalles', () => {
       'MODO=produccion',
       'web-red',
       '10.8.0.0/24',
-      'web-pod',
+      'atareao',
+      'web.network',
     ]) {
       expect(within(dialog).getByText(valor)).toBeInTheDocument()
     }
 
     expect(within(dialog).getByText(/imagen/i)).toBeInTheDocument()
     expect(within(dialog).getByText(/red/i)).toBeInTheDocument()
-    expect(within(dialog).getByText(/pod/i)).toBeInTheDocument()
+    expect(within(dialog).getByText(/tarjeta/i)).toBeInTheDocument()
+  })
+
+  it('muestra los campos mínimos de una .build', () => {
+    render(
+      <ModalDeDetalles
+        abierto
+        unidad={unidad({ name: 'app-build.service', file_name: 'app.build', kind: 'build' })}
+        detalle={{
+          name: 'app',
+          kind: 'build',
+          image_tag: 'localhost/app:2',
+          file: 'Containerfile.web',
+        }}
+        error={null}
+        onCerrar={vi.fn()}
+      />,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('localhost/app:2')).toBeInTheDocument()
+    expect(within(dialog).getByText('Containerfile.web')).toBeInTheDocument()
   })
 
   it('usa el token de texto secundario con fallback accesible en las etiquetas de campo', () => {
