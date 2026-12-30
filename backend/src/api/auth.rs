@@ -316,6 +316,7 @@ pub async fn callback(
             sub = %identidad.sub,
             "entrada denegada: la identidad no está en la lista permitida"
         );
+        crate::acciones::registrar(&identidad.sub, "login", "sesion", "denied");
 
         return redireccion_302(DESTINO_DENEGADO);
     }
@@ -358,6 +359,17 @@ pub async fn callback(
         Ok(cookie) => cookie,
         Err(error) => return error.into_response(),
     };
+
+    // El inicio —o la reautenticación, que no es un inicio
+    // nuevo— queda en el registro de acciones con su actor.
+    // Solo cuando la cookie ya nació: un fallo al emitirla no
+    // es un inicio que contar.
+    crate::acciones::registrar(
+        &identidad.sub,
+        if pendiente.reauth { "reauth" } else { "login" },
+        "sesion",
+        "ok",
+    );
 
     redireccion_302_con_cookie(cookie, &pendiente.destino)
 }
@@ -455,12 +467,18 @@ pub async fn logout(
     if let Some(auth) = state.auth.as_ref()
         && let Some(cookie) = jar.get(SESSION_COOKIE_NAME)
         && let Ok(claims) = session::verify(&auth.secret, cookie.value())
-        && let Some(jti) = claims.jti.as_deref()
     {
-        auth.cerrar_sesion_por_logout(jti).await;
-        // El refresh_token también se descarta: tras el logout no queda nada
-        // que renovar aunque una petición en vuelo lo intentara.
-        auth.borrar_refresh_token(jti).await;
+        // Solo un cierre con sesión real se registra: sin
+        // cookie o con una inválida no hubo sesión que cerrar
+        // y la ruta es pública, así que registrar cada llamada
+        // anónima llenaría el registro de ruido fabricable.
+        crate::acciones::registrar(&claims.sub, "logout", "sesion", "ok");
+        if let Some(jti) = claims.jti.as_deref() {
+            auth.cerrar_sesion_por_logout(jti).await;
+            // El refresh_token también se descarta: tras el logout no queda nada
+            // que renovar aunque una petición en vuelo lo intentara.
+            auth.borrar_refresh_token(jti).await;
+        }
     }
 
     // La `Set-Cookie` de borrado viaja por el propio frasco de la petición: es lo
@@ -1075,6 +1093,87 @@ mod tests {
             "la denegación no revela la lista: {location}"
         );
         assert!(header_texto(&respuesta, header::SET_COOKIE).is_none());
+    }
+
+    /// Escenario «Inicio y cierre registrados» y «Denegación
+    /// por lista registrada»: la ventana de acciones recoge el
+    /// inicio, el cierre con sesión real y la denegación, con
+    /// su actor y sin email ni grupos. El cierre sin cookie no
+    /// registra nada.
+    #[tokio::test]
+    async fn sesion_y_denegacion_quedan_registradas() {
+        let proveedor = ProveedorFalso::servir().await;
+        let entorno = entorno_oidc_con_emisor(&proveedor.issuer).await;
+
+        // Inicio correcto.
+        let respuesta = callback_con(&entorno, &proveedor, |proveedor, nonce| {
+            proveedor.firmar(&IdToken::valido(&proveedor.issuer, OIDC_CLIENT_ID, nonce))
+        })
+        .await;
+        assert_eq!(respuesta.status(), StatusCode::FOUND);
+        assert!(
+            crate::acciones::ventana().iter().any(|entrada| {
+                entrada.action == "login"
+                    && entrada.result == "ok"
+                    && entrada.actor == crate::test_support::SUB
+                    && entrada.target == "sesion"
+            }),
+            "el inicio queda registrado"
+        );
+
+        // Denegación por lista con un sub distinguible.
+        let respuesta = callback_con(&entorno, &proveedor, |proveedor, nonce| {
+            token_con(proveedor, nonce, |claims| {
+                claims.sub = "sub-denegado-distinguible".to_owned();
+            })
+        })
+        .await;
+        assert_eq!(
+            header_texto(&respuesta, header::LOCATION).as_deref(),
+            Some("/?acceso=denegado")
+        );
+        assert!(
+            crate::acciones::ventana().iter().any(|entrada| {
+                entrada.action == "login"
+                    && entrada.result == "denied"
+                    && entrada.actor == "sub-denegado-distinguible"
+            }),
+            "la denegación queda registrada con su actor"
+        );
+
+        // Cierre con sesión real de un sub distinguible.
+        let mut identidad = identidad_de_prueba();
+        identidad.sub = "sub-que-cierra-distinguible".to_owned();
+        let respuesta = peticion_con_cookie_cruda(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/auth/logout",
+            &cookie_de_sesion_con_identidad(identidad),
+        )
+        .await;
+        assert_eq!(respuesta.status(), StatusCode::OK);
+        assert!(
+            crate::acciones::ventana().iter().any(|entrada| {
+                entrada.action == "logout"
+                    && entrada.result == "ok"
+                    && entrada.actor == "sub-que-cierra-distinguible"
+            }),
+            "el cierre queda registrado"
+        );
+
+        // Cierre sin cookie: acuse idempotente y ninguna
+        // entrada nueva de cierre anónimo.
+        let antes = crate::acciones::ventana()
+            .iter()
+            .filter(|entrada| entrada.action == "logout" && entrada.actor == "sin-sesion")
+            .count();
+        let (status, _) = peticion(&entorno.app(), Method::POST, "/api/v1/auth/logout").await;
+        assert_eq!(status, StatusCode::OK);
+        let despues = crate::acciones::ventana()
+            .iter()
+            .filter(|entrada| entrada.action == "logout" && entrada.actor == "sin-sesion")
+            .count();
+        assert_eq!(antes, despues, "el cierre anónimo no se registra");
     }
 
     /// Claim `groups` malformado: el ID token se rechaza, no se interpreta.

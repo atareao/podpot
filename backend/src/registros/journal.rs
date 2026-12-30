@@ -23,7 +23,9 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use super::{EventoDeLector, FuenteJournal, LineaCruda, UnidadDeTarjeta, recortar};
+use super::{
+    EstadoDeJournal, EventoDeLector, FuenteJournal, LineaCruda, UnidadDeTarjeta, recortar,
+};
 
 /// El mayor JSON de una entrada que se lee entero. Una entrada mayor
 /// se descarta hasta el salto y se enseña como línea recortada: el
@@ -33,6 +35,16 @@ const TOPE_DE_ENTRADA: usize = 256 * 1024;
 /// Lo que se guarda de la salida de error del lector, para el
 /// registro del servidor. Nunca viaja al cliente tal cual.
 const TOPE_DE_ERROR: usize = 8 * 1024;
+
+/// Lo que se lee de la cola de una unidad: escaneo acotado en
+/// bytes además de en líneas, porque una entrada puede ser
+/// desmesurada aunque el número de líneas no lo sea.
+const TOPE_DE_COLA: usize = 16 * 1024 * 1024;
+
+/// El plazo de leer una cola: es una lectura puntual para el
+/// panel, no un lector en vivo; si el journal no contesta en
+/// esto, se dice degradado y se enseña la ventana en memoria.
+const PLAZO_DE_COLA: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// La fuente real: binario y directorios de la configuración.
 #[derive(Debug, Clone)]
@@ -135,6 +147,102 @@ impl FuenteJournal for Journalctl {
             leer(hijo, salida, errores, emisor, montaje).await;
         });
         receptor
+    }
+
+    async fn cola_de_unidad(
+        &self,
+        unidad: &str,
+        lineas: usize,
+    ) -> Result<Vec<LineaCruda>, EstadoDeJournal> {
+        let existentes = self.existentes();
+        if existentes.is_empty() {
+            return Err(EstadoDeJournal::degradado(
+                "no se encontró ningún directorio de journal: el journal del \
+                 anfitrión no está montado en el contenedor",
+                Some(self.montaje_que_falta()),
+            ));
+        }
+
+        let mut comando = Command::new(&self.binario);
+        comando
+            .arg("--output=json")
+            .arg(format!("--lines={lineas}"))
+            .arg("--no-pager")
+            .arg(format!("--user-unit={unidad}"));
+        for dir in &existentes {
+            comando.arg(format!("--directory={}", dir.display()));
+        }
+        comando
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+
+        let mut hijo = match comando.spawn() {
+            Ok(hijo) => hijo,
+            Err(error) => {
+                tracing::warn!(error = %error, "no se pudo lanzar la lectura del journal propio");
+                return Err(EstadoDeJournal::degradado(
+                    "no se pudo lanzar journalctl: falta la herramienta de \
+                     journal en la imagen o la ruta configurada no existe",
+                    None,
+                ));
+            }
+        };
+
+        let salida = hijo.stdout.take().expect("stdout entubado");
+        let errores = hijo.stderr.take().expect("stderr entubado");
+        // La salida de error se drena acotada como en el lector
+        // en vivo: va al registro, nunca al cliente tal cual.
+        let drenaje = tokio::spawn(async move {
+            let mut lector = BufReader::new(errores).take(TOPE_DE_ERROR as u64);
+            let mut texto = String::new();
+            let _ = lector.read_to_string(&mut texto).await;
+            texto
+        });
+
+        let lectura = async {
+            let mut lector = BufReader::new(salida).take(TOPE_DE_COLA as u64);
+            let mut crudo = Vec::new();
+            lector.read_to_end(&mut crudo).await?;
+            let estado = hijo.wait().await?;
+            Ok::<_, std::io::Error>((crudo, estado))
+        };
+        let (crudo, estado) = match tokio::time::timeout(PLAZO_DE_COLA, lectura).await {
+            Ok(Ok(par)) => par,
+            Ok(Err(error)) => {
+                tracing::warn!(error = %error, "falló la lectura del journal propio");
+                return Err(EstadoDeJournal::degradado(
+                    "journalctl no pudo leer el journal montado: puede faltar el \
+                     montaje o el permiso de lectura sobre él",
+                    Some(self.montaje_que_falta()),
+                ));
+            }
+            Err(_) => {
+                tracing::warn!("la lectura del journal propio venció su plazo");
+                return Err(EstadoDeJournal::degradado(
+                    "journalctl no contestó a tiempo leyendo el journal montado",
+                    Some(self.montaje_que_falta()),
+                ));
+            }
+        };
+        let error_texto = drenaje.await.unwrap_or_default();
+        if !error_texto.trim().is_empty() {
+            tracing::warn!(salida = %error_texto.trim(), "journalctl escribió en su salida de error");
+        }
+        if !estado.success() {
+            return Err(EstadoDeJournal::degradado(
+                "journalctl no pudo leer el journal montado: puede faltar el \
+                 montaje o el permiso de lectura sobre él",
+                Some(self.montaje_que_falta()),
+            ));
+        }
+
+        Ok(String::from_utf8_lossy(&crudo)
+            .lines()
+            .filter(|linea| linea.len() <= TOPE_DE_ENTRADA)
+            .filter_map(|linea| analizar(linea.trim()))
+            .collect())
     }
 }
 

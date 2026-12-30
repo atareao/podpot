@@ -218,6 +218,16 @@ pub trait FuenteJournal: Send + Sync {
         cola: usize,
         cursor: Option<&str>,
     ) -> mpsc::Receiver<EventoDeLector>;
+
+    /// Lee la cola de una unidad sin seguirla, en orden
+    /// cronológico: es la lectura del journal propio para
+    /// últimas acciones. Sin journal alcanzable contesta el
+    /// degradado con motivo y montaje, como el flujo.
+    async fn cola_de_unidad(
+        &self,
+        unidad: &str,
+        lineas: usize,
+    ) -> Result<Vec<LineaCruda>, EstadoDeJournal>;
 }
 
 /// Recorta un texto al tope de línea enseñando el recorte.
@@ -430,6 +440,17 @@ impl HubDeRegistros {
         if nuevo {
             self.supervisar(&hub);
         }
+    }
+
+    /// Lee la cola de una unidad por la misma fuente que los
+    /// flujos: el journal propio para últimas acciones, sin un
+    /// segundo puerto ni una segunda configuración.
+    pub async fn cola_de_unidad(
+        &self,
+        unidad: &str,
+        lineas: usize,
+    ) -> Result<Vec<LineaCruda>, EstadoDeJournal> {
+        self.fuente.cola_de_unidad(unidad, lineas).await
     }
 
     fn supervisar(self: &Arc<Self>, hub: &Arc<TarjetaHub>) {

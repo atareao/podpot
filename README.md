@@ -99,8 +99,19 @@ What podpot is today:
   credential. The `.image` record downloads through the same
   path without restarting anything. See
   [`docs/update-manual.md`](docs/update-manual.md) (Spanish).
+  Every action —start, stop, restart, Down, Build, Update,
+  create, edit, restore, move, rename, delete, cancel, sign
+  in, sign out and allowlist denials— is recorded in podpot's
+  own journal with actor, action, target and result, never
+  edited content or secrets, and the panel shows the last 100
+  read back from that journal; without the journal reachable
+  it shows only since startup and says so with the missing
+  mount. See
+  [`docs/ultimas-acciones.md`](docs/ultimas-acciones.md)
+  (Spanish).
 
-What podpot is **not** yet, each with its phase: usage graphs,
+What podpot is **not** yet, each with its phase: the failure
+webhook (phase 3, last PR), usage graphs,
 terminal and reference-safe cleanup —externals have no exit until
 then— (phase 4), governed native auto-update and settings
 (`AutoUpdate=` is shown, not governed) (phase 5), and the full

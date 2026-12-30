@@ -13,4 +13,6 @@ export const claves = {
   salud: ['salud'] as const,
   /** `GET /auth/session` — la identidad de la sesión actual. */
   sesion: ['sesion'] as const,
+  /** `GET /actions` — las últimas acciones con su fuente. */
+  acciones: ['acciones'] as const,
 }
