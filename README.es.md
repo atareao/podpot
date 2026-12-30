@@ -138,9 +138,16 @@ xterm.js cargado solo al abrir el diálogo y diagnóstico
 legible cuando una apertura se rechaza. Ver
 [`docs/terminal-backend.md`](docs/terminal-backend.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase: la
-limpieza protegida por referencias —los externos no tienen
-salida hasta entonces— (fase 4), auto-update nativo gobernado y ajustes
+La limpieza protegida ya está: solo huérfanos reales por
+categoría con lista exacta, espacio estimado o
+desconocido, volúmenes con nombre escrito, reautenticación
+y parcial por elemento sin forzar; lo referenciado por un
+Quadlet queda fuera corra o no corra y los externos salen
+solo por esta página. Ver
+[`docs/limpieza-protegida.md`](docs/limpieza-protegida.md).
+
+Lo que podpot **todavía no es**, cada cosa con su fase:
+auto-update nativo gobernado y ajustes
 —`AutoUpdate=` se enseña, no se gobierna; la URL del webhook
 se muda a ajustes ahí— (fase 5), y el despliegue especificado
 completo con el HOME entero montado e interfaz bilingüe

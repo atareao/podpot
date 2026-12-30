@@ -16,6 +16,7 @@ import Crear from './pages/crear'
  * carga del panel y solo baja al abrirlo, como el terminal de dockrs.
  */
 const Editor = lazy(() => import('./pages/editor'))
+const Limpieza = lazy(() => import('./pages/limpieza'))
 
 /**
  * Las rutas del panel, tras una cabecera fija con la marca, el usuario y el
@@ -112,6 +113,16 @@ export default function App() {
                 <SoloConSesion>
                   <Suspense fallback={<Spin tip="Cargando el editor…" />}>
                     <Editor modo="crear" />
+                  </Suspense>
+                </SoloConSesion>
+              }
+            />
+            <Route
+              path="/limpieza"
+              element={
+                <SoloConSesion>
+                  <Suspense fallback={<Spin tip="Cargando la limpieza…" />}>
+                    <Limpieza />
                   </Suspense>
                 </SoloConSesion>
               }

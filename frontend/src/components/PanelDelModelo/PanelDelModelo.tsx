@@ -1884,8 +1884,9 @@ export function PanelDelModelo({
               <Typography.Title level={2}>Externos</Typography.Title>
               <Typography.Paragraph type="secondary">
                 Objetos de Podman sin Quadlet, en solo lectura y con su consumo
-                cuando es un contenedor. Su única salida será la página de
-                limpieza de la fase 4.
+                cuando es un contenedor. Su única salida es la{' '}
+                <Link to="/limpieza">limpieza protegida</Link>, con listas
+                exactas y confirmaciones.
               </Typography.Paragraph>
               <div role="list" aria-label="Externos sin Quadlet" className="podpot-grupo__tarjetas">
                 {filtrado.externos.map((externo) => (

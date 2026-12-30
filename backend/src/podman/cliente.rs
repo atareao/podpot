@@ -295,6 +295,7 @@ impl BorradorPodman for PodmanBorrado {
         nombre_o_id: &str,
     ) -> Result<ObjetoBorrado, PodmanError> {
         let coleccion = match clase {
+            ClaseObjeto::Contenedor => "containers",
             ClaseObjeto::Volumen => "volumes",
             ClaseObjeto::Red => "networks",
             ClaseObjeto::Imagen => "images",
@@ -856,7 +857,8 @@ async fn publicar_linea_de_descarga(
 ///
 /// Todo con defecto: la API compat y la nativa no coinciden en cada
 /// campo entre versiones, y un campo ausente no debe tumbar la capa
-/// entera si el resto se puede leer.
+/// entera si el resto se puede leer. Para la limpieza, un campo de
+/// uso ausente no es uso vacío: es uso desconocido y bloquea dicho.
 #[derive(Debug, Default, Deserialize)]
 struct ContenedorListado {
     /// Identificador.
@@ -877,6 +879,23 @@ struct ContenedorListado {
     /// Etiquetas.
     #[serde(rename = "Labels", default)]
     etiquetas: Option<BTreeMap<String, String>>,
+    /// Fecha de creación: segundos o texto según la API.
+    #[serde(rename = "Created", default)]
+    creado: Option<serde_json::Value>,
+    /// Montajes: objetos en compat, destinos en libpod.
+    #[serde(rename = "Mounts", default)]
+    montajes: Option<Vec<serde_json::Value>>,
+    /// Redes del contenedor, si la API las trae.
+    #[serde(rename = "NetworkSettings", default)]
+    red: Option<RedDelContenedor>,
+}
+
+/// Las redes de un contenedor listado.
+#[derive(Debug, Default, Deserialize)]
+struct RedDelContenedor {
+    /// Redes por nombre.
+    #[serde(rename = "Networks", default)]
+    redes: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 /// El estado de un contenedor listado: texto u objeto según la API.
@@ -927,6 +946,23 @@ struct VolumenListado {
     /// Etiquetas.
     #[serde(rename = "Labels", default)]
     etiquetas: Option<BTreeMap<String, String>>,
+    /// Fecha de creación en texto, si viene.
+    #[serde(rename = "CreatedAt", default)]
+    creado_en: Option<String>,
+    /// Fecha de creación alternativa, si viene.
+    #[serde(rename = "Created", default)]
+    creado: Option<serde_json::Value>,
+    /// Uso que solo algunas respuestas traen; sin recorrer.
+    #[serde(rename = "UsageData", default)]
+    uso: Option<UsoListado>,
+}
+
+/// El uso de un volumen si el listado ordinario lo trae.
+#[derive(Debug, Default, Deserialize)]
+struct UsoListado {
+    /// Tamaño; negativo es no disponible.
+    #[serde(rename = "Size", default)]
+    tamano: Option<i64>,
 }
 
 /// Una red del listado.
@@ -944,6 +980,15 @@ struct RedListada {
     /// Etiquetas.
     #[serde(rename = "Labels", default)]
     etiquetas: Option<BTreeMap<String, String>>,
+    /// Fecha de creación, si viene.
+    #[serde(rename = "Created", default)]
+    creado: Option<serde_json::Value>,
+    /// Contenedores conectados por id, si vienen.
+    #[serde(rename = "Containers", default)]
+    contenedores: Option<BTreeMap<String, serde_json::Value>>,
+    /// Si es interna, si viene.
+    #[serde(rename = "Internal", default)]
+    interna: Option<bool>,
 }
 
 /// Una imagen del listado.
@@ -952,12 +997,39 @@ struct ImagenListada {
     /// Identificador.
     #[serde(rename = "Id", default)]
     id: String,
+    /// Imagen padre, si viene.
+    #[serde(rename = "ParentId", default)]
+    padre_id: Option<String>,
     /// Etiquetas de repositorio; puede venir `null`.
     #[serde(rename = "RepoTags", default)]
     etiquetas_repo: Option<Vec<String>>,
     /// Digests de repositorio; puede venir `null`.
     #[serde(rename = "RepoDigests", default)]
     digests: Option<Vec<String>>,
+    /// Fecha de creación, si viene.
+    #[serde(rename = "Created", default)]
+    creado: Option<serde_json::Value>,
+    /// Tamaño atribuido, si viene.
+    #[serde(rename = "Size", default)]
+    tamano: Option<i64>,
+    /// Tamaño virtual atribuido, si viene.
+    #[serde(rename = "VirtualSize", default)]
+    tamano_virtual: Option<i64>,
+    /// Tamaño compartido atribuido, si viene.
+    #[serde(rename = "SharedSize", default)]
+    tamano_compartido: Option<i64>,
+    /// Etiquetas de la imagen.
+    #[serde(rename = "Labels", default)]
+    etiquetas: Option<BTreeMap<String, String>>,
+    /// Contenedores que la usan, si viene.
+    #[serde(rename = "Containers", default)]
+    contenedores: Option<i64>,
+    /// Marca *dangling*, si viene.
+    #[serde(rename = "Dangling", default)]
+    dangling: Option<bool>,
+    /// Marca de solo lectura, si viene.
+    #[serde(rename = "ReadOnly", default)]
+    solo_lectura: Option<bool>,
 }
 
 /// Las etiquetas de un listado, o el mapa vacío si vinieron nulas.
@@ -972,6 +1044,142 @@ fn nombres_utiles(lista: Option<Vec<String>>) -> Vec<String> {
         .into_iter()
         .filter(|nombre| !nombre.is_empty() && nombre != "<none>:<none>" && nombre != "<none>")
         .collect()
+}
+
+/// Un tamaño de la API: negativo o ausente es desconocido.
+fn tamano_util(valor: Option<i64>) -> Option<u64> {
+    valor.and_then(|tamano| u64::try_from(tamano).ok())
+}
+
+/// Una fecha de la API en milisegundos, si se puede leer.
+///
+/// Número es segundos desde la época —o milisegundos si ya
+/// viene grande— y texto es RFC 3339 recortado a segundos,
+/// que basta para enseñar antigüedad sin inventar precisión.
+fn fecha_ms(valor: &Option<serde_json::Value>) -> Option<i64> {
+    match valor {
+        Some(serde_json::Value::Number(numero)) => {
+            let entero = numero.as_i64()?;
+            if entero <= 0 {
+                None
+            } else if entero > 10_000_000_000 {
+                Some(entero)
+            } else {
+                entero.checked_mul(1000)
+            }
+        }
+        Some(serde_json::Value::String(texto)) => fecha_texto_ms(texto),
+        _ => None,
+    }
+}
+
+/// RFC 3339 a milisegundos con aritmética de calendario.
+///
+/// Sin caja de fechas: se parsea la forma que Podman emite
+/// y cualquier otra forma es desconocida, no adivinada.
+fn fecha_texto_ms(texto: &str) -> Option<i64> {
+    let bytes = texto.as_bytes();
+    if bytes.len() < 20 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
+        return None;
+    }
+    let numero = |desde: usize, hasta: usize| -> Option<i64> {
+        texto.get(desde..hasta)?.parse::<i64>().ok()
+    };
+    let ano = numero(0, 4)?;
+    let mes = numero(5, 7)?;
+    let dia = numero(8, 10)?;
+    let hora = numero(11, 13)?;
+    let minuto = numero(14, 16)?;
+    let segundo = numero(17, 19)?;
+    if !(1..=12).contains(&mes)
+        || !(1..=31).contains(&dia)
+        || hora > 23
+        || minuto > 59
+        || segundo > 60
+    {
+        return None;
+    }
+    // Días desde la época por el algoritmo civil de Howard
+    // Hinnant, sin tabla de años bisiestos que mantener.
+    let ano_ajustado = if mes <= 2 { ano - 1 } else { ano };
+    let era = if ano_ajustado >= 0 {
+        ano_ajustado
+    } else {
+        ano_ajustado - 399
+    } / 400;
+    let ano_en_era = ano_ajustado - era * 400;
+    let mes_ajustado = if mes > 2 { mes - 3 } else { mes + 9 };
+    let dia_en_ano = (153 * mes_ajustado + 2) / 5 + dia - 1;
+    let dia_en_era = ano_en_era * 365 + ano_en_era / 4 - ano_en_era / 100 + dia_en_ano;
+    let dias = era * 146_097 + dia_en_era - 719_468;
+    let mut segundos = dias * 86_400 + hora * 3600 + minuto * 60 + segundo;
+    // Desfase horario si viene `+HH:MM` o `-HH:MM` tras la hora.
+    if let Some(posicion) = texto[19..].find(['+', '-']) {
+        let desfase = &texto[19 + posicion..];
+        if desfase.len() >= 6 {
+            let signo = if desfase.starts_with('-') { -1 } else { 1 };
+            let horas: i64 = desfase.get(1..3)?.parse().ok()?;
+            let minutos: i64 = desfase.get(4..6)?.parse().ok()?;
+            segundos -= signo * (horas * 3600 + minutos * 60);
+        }
+    }
+    segundos.checked_mul(1000)
+}
+
+/// El uso de un contenedor: volúmenes, redes y si se conoce.
+///
+/// Conocido solo si montajes y redes vinieron utilizables:
+/// montaje objeto con tipo y, si es volumen, nombre; red
+/// como mapa presente aunque vacío. Montaje como cadena es
+/// solo destino y no dice qué volumen es: desconocido.
+fn uso_del_contenedor(contenedor: &ContenedorListado) -> (Vec<String>, Vec<String>, bool) {
+    let mut volumenes: Vec<String> = Vec::new();
+    let mut conocido = true;
+    match &contenedor.montajes {
+        Some(montajes) => {
+            for montaje in montajes {
+                let Some(objeto) = montaje.as_object() else {
+                    conocido = false;
+                    continue;
+                };
+                let tipo = objeto
+                    .get("Type")
+                    .and_then(|valor| valor.as_str())
+                    .unwrap_or_default();
+                if tipo.eq_ignore_ascii_case("volume") {
+                    match objeto.get("Name").and_then(|valor| valor.as_str()) {
+                        Some(nombre) if !nombre.is_empty() => {
+                            if !volumenes.iter().any(|previo| previo == nombre) {
+                                volumenes.push(nombre.to_owned());
+                            }
+                        }
+                        _ => conocido = false,
+                    }
+                } else if tipo.is_empty() {
+                    conocido = false;
+                }
+            }
+        }
+        None => conocido = false,
+    }
+    let redes = match contenedor.red.as_ref().and_then(|red| red.redes.as_ref()) {
+        Some(redes) => redes.keys().cloned().collect::<Vec<String>>(),
+        None => {
+            conocido = false;
+            Vec::new()
+        }
+    };
+    (volumenes, redes, conocido)
+}
+
+/// Si un contenedor es infra o de pod conocido por etiquetas.
+fn es_infra(etiquetas: &BTreeMap<String, String>, nombre: &str) -> bool {
+    etiquetas.iter().any(|(clave, valor)| {
+        let clave = clave.to_ascii_lowercase();
+        (clave.contains("infra") && valor.eq_ignore_ascii_case("true"))
+            || clave.ends_with("pod-id")
+            || clave.ends_with("pod_id")
+    }) || nombre.ends_with("-infra")
 }
 
 #[async_trait]
@@ -992,17 +1200,28 @@ impl FuenteInventario for PodmanInventario {
         Ok(Inventario {
             contenedores: contenedores
                 .into_iter()
-                .map(|contenedor| ContenedorReal {
-                    id: contenedor.id,
-                    nombre: contenedor
+                .map(|contenedor| {
+                    let etiquetas = etiquetas(contenedor.etiquetas.clone());
+                    let nombre = contenedor
                         .nombres
                         .first()
                         .map(|nombre| nombre.trim_start_matches('/').to_owned())
-                        .unwrap_or_default(),
-                    estado: contenedor.estado.como_texto(),
-                    imagen: contenedor.imagen.filter(|imagen| !imagen.is_empty()),
-                    imagen_id: contenedor.imagen_id.filter(|id| !id.is_empty()),
-                    etiquetas: etiquetas(contenedor.etiquetas),
+                        .unwrap_or_default();
+                    let (volumenes_usados, redes_usadas, uso_conocido) =
+                        uso_del_contenedor(&contenedor);
+                    ContenedorReal {
+                        id: contenedor.id,
+                        es_infra: es_infra(&etiquetas, &nombre),
+                        nombre,
+                        estado: contenedor.estado.como_texto(),
+                        imagen: contenedor.imagen.filter(|imagen| !imagen.is_empty()),
+                        imagen_id: contenedor.imagen_id.filter(|id| !id.is_empty()),
+                        etiquetas,
+                        creado_en_ms: fecha_ms(&contenedor.creado),
+                        volumenes_usados,
+                        redes_usadas,
+                        uso_conocido,
+                    }
                 })
                 .collect(),
             volumenes: volumenes
@@ -1013,6 +1232,12 @@ impl FuenteInventario for PodmanInventario {
                     nombre: volumen.nombre,
                     driver: volumen.driver,
                     etiquetas: etiquetas(volumen.etiquetas),
+                    creado_en_ms: volumen
+                        .creado_en
+                        .as_deref()
+                        .and_then(fecha_texto_ms)
+                        .or_else(|| fecha_ms(&volumen.creado)),
+                    tamano_bytes: volumen.uso.and_then(|uso| tamano_util(uso.tamano)),
                 })
                 .collect(),
             redes: redes
@@ -1022,6 +1247,12 @@ impl FuenteInventario for PodmanInventario {
                     nombre: red.nombre,
                     driver: red.driver,
                     etiquetas: etiquetas(red.etiquetas),
+                    creado_en_ms: fecha_ms(&red.creado),
+                    contenedores: red
+                        .contenedores
+                        .map(|mapa| mapa.keys().cloned().collect())
+                        .unwrap_or_default(),
+                    interna: red.interna.unwrap_or(false),
                 })
                 .collect(),
             imagenes: imagenes
@@ -1030,6 +1261,15 @@ impl FuenteInventario for PodmanInventario {
                     id: imagen.id,
                     etiquetas_repo: nombres_utiles(imagen.etiquetas_repo),
                     digests: nombres_utiles(imagen.digests),
+                    padre_id: imagen.padre_id.filter(|id| !id.is_empty()),
+                    creado_en_ms: fecha_ms(&imagen.creado),
+                    tamano_bytes: tamano_util(imagen.tamano),
+                    tamano_virtual_bytes: tamano_util(imagen.tamano_virtual),
+                    tamano_compartido_bytes: tamano_util(imagen.tamano_compartido),
+                    etiquetas: etiquetas(imagen.etiquetas),
+                    contenedores: imagen.contenedores,
+                    dangling: imagen.dangling,
+                    solo_lectura: imagen.solo_lectura.unwrap_or(false),
                 })
                 .collect(),
         })

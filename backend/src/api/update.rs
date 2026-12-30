@@ -1450,6 +1450,7 @@ mod tests {
             id: id.to_owned(),
             etiquetas_repo: vec![etiqueta.to_owned()],
             digests: Vec::new(),
+            ..ImagenReal::default()
         }
     }
 

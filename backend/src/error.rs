@@ -180,6 +180,13 @@ const CODE_DOWN_BLOCKED: &str = "down_blocked";
 /// confirmado: se confirma de nuevo o no se ejecuta.
 const CODE_DOWN_PLAN_CHANGED: &str = "down_plan_changed";
 
+/// El código de una limpieza bloqueada por foto incompleta.
+const CODE_CLEANUP_BLOCKED: &str = "cleanup_blocked";
+
+/// El código de una selección de limpieza que ya no casa
+/// con el plan reconstruido.
+const CODE_CLEANUP_PLAN_CHANGED: &str = "cleanup_plan_changed";
+
 /// El código de un Build bloqueado por su preflight entero, sin
 /// construir nada.
 const CODE_BUILD_BLOCKED: &str = "build_blocked";
@@ -329,6 +336,14 @@ pub enum AppError {
     #[error("{0}")]
     DownPlanChanged(String),
 
+    /// La limpieza bloqueó por foto incompleta, sin tocar nada.
+    #[error("{0}")]
+    CleanupBlocked(String),
+
+    /// La selección de limpieza ya no casa con lo elegible.
+    #[error("{0}")]
+    CleanupPlanChanged(String),
+
     /// El preflight de Build bloqueó la ejecución sin construir nada.
     #[error("{0}")]
     BuildBlocked(String),
@@ -476,6 +491,10 @@ impl IntoResponse for AppError {
             }
             Self::DownBlocked(motivo) => (StatusCode::CONFLICT, CODE_DOWN_BLOCKED, motivo),
             Self::DownPlanChanged(motivo) => (StatusCode::CONFLICT, CODE_DOWN_PLAN_CHANGED, motivo),
+            Self::CleanupBlocked(motivo) => (StatusCode::CONFLICT, CODE_CLEANUP_BLOCKED, motivo),
+            Self::CleanupPlanChanged(motivo) => {
+                (StatusCode::CONFLICT, CODE_CLEANUP_PLAN_CHANGED, motivo)
+            }
             Self::BuildBlocked(motivo) => (StatusCode::CONFLICT, CODE_BUILD_BLOCKED, motivo),
             Self::BuildPlanChanged(motivo) => {
                 (StatusCode::CONFLICT, CODE_BUILD_PLAN_CHANGED, motivo)

@@ -137,9 +137,17 @@ readable diagnosis when an opening is refused. See
 [`docs/terminal-backend.md`](docs/terminal-backend.md)
 (Spanish).
 
+Reference-safe cleanup is in: only real orphans per
+category with an exact list, estimated or unknown space,
+volumes with a typed name, re-authentication and a
+per-item partial without forcing; anything a Quadlet
+references stays out running or not, and externals leave
+only through this page. See
+[`docs/limpieza-protegida.md`](docs/limpieza-protegida.md)
+(Spanish).
+
 What podpot is **not** yet, each with its phase:
-reference-safe cleanup —externals have no exit until then—
-(phase 4), governed native auto-update and settings
+governed native auto-update and settings
 (`AutoUpdate=` is shown, not governed; the webhook URL moves to
 settings there) (phase 5), and the full
 specified deployment with the whole HOME mounted plus bilingual

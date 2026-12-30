@@ -7,13 +7,14 @@ import type { AccionDeUnidad } from './types/api'
  * la notificación al accionar como el indicador de progreso (ver
  * `etiquetaDeAccionEnCurso`).
  */
-export const VERBOS: Record<AccionDeUnidad | 'down' | 'build' | 'update', string> = {
+export const VERBOS: Record<AccionDeUnidad | 'down' | 'build' | 'update' | 'cleanup', string> = {
   start: 'arrancada',
   stop: 'parada',
   restart: 'reiniciada',
   down: 'bajada',
   build: 'construida',
   update: 'actualizada',
+  cleanup: 'limpiada',
 }
 
 /**

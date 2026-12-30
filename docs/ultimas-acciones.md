@@ -85,9 +85,10 @@ sondeo, porque cada lectura lee el journal en el servidor.
 
 ## Lo que falta
 
-- Limpiar huérfanos se registrará por el mismo mecanismo
-  cuando exista, en el PR 5 de la fase 4. Abrir terminal ya
-  se registra desde el PR 3 de la fase 4, con su etiqueta
-  en la vista y sin nada de lo tecleado.
+- Limpiar huérfanos ya se registra por el mismo mecanismo
+  desde el PR 5 de la fase 4: plan y cada elemento con
+  categoría, identidad y resultado, sin contenido. Abrir
+  terminal se registra desde el PR 3 de la fase 4, con su
+  etiqueta en la vista y sin nada de lo tecleado.
 - La lectura real del journal propio montado en la máquina
   de Lorenzo forma parte de la puerta de release.

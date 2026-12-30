@@ -48,6 +48,17 @@ pub struct ContenedorReal {
     pub imagen_id: Option<String>,
     /// Etiquetas del contenedor, incluida `PODMAN_SYSTEMD_UNIT`.
     pub etiquetas: BTreeMap<String, String>,
+    /// Fecha de creación en milisegundos, si la API la da.
+    pub creado_en_ms: Option<i64>,
+    /// Volúmenes nombrados que usa, según el listado.
+    pub volumenes_usados: Vec<String>,
+    /// Redes que usa, según el listado.
+    pub redes_usadas: Vec<String>,
+    /// Si montajes y redes vinieron utilizables: sin eso,
+    /// la limpieza no puede afirmar que algo es huérfano.
+    pub uso_conocido: bool,
+    /// Si es contenedor infra o de pod conocido.
+    pub es_infra: bool,
 }
 
 /// Un volumen real del inventario.
@@ -59,6 +70,10 @@ pub struct VolumenReal {
     pub driver: Option<String>,
     /// Etiquetas del volumen.
     pub etiquetas: BTreeMap<String, String>,
+    /// Fecha de creación en milisegundos, si la API la da.
+    pub creado_en_ms: Option<i64>,
+    /// Tamaño solo si el listado lo da sin recorrerlo.
+    pub tamano_bytes: Option<u64>,
 }
 
 /// Una red real del inventario.
@@ -72,6 +87,12 @@ pub struct RedReal {
     pub driver: Option<String>,
     /// Etiquetas de la red.
     pub etiquetas: BTreeMap<String, String>,
+    /// Fecha de creación en milisegundos, si la API la da.
+    pub creado_en_ms: Option<i64>,
+    /// Contenedores conectados, si el listado los da.
+    pub contenedores: Vec<String>,
+    /// Si la red es interna, si la API lo da.
+    pub interna: bool,
 }
 
 /// Una imagen real del inventario.
@@ -83,6 +104,24 @@ pub struct ImagenReal {
     pub etiquetas_repo: Vec<String>,
     /// Digests `repo@sha256:…` conocidos.
     pub digests: Vec<String>,
+    /// Imagen padre, si la API la da.
+    pub padre_id: Option<String>,
+    /// Fecha de creación en milisegundos, si la API la da.
+    pub creado_en_ms: Option<i64>,
+    /// Tamaño atribuido por la API, estimado al borrar.
+    pub tamano_bytes: Option<u64>,
+    /// Tamaño virtual atribuido por la API, si lo da.
+    pub tamano_virtual_bytes: Option<u64>,
+    /// Tamaño compartido atribuido por la API, si lo da.
+    pub tamano_compartido_bytes: Option<u64>,
+    /// Etiquetas de la imagen.
+    pub etiquetas: BTreeMap<String, String>,
+    /// Contenedores que la usan según la API, si lo da.
+    pub contenedores: Option<i64>,
+    /// Si la API la marca *dangling*, si lo da.
+    pub dangling: Option<bool>,
+    /// Si la API la marca de solo lectura.
+    pub solo_lectura: bool,
 }
 
 /// La foto completa del inventario en un instante.
@@ -135,9 +174,11 @@ pub enum PodmanError {
     },
 }
 
-/// La clase de objeto real que el borrado por capas puede retirar.
+/// La clase de objeto real que el borrado puede retirar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaseObjeto {
+    /// Un contenedor parado, sin sus volúmenes.
+    Contenedor,
     /// Un volumen, con sus datos.
     Volumen,
     /// Una red.
@@ -150,6 +191,7 @@ impl ClaseObjeto {
     /// La clase como texto estable para la API y el registro.
     pub const fn as_str(&self) -> &'static str {
         match self {
+            Self::Contenedor => "container",
             Self::Volumen => "volume",
             Self::Red => "network",
             Self::Imagen => "image",
@@ -168,10 +210,11 @@ pub enum ObjetoBorrado {
 
 /// El puerto de borrado de objeto real, separado del inventario.
 ///
-/// Solo sabe borrar volumen, red e imagen por el nombre o id que el
-/// modelo resolvió, sin borrado forzado: si algo usa el objeto,
-/// Podman se niega y el error se enseña tal cual. La limpieza de
-/// huérfanos es fase 4 y no nace aquí.
+/// Solo sabe borrar contenedor parado, volumen, red e imagen por
+/// el nombre o id que el modelo o la limpieza resolvieron, sin
+/// borrado forzado y sin volúmenes colgando del contenedor: si
+/// algo usa el objeto, Podman se niega y el error se enseña tal
+/// cual.
 #[async_trait]
 pub trait BorradorPodman: Send + Sync + fmt::Debug {
     /// Borra el objeto real, o dice por qué Podman se negó.
