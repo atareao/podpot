@@ -74,10 +74,16 @@ What podpot is today:
   not, serialised per card, cancellable while queued, with
   progress over SSE and output mixed into the card logs. See
   [`docs/trabajos-de-accion.md`](docs/trabajos-de-accion.md)
+  (Spanish). Down per card stops its containers and removes
+  only the network no other card uses, with an exact-plan
+  confirmation listing what is kept —volumes, images and
+  files always— and step-up reauthentication; the removed
+  network comes back on start because its file is untouched.
+  See [`docs/down-con-lista-exacta.md`](docs/down-con-lista-exacta.md)
   (Spanish).
 
-What podpot is **not** yet, each with its phase: Down,
-Build or Update per card (rest of phase 3), usage graphs,
+What podpot is **not** yet, each with its phase: Build or
+Update per card (rest of phase 3), usage graphs,
 terminal and reference-safe cleanup —externals have no exit until
 then— (phase 4), governed native auto-update and settings
 (`AutoUpdate=` is shown, not governed) (phase 5), and the full

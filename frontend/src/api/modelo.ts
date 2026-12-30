@@ -2,6 +2,7 @@ import { peticion } from './client'
 import type { AccionDeUnidad } from '../types/api'
 import type {
   InstantaneaDelModelo,
+  PlanDeDown,
   RespuestaDeAccion,
   TrabajoDeAccion,
 } from '../types/modelo'
@@ -53,4 +54,40 @@ export function cancelarTrabajo(id: string): Promise<TrabajoDeAccion> {
   return peticion<TrabajoDeAccion>(`/jobs/${encodeURIComponent(id)}/cancel`, {
     method: 'POST',
   })
+}
+
+/**
+ * `POST /api/v1/model/cards/{id}/down/plan`: el plan exacto de
+ * Down sin tocar nada. Pide reautenticación reciente siempre.
+ */
+export function planDownTarjeta(id: string): Promise<PlanDeDown> {
+  return peticion<PlanDeDown>(
+    `/model/cards/${encodeURIComponent(id)}/down/plan`,
+    { method: 'POST', cuerpo: {} },
+  )
+}
+
+/**
+ * `POST /api/v1/model/cards/{id}/down`: ejecuta las listas
+ * confirmadas del plan como trabajo; si la membresía cambió
+ * desde el plan, el servidor bloquea sin ejecutar.
+ */
+export function ejecutarDownTarjeta(
+  id: string,
+  plan: PlanDeDown,
+): Promise<TrabajoDeAccion> {
+  return peticion<TrabajoDeAccion>(
+    `/model/cards/${encodeURIComponent(id)}/down`,
+    {
+      method: 'POST',
+      cuerpo: {
+        services: plan.services.map((servicio) => servicio.service_id),
+        networks_to_remove: plan.networks_to_remove.map((red) => red.id),
+        networks_preserved: plan.networks_preserved.map(
+          (red) => red.id ?? red.name,
+        ),
+        preserved: plan.preserved.map((conservado) => conservado.id),
+      },
+    },
+  )
 }

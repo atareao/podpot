@@ -16,6 +16,8 @@ vi.mock('../api/modelo', () => ({
   accionDeEntidad: vi.fn(),
   obtenerTrabajo: vi.fn(),
   cancelarTrabajo: vi.fn(),
+  planDownTarjeta: vi.fn(),
+  ejecutarDownTarjeta: vi.fn(),
 }))
 
 /**

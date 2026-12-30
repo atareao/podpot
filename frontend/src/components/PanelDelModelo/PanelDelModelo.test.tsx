@@ -17,6 +17,7 @@ import {
   planRenombrarTarjeta,
   renombrarTarjeta,
 } from '../../api/editor'
+import { ejecutarDownTarjeta, planDownTarjeta } from '../../api/modelo'
 import { PanelDelModelo } from './PanelDelModelo'
 
 // Las copias previas de la ficha hablan con la API del editor.
@@ -39,6 +40,11 @@ vi.mock('../../api/editor', () => ({
   borrarEntidad: vi.fn(),
   planBorrarTarjeta: vi.fn(),
   borrarTarjeta: vi.fn(),
+}))
+
+vi.mock('../../api/modelo', () => ({
+  planDownTarjeta: vi.fn(),
+  ejecutarDownTarjeta: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -156,6 +162,7 @@ function montar(
   const onAccionTarjeta = vi.fn()
   const onEtiquetaTerminada = vi.fn()
   const onVerRegistrosTarjeta = vi.fn()
+  const onDownTerminado = vi.fn()
   // La ficha lista las copias previas con React Query: sin proveedor
   // la consulta no tiene cliente y la ficha no se puede abrir.
   const cliente = new QueryClient({
@@ -174,6 +181,7 @@ function montar(
             onVerRegistros={vi.fn()}
             onVerRegistrosTarjeta={onVerRegistrosTarjeta}
             onBorradoTerminado={vi.fn()}
+            onDownTerminado={onDownTerminado}
             onEtiquetaTerminada={conEtiqueta ? onEtiquetaTerminada : undefined}
             onReautenticar={vi.fn()}
             enCurso={null}
@@ -183,7 +191,7 @@ function montar(
       </AppDeAntd>
     </QueryClientProvider>,
   )
-  return { onAccion, onAccionTarjeta, onEtiquetaTerminada, onVerRegistrosTarjeta, ...vista }
+  return { onAccion, onAccionTarjeta, onEtiquetaTerminada, onVerRegistrosTarjeta, onDownTerminado, ...vista }
 }
 
 describe('panel del modelo', () => {
@@ -648,4 +656,105 @@ describe('panel del modelo', () => {
       screen.getByRole('button', { name: 'Renombrar la tarjeta atareao' }),
     ).toBeInTheDocument()
   })
+  it('Down confirma con la lista exacta y ejecuta el plan enseñado', async () => {
+    const usuario = userEvent.setup()
+    const plan = {
+      target_type: 'card',
+      target_id: 'label:atareao',
+      target_name: 'atareao',
+      services: [
+        { service_id: 'web.container', unit: 'web.service', running: true },
+        { service_id: 'db.container', unit: 'db.service', running: false },
+      ],
+      networks_to_remove: [
+        {
+          id: 'app.network',
+          unit: 'app-network.service',
+          name: 'systemd-app',
+          present: true,
+          by_name: false,
+        },
+      ],
+      networks_preserved: [
+        {
+          id: 'comun.network',
+          name: 'systemd-comun',
+          shared_with: ['otra'],
+          by_name: false,
+          code: 'shared_network',
+          message: 'comun.network se comparte con otra: se respeta',
+        },
+      ],
+      preserved: [
+        { id: 'datos.volume', kind: 'volume', shared: true, shared_with: ['atareao'] },
+      ],
+      preserved_files: ['web.container', 'db.container', 'app.network'],
+      blockers: [],
+      executable: true,
+    }
+    vi.mocked(planDownTarjeta).mockResolvedValue(plan)
+    const trabajo = {
+      id: 'job-9',
+      kind: 'down',
+      actor: 'sin-sesion',
+      target_type: 'card',
+      target_id: 'label:atareao',
+      card_ids: ['label:atareao'],
+      state: 'running' as const,
+      elements: [],
+      output: [],
+      output_truncated: false,
+      created_at_ms: 1,
+    }
+    vi.mocked(ejecutarDownTarjeta).mockResolvedValue(trabajo)
+    const { onDownTerminado } = montar()
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Down de la tarjeta atareao' }),
+    )
+
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText('Down de la tarjeta atareao'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByRole('list', { name: 'Servicios que se paran' }),
+    ).toHaveTextContent('web.container (web.service)')
+    expect(
+      within(dialogo).getByRole('list', { name: 'Servicios ya parados' }),
+    ).toHaveTextContent('db.container')
+    expect(
+      within(dialogo).getByRole('list', { name: 'Redes que se retiran' }),
+    ).toHaveTextContent('app.network (systemd-app)')
+    expect(
+      within(dialogo).getByRole('list', { name: 'Redes que se respetan' }),
+    ).toHaveTextContent('comun.network se comparte con otra: se respeta')
+    expect(
+      within(dialogo).getByText(/vuelve sola al arrancar la tarjeta/),
+    ).toBeInTheDocument()
+    expect(planDownTarjeta).toHaveBeenCalledWith('label:atareao')
+    expect(ejecutarDownTarjeta).not.toHaveBeenCalled()
+
+    await usuario.click(
+      within(dialogo).getByRole('button', { name: 'Sí, hacer Down' }),
+    )
+    expect(ejecutarDownTarjeta).toHaveBeenCalledWith('label:atareao', plan)
+    expect(onDownTerminado).toHaveBeenCalledWith(trabajo, 'atareao')
+  })
+
+  it('la tarjeta propia no ofrece Down ejecutable y el motivo se lee en el botón', () => {
+    const modelo = modeloDelPanel({
+      services: [
+        servicioDelModelo({ id: 'podpot.container', protected: true }),
+      ],
+    })
+    montar(modelo)
+
+    const boton = screen.getByRole('button', {
+      name: 'Down de la tarjeta podpot: no disponible, es la tarjeta de podpot',
+    })
+    expect(boton).toBeDisabled()
+  })
+
 })

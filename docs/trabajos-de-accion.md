@@ -3,8 +3,11 @@
 Accionar ya no bloquea la petición: Start, Stop y Restart de
 tarjeta, servicio y recurso nacen como trabajos en segundo plano
 con progreso en directo y salida mezclada en los logs de la
-tarjeta, como en dockrs. Down, Build y Update nacerán como
-trabajos en sus PR de la fase 3; todavía no existen.
+tarjeta, como en dockrs. Down también nace como trabajo, con
+plan exacto confirmado antes; ver
+[`down-con-lista-exacta.md`](down-con-lista-exacta.md). Build y
+Update nacerán como trabajos en sus PR de la fase 3; todavía no
+existen.
 
 ## Cómo nacen y cómo contestan
 
@@ -55,5 +58,5 @@ trabajos en sus PR de la fase 3; todavía no existen.
   se dice: consultar un trabajo ausente contesta
   `404 job_not_found` sin fingir desenlace. El estado real se lee
   de las unidades y el registro quedó en el journal.
-- La tarjeta propia sigue protegida: Stop bloqueado con motivo y
-  Restart con aviso de corte y reautenticación reciente.
+- La tarjeta propia sigue protegida: Stop y Down bloqueados con
+  motivo y Restart con aviso de corte y reautenticación reciente.

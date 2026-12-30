@@ -13,6 +13,7 @@ import { unidadDeRecurso, unidadDeServicio } from '../../lib/unidadDelModelo'
 import { CopiasPrevias } from '../CopiasPrevias/CopiasPrevias'
 import { DialogoEtiqueta } from './DialogoEtiqueta'
 import { DialogoBorrado } from './DialogoBorrado'
+import { DialogoDown } from './DialogoDown'
 import type { ResultadoBorrado, ResultadoEtiqueta } from '../../types/editor'
 import type { TrabajosEnCurso } from '../../hooks/useTrabajosEnVivo'
 import type { AccionDeUnidad, QuadletUnit } from '../../types/api'
@@ -64,6 +65,12 @@ export interface PanelDelModeloProps {
    * esta prop no se ofrece borrar.
    */
   onBorradoTerminado?: (resultado: ResultadoBorrado) => void
+  /**
+   * Down aceptado como trabajo desde el diálogo del panel: la
+   * página espera su desenlace y avisa por elemento. Sin esta
+   * prop no se ofrece Down.
+   */
+  onDownTerminado?: (trabajo: TrabajoDeAccion, nombre: string) => void
   /** Inspección de la definición tipada, cuando el tipo la admite. */
   onInspeccionar?: (unidad: QuadletUnit) => void
   /**
@@ -572,6 +579,8 @@ interface AccionesDeTarjetaProps {
   onRenombrar?: () => void
   /** Borrar la tarjeta por capas, si se ofrece. */
   onBorrarTarjeta?: () => void
+  /** Down con lista exacta, si se ofrece. */
+  onDown?: () => void
   /** Abrir el visor de logs de la tarjeta, si se ofrece. */
   onVerRegistrosTarjeta?: () => void
 }
@@ -595,6 +604,7 @@ function AccionesDeTarjeta({
   onAplicarPendiente,
   onRenombrar,
   onBorrarTarjeta,
+  onDown,
   onVerRegistrosTarjeta,
 }: AccionesDeTarjetaProps) {
   const operando = enCurso === tarjeta.id
@@ -691,6 +701,29 @@ function AccionesDeTarjeta({
           </Button>
         </Tooltip>
       </Popconfirm>
+      {onDown !== undefined && (
+        <Tooltip
+          title={
+            tarjeta.protected
+              ? 'La tarjeta de podpot no se puede bajar desde el panel'
+              : 'Para la tarjeta y retira solo la red que ninguna otra usa, con lista exacta'
+          }
+        >
+          <Button
+            size="small"
+            danger
+            aria-label={
+              tarjeta.protected
+                ? `Down de la tarjeta ${tarjeta.name}: no disponible, es la tarjeta de podpot`
+                : `Down de la tarjeta ${tarjeta.name}`
+            }
+            disabled={operando || tarjeta.protected}
+            onClick={onDown}
+          >
+            Down
+          </Button>
+        </Tooltip>
+      )}
       {tarjeta.protected ? (
         <Popconfirm
           title={`¿Reiniciar la tarjeta de podpot «${tarjeta.name}»?`}
@@ -794,11 +827,12 @@ interface FichaProps {
   onMoverServicio?: (servicio: ServicioDelModelo) => void
   onRenombrarTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onBorrarTarjeta?: (tarjeta: TarjetaDelModelo) => void
+  onDownTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onVerRegistrosTarjeta?: PanelDelModeloProps['onVerRegistrosTarjeta']
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onVerRegistrosTarjeta }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onVerRegistrosTarjeta }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -836,6 +870,11 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
           onBorrarTarjeta={
             onBorrarTarjeta !== undefined
               ? () => onBorrarTarjeta(tarjeta)
+              : undefined
+          }
+          onDown={
+            onDownTarjeta !== undefined
+              ? () => onDownTarjeta(tarjeta)
               : undefined
           }
           onVerRegistrosTarjeta={
@@ -1072,6 +1111,7 @@ export function PanelDelModelo({
   onVerRegistros,
   onVerRegistrosTarjeta,
   onBorradoTerminado,
+  onDownTerminado,
   onInspeccionar,
   busquedaInicial = '',
   enCurso = null,
@@ -1088,6 +1128,10 @@ export function PanelDelModelo({
     | { tipo: 'entidad'; id: string; nombre: string }
     | null
   >(null)
+  const [dialogoDown, setDialogoDown] = useState<{
+    id: string
+    nombre: string
+  } | null>(null)
   const [dialogoEtiqueta, setDialogoEtiqueta] = useState<
     | { tipo: 'mover'; servicio: ServicioDelModelo }
     | { tipo: 'renombrar'; tarjeta: TarjetaDelModelo }
@@ -1276,6 +1320,15 @@ export function PanelDelModelo({
                             ? () =>
                                 setDialogoBorrado({
                                   tipo: 'tarjeta',
+                                  id: tarjeta.id,
+                                  nombre: tarjeta.name,
+                                })
+                            : undefined
+                        }
+                        onDown={
+                          onDownTerminado !== undefined
+                            ? () =>
+                                setDialogoDown({
                                   id: tarjeta.id,
                                   nombre: tarjeta.name,
                                 })
@@ -1574,6 +1627,12 @@ export function PanelDelModelo({
             : undefined
         }
         onVerRegistrosTarjeta={onVerRegistrosTarjeta}
+        onDownTarjeta={
+          onDownTerminado !== undefined
+            ? (tarjeta) =>
+                setDialogoDown({ id: tarjeta.id, nombre: tarjeta.name })
+            : undefined
+        }
         onBorrarTarjeta={
           onBorradoTerminado !== undefined
             ? (tarjeta) =>
@@ -1610,6 +1669,23 @@ export function PanelDelModelo({
           }}
           alReautenticar={() => {
             setDialogoEtiqueta(null)
+            onReautenticar?.()
+          }}
+        />
+      )}
+
+      {dialogoDown !== null && onDownTerminado !== undefined && (
+        <DialogoDown
+          key={dialogoDown.id}
+          id={dialogoDown.id}
+          nombre={dialogoDown.nombre}
+          alCerrar={() => setDialogoDown(null)}
+          alTerminar={(trabajo, nombre) => {
+            setDialogoDown(null)
+            onDownTerminado(trabajo, nombre)
+          }}
+          alReautenticar={() => {
+            setDialogoDown(null)
             onReautenticar?.()
           }}
         />

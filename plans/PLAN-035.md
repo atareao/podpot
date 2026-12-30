@@ -22,8 +22,8 @@ fase 3 entregado a Lorenzo el 2026-12-29.
 | Orden | PR | Rama | Estado |
 |---:|---|---|---|
 | 1 | Logs de journald por tarjeta | `feature/journald-card-logs` | hecho y fusionado en el PR #97: puerto por CLI canónica, hub con anillo y reanudación, visor con filtro, búsqueda y descarga; fuera la fuente Podman |
-| 2 | Trabajos de acción | `feature/action-jobs` | hecho en local, sin subir: trabajos en segundo plano con preflight entero —bloqueado `200` sin trabajo—, `202` con el trabajo, serialización por claves, cancelación de lo encolado, progreso por SSE con instantánea, salida mezclada en los logs y ventana acotada en memoria; Start, Stop y Restart como trabajos |
-| 3 | Down con lista exacta | por crear | pendiente: plan, confirmación y ejecución por capas retirando solo la red no compartida |
+| 2 | Trabajos de acción | `feature/action-jobs` | hecho y fusionado en el PR #98: trabajos en segundo plano con preflight entero —bloqueado `200` sin trabajo—, `202` con el trabajo, serialización por claves, cancelación de lo encolado, progreso por SSE con instantánea, salida mezclada en los logs y ventana acotada en memoria; Start, Stop y Restart como trabajos |
+| 3 | Down con lista exacta | `feature/down-exact-plan` | hecho en local, sin subir: plan y confirmación en dos llamadas con listas que vuelven y bloqueo si la membresía cambió, reautenticación siempre también en el plan, ejecución como trabajo en orden fijo —parar con resultado por servicio y retirar solo la red no compartida sin forzado—, redes compartidas, externas y de sistema respetadas con motivo, parcial por capas y propia protegida con motivo en el botón |
 | 4 | Build separado | por crear | pendiente: build de tarjeta y de ficha `.build`, aviso de compartido y motivo de desactivado |
 | 5 | Update manual por tarjeta | por crear | pendiente: pull, `.image` y `.build` deduplicados, digest y reinicio solo de lo cambiado que corría |
 | 6 | Últimas acciones | por crear | pendiente: registro completo con autenticación y vista desde el journal propio |

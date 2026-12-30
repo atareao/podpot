@@ -7,10 +7,11 @@ import type { AccionDeUnidad } from './types/api'
  * la notificación al accionar como el indicador de progreso (ver
  * `etiquetaDeAccionEnCurso`).
  */
-export const VERBOS: Record<AccionDeUnidad, string> = {
+export const VERBOS: Record<AccionDeUnidad | 'down', string> = {
   start: 'arrancada',
   stop: 'parada',
   restart: 'reiniciada',
+  down: 'bajada',
 }
 
 /**
@@ -21,5 +22,5 @@ export const VERBOS: Record<AccionDeUnidad, string> = {
  * un hueco en blanco.
  */
 export function etiquetaDeAccionEnCurso(kind: string): string {
-  return VERBOS[kind as AccionDeUnidad] ?? kind
+  return VERBOS[kind as keyof typeof VERBOS] ?? kind
 }

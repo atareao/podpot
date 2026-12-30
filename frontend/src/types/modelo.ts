@@ -276,3 +276,66 @@ export function esTrabajo(respuesta: RespuestaDeAccion): respuesta is TrabajoDeA
 export function trabajoTerminado(trabajo: TrabajoDeAccion): boolean {
   return trabajo.state !== 'queued' && trabajo.state !== 'running'
 }
+
+/** Un servicio de la tarjeta dentro del plan de Down. */
+export interface ServicioDelDown {
+  service_id: string
+  unit: string
+  /** Si hay que pararlo: ya parado no se acciona. */
+  running: boolean
+  active_state?: string
+}
+
+/** Una red que Down retiraría tras parar la tarjeta. */
+export interface RedARetirar {
+  /** Archivo `.network` que la declara. */
+  id: string
+  unit: string
+  /** Nombre o id real que se retiraría por Podman. */
+  name: string
+  present: boolean
+  by_name: boolean
+}
+
+/** Una red que Down respeta, con su motivo y con quién. */
+export interface RedRespetada {
+  id?: string
+  name: string
+  shared_with: string[]
+  by_name: boolean
+  code: string
+  message: string
+}
+
+/** Un volumen, imagen o build que Down conserva. */
+export interface ConservadoEnDown {
+  id: string
+  kind: string
+  shared: boolean
+  shared_with: string[]
+}
+
+/** Un bloqueo del preflight de Down. */
+export interface BloqueoDeDown {
+  code: string
+  message: string
+  file_name?: string
+}
+
+/**
+ * El plan exacto de un Down: servicios, redes que se retiran,
+ * redes respetadas con motivo, conservados y bloqueos. Ejecutar
+ * devuelve estas listas y el servidor bloquea si cambiaron.
+ */
+export interface PlanDeDown {
+  target_type: string
+  target_id: string
+  target_name: string
+  services: ServicioDelDown[]
+  networks_to_remove: RedARetirar[]
+  networks_preserved: RedRespetada[]
+  preserved: ConservadoEnDown[]
+  preserved_files: string[]
+  blockers: BloqueoDeDown[]
+  executable: boolean
+}

@@ -10,6 +10,7 @@
 
 pub mod auth;
 pub mod borrado;
+pub mod down;
 pub mod editor;
 pub mod health;
 pub mod jobs;
@@ -132,6 +133,8 @@ pub fn router(state: AppState) -> Router {
 
     let mutaciones = Router::new()
         .route("/jobs/{id}/cancel", post(jobs::cancelar))
+        .route("/model/cards/{id}/down/plan", post(down::plan_down))
+        .route("/model/cards/{id}/down", post(down::ejecutar_down))
         .route("/model/cards/{id}/{action}", post(modelo::accionar_tarjeta))
         .route(
             "/model/entities/{file}/{action}",
