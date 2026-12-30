@@ -406,6 +406,9 @@ export default function Unidades() {
         <Link to="/crear" className="podpot-enlace-boton">
           Crear quadlet
         </Link>
+        <Link to="/limpieza" className="podpot-enlace-boton">
+          Limpieza protegida
+        </Link>
       </div>
 
       <div className="podpot-resumen">

@@ -15,6 +15,7 @@
 //! * [`api`] — el servidor HTTP: envoltura JSON, rutas y manejadores.
 //! * [`auth`] — la autenticación OIDC: sesión, flujo de entrada y *gate*.
 //! * [`fanout`] — el fan-out: convierte avisos de cambio en instantáneas publicadas.
+//! * [`limpieza`] — la limpieza protegida por referencias.
 //! * [`modelo`] — el modelo de tres verdades: tarjetas, recursos y externos.
 //! * [`podman`] — el inventario de Podman: la capa de realidad.
 //! * [`quadlet`] — la creación de quadlets nuevas: dominio y escritura.
@@ -34,6 +35,7 @@ pub mod consumo;
 pub mod editor;
 pub mod error;
 pub mod fanout;
+pub mod limpieza;
 pub mod modelo;
 pub mod podman;
 pub mod quadlet;

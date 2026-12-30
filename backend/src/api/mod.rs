@@ -17,6 +17,7 @@ pub mod down;
 pub mod editor;
 pub mod health;
 pub mod jobs;
+pub mod limpieza;
 pub mod logs;
 pub mod modelo;
 pub mod quadlets;
@@ -155,6 +156,8 @@ pub fn router(state: AppState) -> Router {
 
     let mutaciones = Router::new()
         .route("/jobs/{id}/cancel", post(jobs::cancelar))
+        .route("/cleanup/plan", post(limpieza::plan_limpieza))
+        .route("/cleanup", post(limpieza::ejecutar_limpieza))
         .route("/model/cards/{id}/down/plan", post(down::plan_down))
         .route("/model/cards/{id}/down", post(down::ejecutar_down))
         .route(

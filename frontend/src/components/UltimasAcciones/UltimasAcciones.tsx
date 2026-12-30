@@ -40,6 +40,8 @@ const ACCIONES: Record<string, string> = {
   logout: 'Cierre de sesión',
   webhook: 'Aviso webhook',
   terminal: 'Terminal',
+  cleanup: 'Limpieza',
+  'cleanup-plan': 'Plan de limpieza',
 }
 
 /** El resultado en lenguaje llano; lo desconocido, crudo. */

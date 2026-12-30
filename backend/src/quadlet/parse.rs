@@ -159,6 +159,11 @@ pub struct DatosParseados {
     pub referencias: Vec<ReferenciaDeclarada>,
     /// Dependencias declaradas en `[Unit]`, en orden.
     pub dependencias: Vec<DependenciaDeclarada>,
+    /// Claves no modeladas que pueden referenciar objetos
+    /// de Podman sin que el modelo lo vea. Solo las lee el
+    /// juicio de limpieza: su presencia bloquea el plan
+    /// dicho, porque ante la duda se protege.
+    pub riesgos_limpieza: Vec<String>,
 }
 
 /// Por qué un archivo no parsea limpio para el modelo.
@@ -338,6 +343,11 @@ pub fn parsear(tipo: TipoDescubierto, contenido: &str) -> ResultadoParseo {
             "LogDriver" => datos.log_driver = valor_unico(valor),
             clave if CLAVES_DE_REFERENCIA.contains(&clave) => {
                 aplicar_referencia(&mut datos, clave, valor);
+            }
+            "PodmanArgs" | "GlobalArgs" | "Rootfs" | "VolumesFrom"
+                if !valor.is_empty() && !datos.riesgos_limpieza.iter().any(|c| c == clave) =>
+            {
+                datos.riesgos_limpieza.push(clave.to_owned());
             }
             // Clave desconocida o de otro tipo: tolerada, sin
             // interpretar. La juzgará el generador, no este parser.

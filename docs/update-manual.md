@@ -81,8 +81,9 @@ compartida se atribuye a cada servicio dependiente. Si el
 digest no se puede comprobar —capa de Podman caída,
 contenedor sin identificador o resolución ambigua— no se
 reinicia a ciegas y se dice como tal. La imagen vieja queda
-en disco como huérfana recuperable por la limpieza de la
-fase 4, y la línea final del trabajo lo dice.
+en disco como huérfana recuperable por la
+[limpieza protegida](limpieza-protegida.md), y la línea
+final del trabajo lo dice.
 
 Las unidades de los `.image` y `.build` referenciados entran
 en el lector del hub de logs de la tarjeta, así que la

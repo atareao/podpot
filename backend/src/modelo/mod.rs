@@ -440,6 +440,35 @@ pub struct InstantaneaModelo {
     pub discrepancies: Vec<Discrepancia>,
 }
 
+/// Un bloqueo de foto completa para la limpieza.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BloqueoFoto {
+    /// Código estable del bloqueo.
+    pub code: String,
+    /// Motivo en lenguaje llano.
+    pub message: String,
+    /// Archivo que bloquea, si es uno.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_name: Option<String>,
+}
+
+/// La foto que la limpieza juzga: una sola lectura.
+///
+/// Instantánea e inventario salen de la misma construcción
+/// y los bloqueos recogen lo que solo se ve en el
+/// descubrimiento —no gobernados, inválidos y claves que
+/// pueden referenciar sin modelar— para bloquear entero
+/// dicho en vez de ofrecer una lista a medias.
+#[derive(Debug, Clone)]
+pub struct FotoParaLimpieza {
+    /// La instantánea del modelo.
+    pub instantanea: InstantaneaModelo,
+    /// El inventario que la produjo, si Podman respondió.
+    pub inventario: Option<Inventario>,
+    /// Bloqueos de foto incompleta del descubrimiento.
+    pub bloqueos: Vec<BloqueoFoto>,
+}
+
 /// Un referenciado localizado en la instantánea por su tripleta.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferenciadoResuelto {
@@ -577,6 +606,83 @@ pub async fn construir(
             .map(|propia| (propia.unit.as_str(), propia.quadlet.as_str())),
         config.home_dir.as_deref(),
     )
+}
+
+/// Construye la foto de limpieza en una sola lectura.
+pub async fn construir_para_limpieza(
+    config: &Config,
+    systemd: &dyn SystemdClient,
+    inventario: &dyn FuenteInventario,
+) -> FotoParaLimpieza {
+    let descubrimiento = descubrir(&config.quadlet_dir);
+    let mut bloqueos: Vec<BloqueoFoto> = Vec::new();
+    for archivo in &descubrimiento.no_gobernados {
+        bloqueos.push(BloqueoFoto {
+            code: "unsupported_file".to_owned(),
+            message: format!(
+                "{} no se gobierna ({}): puede referenciar objetos que el modelo no resuelve y la limpieza no ofrece a ciegas",
+                archivo.file_name, archivo.motivo
+            ),
+            file_name: Some(archivo.file_name.clone()),
+        });
+    }
+    for archivo in &descubrimiento.archivos {
+        if !archivo.es_valido() {
+            bloqueos.push(BloqueoFoto {
+                code: "invalid_file".to_owned(),
+                message: format!(
+                    "{} no parsea sin errores: sus referencias no son fiables para limpiar",
+                    archivo.file_name
+                ),
+                file_name: Some(archivo.file_name.clone()),
+            });
+        }
+        let datos = datos_de(archivo);
+        for clave in &datos.riesgos_limpieza {
+            bloqueos.push(BloqueoFoto {
+                code: "unmodelled_reference".to_owned(),
+                message: format!(
+                    "{} declara {clave}=, que puede referenciar objetos sin que el modelo lo vea: la limpieza bloquea dicho",
+                    archivo.file_name
+                ),
+                file_name: Some(archivo.file_name.clone()),
+            });
+        }
+    }
+    let esperadas = unidades_esperadas(&descubrimiento);
+    let (unidades, foto) = tokio::join!(
+        systemd.unidades_para_modelo(&esperadas),
+        inventario.inventario()
+    );
+    let unidades = match unidades {
+        Ok(unidades) => Ok(unidades),
+        Err(error) => {
+            tracing::warn!(%error, "la capa systemd del modelo no respondió");
+            Err(())
+        }
+    };
+    let (foto_para_modelo, inventario_real) = match foto {
+        Ok(foto) => (Ok(foto.clone()), Some(foto)),
+        Err(error) => {
+            tracing::warn!(%error, "la capa Podman del modelo no respondió");
+            (Err(()), None)
+        }
+    };
+    let instantanea = construir_desde_con_home(
+        descubrimiento,
+        unidades,
+        foto_para_modelo,
+        config
+            .identidad_propia
+            .as_ref()
+            .map(|propia| (propia.unit.as_str(), propia.quadlet.as_str())),
+        config.home_dir.as_deref(),
+    );
+    FotoParaLimpieza {
+        instantanea,
+        inventario: inventario_real,
+        bloqueos,
+    }
 }
 
 /// Las unidades esperadas por los archivos descubiertos, válidas.
@@ -1213,6 +1319,12 @@ fn resolver_red(
     // Las opciones van tras el primer `:`; el nombre es lo de antes.
     let nombre = valor.split(':').next().unwrap_or(valor).trim();
 
+    if nombre == "container" || nombre == "ns" {
+        let mut referencia = referencia_base("Network", valor, "external_object", "system");
+        referencia.target_name = Some(valor.trim().to_owned());
+        return referencia;
+    }
+
     if matches!(
         nombre,
         "host" | "none" | "private" | "slirp4netns" | "pasta" | "bridge"
@@ -1367,7 +1479,7 @@ fn resolver_por_nombre(
             preparado.marcar(
                 "reference_by_name",
                 format!(
-                    "la referencia {clave}={valor} enlaza por nombre con {unico}, pero no crea dependencia en systemd: el orden de arranque y la protección frente a limpieza no quedan garantizados"
+                    "la referencia {clave}={valor} enlaza por nombre con {unico}, pero no crea dependencia en systemd: el orden de arranque no queda garantizado, aunque la limpieza lo protege por esta referencia"
                 ),
                 Some("referenciar el archivo Quadlet en vez del nombre crudo"),
             );
@@ -1481,7 +1593,7 @@ fn resolver_imagen(
 }
 
 /// ¿Una imagen real responde a la referencia declarada?
-fn imagen_coincide(real: &crate::podman::ImagenReal, declarada: &str) -> bool {
+pub(crate) fn imagen_coincide(real: &crate::podman::ImagenReal, declarada: &str) -> bool {
     let buscada = normalizar_imagen(declarada);
     real.etiquetas_repo
         .iter()
@@ -1907,6 +2019,13 @@ fn objetos_reclamados(
             TipoDescubierto::Volume => {
                 if let Some(nombre) = &preparado.nombre_real {
                     reclamados.volumenes.insert(nombre.clone());
+                }
+                if let Some(imagen) = &preparado.datos.imagen {
+                    for real in &inventario.imagenes {
+                        if imagen_coincide(real, imagen) {
+                            reclamados.imagenes.insert(real.id.clone());
+                        }
+                    }
                 }
             }
             TipoDescubierto::Network => {
@@ -2776,6 +2895,8 @@ fn construir_externos(
                     "Network" => "network",
                     "Volume" => "volume",
                     "Image" => "image",
+                    "Mount" if referencia.value.contains("type=volume") => "volume",
+                    "Mount" if referencia.value.contains("type=image") => "image",
                     _ => continue,
                 };
                 usados
