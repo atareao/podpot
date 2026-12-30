@@ -109,13 +109,14 @@ Lo que podpot es hoy:
   alcanzable enseña solo desde el arranque y lo dice con el
   montaje que falta. Ver
   [`docs/ultimas-acciones.md`](docs/ultimas-acciones.md). Un
-  webhook genérico opcional (`PODPOT_WEBHOOK_URL`) manda un
-  POST JSON cuando un servicio gobernado pasa a fallida y
-  cuando se recupera —una vez por transición, nunca del
-  estado inicial ni de reinicios rutinarios, con un reintento
-  como mucho y el desenlace en últimas acciones—; sin URL,
-  podpot no llama a nadie. Ver
-  [`docs/webhook.md`](docs/webhook.md).
+  webhook genérico opcional manda un POST JSON cuando un
+  servicio gobernado pasa a fallida y cuando se recupera
+  —una vez por transición, nunca del estado inicial ni de
+  reinicios rutinarios, con un reintento como mucho y el
+  desenlace en últimas acciones—; sin URL, podpot no llama a
+  nadie. La URL vive en Ajustes y manda al guardar sin
+  reiniciar, con `PODPOT_WEBHOOK_URL` solo como semilla
+  heredada. Ver [`docs/webhook.md`](docs/webhook.md).
 
 El consumo se muestrea solo si se mira: abrir el panel
 despierta el colector, CPU y memoria se enseñan por tarjeta,
@@ -146,26 +147,37 @@ Quadlet queda fuera corra o no corra y los externos salen
 solo por esta página. Ver
 [`docs/limpieza-protegida.md`](docs/limpieza-protegida.md).
 
+Ajustes ya está: las preferencias persisten en HOME
+(`~/.config/podpot/settings.toml`), se aplican sin reiniciar
+y enseñan de dónde sale cada valor, con el estado de
+actualizaciones separado y sin base de datos; sin los
+montajes mínimos la página es de solo lectura y nombra el
+montaje exacto. La política por defecto, la comprobación
+periódica y la ventana de vuelta atrás se guardan ya, pero
+empiezan a mandar cuando lleguen sus piezas de la fase 5.
+Ver [`docs/ajustes.md`](docs/ajustes.md).
+
 Lo que podpot **todavía no es**, cada cosa con su fase:
-auto-update nativo gobernado, comprobación de actualizaciones,
-vuelta atrás y ajustes
-—`AutoUpdate=` se enseña, no se gobierna; la URL del webhook
-se muda a ajustes ahí— (fase 5), y el despliegue especificado
-completo con el HOME entero montado e interfaz bilingüe
-(fase 6). Las fases 0 (seguridad y publicación), 1 (el modelo
-nuevo), 2 (editor seguro y ciclo de vida por capas), 3
-(acciones completas y logs de journald) y 4 (consumo,
-terminal y limpieza protegida) están cerradas en
-`development`; ver `plans/PLAN-033-ARCHIVED.md`,
+auto-update nativo gobernado, comprobación de
+actualizaciones y vuelta atrás
+—`AutoUpdate=` se enseña, no se gobierna— (resto de la
+fase 5), y el despliegue especificado completo con el HOME
+entero montado e interfaz bilingüe (fase 6). Las fases 0
+(seguridad y publicación), 1 (el modelo nuevo), 2 (editor
+seguro y ciclo de vida por capas), 3 (acciones completas y
+logs de journald) y 4 (consumo, terminal y limpieza
+protegida) están cerradas en `development` y la fase 5 está
+en curso; ver `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
-`plans/PLAN-036-ARCHIVED.md` y la
-guía del editor [`docs/editor-seguro.md`](docs/editor-seguro.md).
-Nada de esto autoriza release: el ejemplo Quadlet aún tiene que
-probarse en una máquina real —generador montado y journal
-montado y leído de verdad, consumo y terminal contra Podman
-real y limpieza sin tocar lo referenciado en casa incluidos—,
-la ligereza medirse allí en reposo y mirando
-y la release aprobarse expresamente.
+`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037.md` y la guía
+del editor [`docs/editor-seguro.md`](docs/editor-seguro.md).
+Nada de esto autoriza release: el ejemplo Quadlet aún tiene
+que probarse en una máquina real —generador montado y
+journal montado y leído de verdad, consumo y terminal
+contra Podman real, limpieza sin tocar lo referenciado en
+casa y ajustes persistidos con los montajes del ejemplo
+incluidos—, la ligereza medirse allí en reposo y mirando y
+la release aprobarse expresamente.
 
 ¿Vienes de la agrupación por prefijo o de `groups.toml`? La guía de
 migración es [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md):

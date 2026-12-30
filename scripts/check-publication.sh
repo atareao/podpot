@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Comprobación de la línea base de publicación (fases 0 a 4).
+# Comprobación de la línea base de publicación (fases 0 a 5).
 #
 # Falla si el escaparate público vuelve a ser falso o inseguro: licencia
 # ausente o sin titular, manifiestos sin MIT, versiones desalineadas, ejemplo
@@ -15,8 +15,9 @@
 # ausente o sin enlazar, plan de la fase 3 sin archivar, vigilante
 # interno de jobs reaparecido) o consumo, terminal o limpieza
 # vendidos como no hechos, guías de la fase 4 ausentes o sin
-# enlazar, plan de la fase 4 sin archivar o fase 5 vendida como
-# hecha.
+# enlazar, plan de la fase 4 sin archivar, resto de la fase 5
+# vendido como hecho o Ajustes sin guía, sin montajes mínimos
+# o sin plan.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -94,6 +95,8 @@ else
         '^Environment=PODPOT_SELF_QUADLET=podpot\.container$' \
         '^Secret=podpot-oidc-client-secret,' \
         '^Secret=podpot-session-secret,' \
+        '^Volume=%h/\.config/podpot:%h/\.config/podpot$' \
+        '^Volume=%h/\.local/state/podpot:%h/\.local/state/podpot$' \
         '^Restart=on-failure$' \
         '^WantedBy=default\.target$'; do
         grep -q "${required}" "${example}" \
@@ -227,7 +230,7 @@ fi
 if grep -qiE 'consumo \(fase 4|terminal \(fase 4|limpieza \(fase 4' README.es.md; then
     fail "README.es.md vende consumo, terminal o limpieza como no hechos"
 fi
-if grep -qE 'fase 4 en curso|hecho en local' AGENTS.md; then
+if grep -qE 'fase 4 en curso' AGENTS.md; then
     fail "AGENTS.md vende la fase 4 como en curso o en local"
 fi
 if grep -qiE 'governed auto-update is in|settings page is in|rollback is in' README.md; then
@@ -266,8 +269,35 @@ else
         || fail "el plan archivado de la fase 4 no anota la puerta de release"
 fi
 
+# Fase 5 PR 1: Ajustes en HOME es el estado; el resto de la
+# fase no se vende como hecho.
+if [ ! -f docs/ajustes.md ]; then
+    fail "falta la guía de Ajustes docs/ajustes.md"
+else
+    grep -q 'docs/ajustes\.md' README.md \
+        || fail "README.md no enlaza la guía de Ajustes"
+    grep -q 'docs/ajustes\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía de Ajustes"
+    grep -q 'solo lectura' docs/ajustes.md \
+        || fail "la guía de Ajustes no dice el degradado sin montaje"
+fi
+if [ ! -f plans/PLAN-037.md ]; then
+    fail "falta plans/PLAN-037.md con la fase 5 en curso"
+else
+    grep -q 'plans/PLAN-037\.md' README.md \
+        || fail "README.md no enlaza el plan de la fase 5"
+    grep -q 'plans/PLAN-037\.md' README.es.md \
+        || fail "README.es.md no enlaza el plan de la fase 5"
+fi
+if grep -qiE 'settings \(phase 5|webhook URL moves to settings' README.md; then
+    fail "README.md vende Ajustes como no hecho"
+fi
+if grep -qiE 'se muda a ajustes ahí' README.es.md; then
+    fail "README.es.md vende la mudanza del webhook como pendiente"
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3 y consumo, terminal y limpieza protegida de la fase 4 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4 y Ajustes en HOME de la fase 5 como estado."

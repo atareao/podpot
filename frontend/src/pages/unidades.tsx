@@ -409,6 +409,9 @@ export default function Unidades() {
         <Link to="/limpieza" className="podpot-enlace-boton">
           Limpieza protegida
         </Link>
+        <Link to="/ajustes" className="podpot-enlace-boton">
+          Ajustes
+        </Link>
       </div>
 
       <div className="podpot-resumen">

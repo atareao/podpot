@@ -1,0 +1,32 @@
+# ajustes Specification
+
+## Purpose
+Preferencias de funcionamiento persistentes en HOME y estado de actualizaciones sin base de datos.
+
+## Requirements
+
+### Requirement: Ajustes persistentes en HOME
+Las preferencias de funcionamiento SHALL vivir en `~/.config/podpot/settings.toml`, respetando `XDG_CONFIG_HOME` absoluto e ignorando el relativo diciéndolo, con versión de esquema, guardado atómico, directorio `0700` y archivo `0600`. Se SHALL aplicar sin reiniciar podpot. Arranque y cerradura NO SHALL tocarse desde Ajustes.
+
+#### Scenario: Guardar y reiniciar
+- **WHEN** se guarda una preferencia y podpot reinicia con el montaje puesto
+- **THEN** el valor SHALL seguir vigente y su origen SHALL decir archivo
+
+#### Scenario: Clave desconocida
+- **WHEN** el archivo lleva una clave que podpot no conoce y se guarda desde el panel
+- **THEN** la clave SHALL conservarse y SHALL avisarse por nombre
+
+#### Scenario: Archivo corrupto
+- **WHEN** el archivo no parsea o un valor es inválido al arrancar
+- **THEN** SHALL mandarse con valores seguros, el error SHALL enseñarse y ningún guardado SHALL sobrescribirlo sin copia previa
+
+#### Scenario: Sin montaje
+- **WHEN** el directorio de ajustes no es alcanzable o no se puede escribir
+- **THEN** Ajustes SHALL enseñarse en solo lectura con el montaje exacto que falta, sin fingir persistencia
+
+### Requirement: Estado de actualizaciones separado
+El estado de actualizaciones SHALL vivir en `~/.local/state/podpot/update-state.toml`, respetando `XDG_STATE_HOME` absoluto, con el mismo guardado atómico y conflicto por huella si cambió fuera. NO SHALL reintroducirse base de datos.
+
+#### Scenario: Estado vacío real
+- **WHEN** aún no hay comprobaciones ni vueltas atrás
+- **THEN** el estado SHALL existir como esquema versionado vacío y su lectura corrupta NO SHALL tumbar el arranque

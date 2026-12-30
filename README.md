@@ -108,13 +108,14 @@ What podpot is today:
   it shows only since startup and says so with the missing
   mount. See
   [`docs/ultimas-acciones.md`](docs/ultimas-acciones.md)
-  (Spanish). An optional generic webhook
-  (`PODPOT_WEBHOOK_URL`) posts JSON when a governed service
-  fails and when it recovers —once per transition, never for
-  the initial state or routine restarts, with one retry at
-  most and the outcome in last actions—; without a URL podpot
-  calls nobody. See [`docs/webhook.md`](docs/webhook.md)
-  (Spanish).
+  (Spanish). An optional generic webhook posts JSON when a
+  governed service fails and when it recovers —once per
+  transition, never for the initial state or routine
+  restarts, with one retry at most and the outcome in last
+  actions—; without a URL podpot calls nobody. The URL lives
+  in Settings and applies on save without restarting, with
+  `PODPOT_WEBHOOK_URL` kept only as a legacy seed. See
+  [`docs/webhook.md`](docs/webhook.md) (Spanish).
 
 Usage is sampled only while someone watches: opening the panel
 wakes the collector, CPU and memory show per card, service and
@@ -146,24 +147,35 @@ only through this page. See
 [`docs/limpieza-protegida.md`](docs/limpieza-protegida.md)
 (Spanish).
 
+Settings are in: preferences persist in HOME
+(`~/.config/podpot/settings.toml`), apply without restarting
+and show where each value came from, with update state kept
+separately and no database; without the minimal mounts the
+page is read-only and names the exact mount. The default
+auto-update policy, periodic checking and rollback window
+are stored already but start governing when their phase 5
+pieces land. See [`docs/ajustes.md`](docs/ajustes.md)
+(Spanish).
+
 What podpot is **not** yet, each with its phase:
-governed native auto-update, update checking, rollback and
-settings (`AutoUpdate=` is shown, not governed; the webhook URL
-moves to settings there) (phase 5), and the full
-specified deployment with the whole HOME mounted plus bilingual
-interface (phase 6). Phases 0 (security and publishing), 1 (the
-new model), 2 (safe editor and layered lifecycle), 3
-(complete actions and journald logs) and 4 (usage, terminal
-and protected cleanup) are closed in
-`development`; see `plans/PLAN-033-ARCHIVED.md`,
+governed native auto-update, update checking and rollback
+(`AutoUpdate=` is shown, not governed) (rest of phase 5),
+and the full specified deployment with the whole HOME
+mounted plus bilingual interface (phase 6). Phases 0
+(security and publishing), 1 (the new model), 2 (safe
+editor and layered lifecycle), 3 (complete actions and
+journald logs) and 4 (usage, terminal and protected
+cleanup) are closed in `development`, and phase 5 is under
+way; see `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
-`plans/PLAN-036-ARCHIVED.md` and
-the editor guide
-[`docs/editor-seguro.md`](docs/editor-seguro.md) (Spanish). None of
-this authorises a release: the example Quadlet still has to be
-proven on a real machine —mounted generator and mounted journal
-read for real, usage and terminal against real Podman, and
-cleanup without touching anything referenced at home
+`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037.md` and the
+editor guide
+[`docs/editor-seguro.md`](docs/editor-seguro.md) (Spanish).
+None of this authorises a release: the example Quadlet still
+has to be proven on a real machine —mounted generator and
+mounted journal read for real, usage and terminal against
+real Podman, cleanup without touching anything referenced
+at home and settings persisted with the example mounts
 included—, lightness measured there at rest and while
 watching, and a release approved expressly.
 

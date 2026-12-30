@@ -15,4 +15,6 @@ export const claves = {
   sesion: ['sesion'] as const,
   /** `GET /actions` — las últimas acciones con su fuente. */
   acciones: ['acciones'] as const,
+  /** `GET /settings` — Ajustes con su origen. */
+  ajustes: ['ajustes'] as const,
 }

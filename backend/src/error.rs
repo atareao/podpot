@@ -9,6 +9,8 @@
 //! cosas del operador y no de quien pregunta—, y un `4xx` explica su motivo
 //! nombrando el campo o la unidad, nunca el valor que llegó.
 
+use std::collections::BTreeMap;
+
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use thiserror::Error;
@@ -232,6 +234,18 @@ const CODE_TERMINAL_UNAVAILABLE: &str = "terminal_unavailable";
 /// Genérico a propósito: no revela qué usuarios o grupos sí están permitidos.
 pub const FORBIDDEN_MESSAGE: &str = "esta identidad no tiene acceso a podpot";
 
+/// El código de ajustes inválidos; el detalle trae el
+/// error por clave, sin publicar el valor que llegó.
+const CODE_SETTINGS_INVALID: &str = "settings_invalid";
+
+/// El código del conflicto al guardar Ajustes: el archivo
+/// cambió fuera desde la lectura.
+const CODE_SETTINGS_CONFLICT: &str = "settings_conflict";
+
+/// El código de Ajustes en solo lectura degradada; el
+/// detalle trae el montaje exacto que falta.
+const CODE_SETTINGS_READ_ONLY: &str = "settings_read_only";
+
 /// El código de un fallo de un servicio de terceros (el proveedor de identidad).
 const CODE_BAD_GATEWAY: &str = "bad_gateway";
 
@@ -380,6 +394,23 @@ pub enum AppError {
     #[error("{0}")]
     TerminalUnavailable(String),
 
+    /// Ajustes inválidos, con error por clave.
+    #[error("ajustes inválidos")]
+    SettingsInvalid(BTreeMap<String, String>),
+
+    /// El archivo de ajustes cambió fuera desde la lectura.
+    #[error("{0}")]
+    SettingsConflict(String),
+
+    /// Ajustes en solo lectura degradada, con su montaje.
+    #[error("{reason}")]
+    SettingsReadOnly {
+        /// Motivo en llano.
+        reason: String,
+        /// Montaje exacto que lo resuelve.
+        missing_mount: String,
+    },
+
     /// La capa de systemd falló. Cada variante suya tiene su propia traducción.
     #[error(transparent)]
     Systemd(#[from] SystemdError),
@@ -415,6 +446,27 @@ impl IntoResponse for AppError {
         // envoltura entera.
         let resto = match self {
             Self::Editor(causa) => return traducir_editor(causa).into_response(),
+            Self::SettingsInvalid(errores) => {
+                return ErrorResponse::con_detalle(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    CODE_SETTINGS_INVALID,
+                    "ajustes inválidos: no se guardó nada",
+                    serde_json::json!({ "fields": errores }),
+                )
+                .into_response();
+            }
+            Self::SettingsReadOnly {
+                reason,
+                missing_mount,
+            } => {
+                return ErrorResponse::con_detalle(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    CODE_SETTINGS_READ_ONLY,
+                    reason,
+                    serde_json::json!({ "missing_mount": missing_mount }),
+                )
+                .into_response();
+            }
             resto => resto,
         };
 
@@ -519,6 +571,15 @@ impl IntoResponse for AppError {
                 StatusCode::SERVICE_UNAVAILABLE,
                 CODE_TERMINAL_UNAVAILABLE,
                 motivo,
+            ),
+            Self::SettingsConflict(motivo) => {
+                (StatusCode::CONFLICT, CODE_SETTINGS_CONFLICT, motivo)
+            }
+            // Traducidos arriba con su detalle; aquí no llegan.
+            Self::SettingsInvalid(_) | Self::SettingsReadOnly { .. } => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                CODE_INTERNAL,
+                INTERNAL_MESSAGE.to_owned(),
             ),
             Self::Systemd(causa) => traducir_systemd(causa),
             Self::Quadlet(causa) => traducir_quadlet(causa),

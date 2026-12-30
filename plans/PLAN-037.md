@@ -1,0 +1,47 @@
+# PLAN-037 — Fase 5: actualizaciones y ajustes
+
+Plan de la fase 5 de podpot: gobernar el auto-update
+nativo de Podman sin reinventarlo, con Ajustes
+persistentes en HOME, comprobación sin descargar,
+actualizar seleccionados o todo y vuelta atrás manual y
+automática. Se ejecuta en PR secuenciales a
+`development`, cada uno con su change de OpenSpec antes
+que el código y el panel habitable tras cada fusión. No
+se fusiona nada a `main` ni se publica release durante
+la fase: la puerta sigue abierta —ejemplo probado en la
+máquina de Lorenzo con generador y journal montados,
+ajustes persistidos con los montajes del ejemplo,
+temporizador contra su systemd real, comprobación contra
+sus registros, vuelta atrás contra su Podman real,
+limpieza sin ofrecer la imagen anterior protegida,
+ligereza medida allí también con comprobación periódica
+armada y aprobación expresa—.
+
+## PR de la fase
+
+1. **Ajustes y estado persistente en HOME, con mudanza
+   del webhook.** Hecho en local en
+   `feature/settings-home`: ajustes TOML con guardado
+   atómico, origen enseñado, claves desconocidas
+   conservadas, corrupto con copia previa, estado de
+   actualizaciones separado vacío y versionado, API tras
+   la cerradura con reautenticación solo al cambiar la
+   URL, webhook gobernado desde Ajustes con la variable
+   como semilla heredada y aplicación en caliente,
+   página diferida `/ajustes`, montajes mínimos en el
+   ejemplo y guía `docs/ajustes.md`. La política por
+   defecto se guarda y se enseña, pero aún no se aplica
+   a ningún servicio. Pendiente de subida, CI y fusión
+   por orden expresa.
+2. Política `AutoUpdate=` gobernada, defecto al crear y
+   aplicar a existentes. Pendiente.
+3. Temporizador nativo gobernado y página de
+   actualizaciones. Pendiente.
+4. Comprobación manual sin descargar. Pendiente.
+5. Actualizar seleccionados o todo y comprobación
+   periódica. Pendiente.
+6. Vuelta atrás manual y protección en limpieza.
+   Pendiente.
+7. Vuelta atrás automática y vigilancia acotada.
+   Pendiente.
+8. Cierre de la fase 5. Pendiente.

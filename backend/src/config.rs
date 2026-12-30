@@ -93,15 +93,15 @@ pub const JOURNAL_DIRS_VAR: &str = "PODPOT_JOURNAL_DIRS";
 /// Los directorios de journal conocidos sin declarar nada.
 pub const JOURNAL_DIRS_POR_DEFECTO: [&str; 2] = ["/run/log/journal", "/var/log/journal"];
 
-/// La URL del webhook de fallida y recuperación.
+/// La semilla heredada de la URL del webhook.
 ///
-/// Sin declarar, podpot no llama a nadie: cero telemetría.
+/// Ajustes manda: valor o apagado expreso allí tapa esta
+/// variable. Mientras Ajustes no diga nada, la variable
+/// manda como antes y su origen se enseña heredado.
 /// Declarada, tiene que ser una URL http o https con host;
 /// vacía o inválida es error de arranque que nombra la
 /// variable sin publicar su valor, porque la URL puede
-/// llevar credencial en la ruta o la consulta. Cuando
-/// existan Ajustes —fase 5— esta preferencia se mudará
-/// allí; hasta entonces vive en el Quadlet.
+/// llevar credencial en la ruta o la consulta.
 pub const WEBHOOK_URL_VAR: &str = "PODPOT_WEBHOOK_URL";
 
 /// El directorio de ejecución del usuario, del que cuelga el socket por defecto.
@@ -205,6 +205,13 @@ pub const BACKUP_DIR_VAR: &str = "PODPOT_BACKUP_DIR";
 /// **No** es una variable de podpot: es la del sistema y solo se lee
 /// para resolver el defecto de [`BACKUP_DIR_VAR`].
 pub const XDG_STATE_HOME_VAR: &str = "XDG_STATE_HOME";
+
+/// El directorio de configuración del usuario, del que
+/// cuelgan los Ajustes. **No** es una variable de podpot:
+/// es la del sistema y solo se lee para resolver
+/// `~/.config/podpot/settings.toml`. Relativa se ignora
+/// y se dice, como manda la especificación XDG.
+pub const XDG_CONFIG_HOME_VAR: &str = "XDG_CONFIG_HOME";
 
 /// Longitud mínima, en bytes, del secreto de firma de la sesión.
 ///
@@ -570,11 +577,16 @@ pub struct Config {
     /// conocidos. Que ninguno exista no impide arrancar; los logs
     /// nacen degradados y dichos con el montaje que falta.
     pub journal_dirs: Vec<PathBuf>,
-    /// La URL del webhook de fallida y recuperación, si se
-    /// declaró. Sin ella no sale ninguna llamada. Nunca se
-    /// publica en el volcado de arranque: puede llevar
-    /// credencial.
+    /// La semilla heredada del webhook, si se declaró.
+    /// Ajustes manda sobre ella. Nunca se publica en el
+    /// volcado de arranque: puede llevar credencial.
     pub webhook_url: Option<String>,
+    /// Ruta de Ajustes resuelta, si se pudo.
+    pub settings_path: Option<PathBuf>,
+    /// Ruta del estado de actualizaciones, si se pudo.
+    pub update_state_path: Option<PathBuf>,
+    /// Avisos al resolver rutas de ajustes y estado.
+    pub settings_path_warnings: Vec<String>,
     /// El modo de autenticación efectivo.
     ///
     /// Es `Disabled` salvo que estén las tres variables del proveedor: es lo que
@@ -648,6 +660,24 @@ impl Config {
         let quadlet_dir = quadlet_dir(&leer)?;
         let podman_socket = podman_socket(&leer)?;
         let backup_dir = backup_dir(&leer, &quadlet_dir)?;
+        let home_dir = opcional(&leer, HOME_VAR).map(PathBuf::from);
+        let mut settings_path_warnings = Vec::new();
+        let settings_path = ruta_en_casa(
+            &leer,
+            XDG_CONFIG_HOME_VAR,
+            home_dir.as_deref(),
+            &[".config"],
+            "settings.toml",
+            &mut settings_path_warnings,
+        );
+        let update_state_path = ruta_en_casa(
+            &leer,
+            XDG_STATE_HOME_VAR,
+            home_dir.as_deref(),
+            &[".local", "state"],
+            "update-state.toml",
+            &mut settings_path_warnings,
+        );
 
         Ok(Self {
             bind_address,
@@ -666,7 +696,10 @@ impl Config {
             journal_dirs: journal_dirs(&leer)?,
             webhook_url: webhook_url(&leer)?,
             backup_dir,
-            home_dir: opcional(&leer, HOME_VAR).map(PathBuf::from),
+            home_dir,
+            settings_path,
+            update_state_path,
+            settings_path_warnings,
         })
     }
 
@@ -767,7 +800,7 @@ impl Config {
 
         format!(
             "bind_address={} systemd={} log_filter={} panel={} quadlets={} podman_socket={} \
-             generador={} copias={} journalctl={} journal_dirs={} webhook={} auth_mode={}{cerradura}{propia}",
+             generador={} copias={} journalctl={} journal_dirs={} ajustes={} estado={} webhook_semilla={} auth_mode={}{cerradura}{propia}",
             self.bind_address,
             self.systemd_backend,
             self.log_filter,
@@ -791,10 +824,19 @@ impl Config {
                 .map(|dir| dir.display().to_string())
                 .collect::<Vec<_>>()
                 .join(":"),
-            // Solo si está activado: la URL puede llevar
-            // credencial y no sale en el volcado.
+            match &self.settings_path {
+                Some(ruta) => ruta.display().to_string(),
+                None => "sin-resolver".to_owned(),
+            },
+            match &self.update_state_path {
+                Some(ruta) => ruta.display().to_string(),
+                None => "sin-resolver".to_owned(),
+            },
+            // Solo si hay semilla: la URL puede llevar
+            // credencial y no sale en el volcado. El
+            // efectivo lo dice Ajustes al cargar.
             if self.webhook_url.is_some() {
-                "activado"
+                "presente"
             } else {
                 "ausente"
             },
@@ -1720,6 +1762,44 @@ fn webhook_url(leer: &impl Fn(&str) -> Option<String>) -> Result<Option<String>,
 /// puede no existir todavía— y el pipeline la repite contra el disco
 /// por si un enlace lo mete dentro. Sin variable se compone desde
 /// `XDG_STATE_HOME` o desde `HOME`; sin ninguno queda sin resolver.
+/// Ruta de un archivo de podpot en casa, XDG absoluto o HOME.
+///
+/// XDG relativo se ignora y se dice; HOME relativo no
+/// compone rutas de ajustes. Sin ruta no se impide
+/// arrancar: Ajustes se degrada a solo lectura dicho.
+fn ruta_en_casa(
+    leer: &impl Fn(&str) -> Option<String>,
+    var_xdg: &'static str,
+    home_dir: Option<&Path>,
+    defecto: &[&str],
+    archivo: &str,
+    avisos: &mut Vec<String>,
+) -> Option<PathBuf> {
+    if let Some(valor) = opcional(leer, var_xdg) {
+        let base = PathBuf::from(&valor);
+        if base.is_absolute() {
+            return Some(base.join("podpot").join(archivo));
+        }
+        avisos.push(format!(
+            "{var_xdg} es relativo y se ignora: se usa el defecto de HOME si existe"
+        ));
+    }
+    match home_dir {
+        Some(home) if home.is_absolute() => {
+            let mut ruta = home.to_path_buf();
+            for parte in defecto {
+                ruta.push(parte);
+            }
+            Some(ruta.join("podpot").join(archivo))
+        }
+        Some(_) => {
+            avisos.push("HOME no es absoluto: no se resuelven rutas de ajustes".to_owned());
+            None
+        }
+        None => None,
+    }
+}
+
 fn backup_dir(
     leer: &impl Fn(&str) -> Option<String>,
     quadlet_dir: &Path,
@@ -2155,7 +2235,7 @@ mod tests {
         let config = Config::from_source(minimo()).expect("la configuración mínima debe leerse");
         assert_eq!(config.webhook_url, None);
         assert!(
-            config.describe().contains("webhook=ausente"),
+            config.describe().contains("webhook_semilla=ausente"),
             "{}",
             config.describe()
         );
@@ -2165,7 +2245,7 @@ mod tests {
             .expect("la URL válida se lee");
         assert_eq!(config.webhook_url.as_deref(), Some(url));
         assert!(
-            config.describe().contains("webhook=activado"),
+            config.describe().contains("webhook_semilla=presente"),
             "{}",
             config.describe()
         );
@@ -2281,6 +2361,51 @@ mod tests {
             Some(std::path::PathBuf::from(
                 "/home/tester/estado/podpot/backups"
             ))
+        );
+    }
+
+    /// Ajustes y estado cuelgan de XDG absoluto o de HOME;
+    /// XDG relativo se ignora y se dice.
+    #[test]
+    fn ajustes_y_estado_resuelven_en_casa() {
+        let config = Config::from_source(minimo()).expect("la configuración mínima debe leerse");
+        assert_eq!(
+            config.settings_path,
+            Some(std::path::PathBuf::from(
+                "/home/tester/.config/podpot/settings.toml"
+            ))
+        );
+        assert_eq!(
+            config.update_state_path,
+            Some(std::path::PathBuf::from(
+                "/home/tester/.local/state/podpot/update-state.toml"
+            ))
+        );
+
+        let config = Config::from_source(fuente(&[
+            (super::XDG_CONFIG_HOME_VAR, "relativo"),
+            (super::XDG_STATE_HOME_VAR, "/home/tester/estado"),
+        ]))
+        .expect("la configuración se lee");
+        assert_eq!(
+            config.settings_path,
+            Some(std::path::PathBuf::from(
+                "/home/tester/.config/podpot/settings.toml"
+            ))
+        );
+        assert_eq!(
+            config.update_state_path,
+            Some(std::path::PathBuf::from(
+                "/home/tester/estado/podpot/update-state.toml"
+            ))
+        );
+        assert!(
+            config
+                .settings_path_warnings
+                .iter()
+                .any(|aviso| aviso.contains("XDG_CONFIG_HOME")),
+            "{:?}",
+            config.settings_path_warnings
         );
     }
 

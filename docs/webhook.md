@@ -1,7 +1,7 @@
 # Webhook de fallida y recuperación
 
-Estado: hecho en el PR 7 de la fase 3, con lo que se cierra
-la fase.
+Estado: hecho en el PR 7 de la fase 3 y mudado a Ajustes
+en el PR 1 de la fase 5.
 
 Podpot puede avisar a una URL tuya cuando un servicio
 gobernado pasa a fallida y cuando se recupera. El receptor
@@ -11,22 +11,22 @@ sale ninguna llamada: cero telemetría, como todo lo demás.
 
 ## Configuración
 
-La URL vive hoy en el Quadlet, en `PODPOT_WEBHOOK_URL`:
+La URL vive en Ajustes, en la página del panel, y manda
+al guardar sin reiniciar. Vacía apaga el webhook. Tiene
+que ser una URL http o https con host; cambiarla pide
+reautenticación reciente.
 
-```ini
-Environment=PODPOT_WEBHOOK_URL=https://avisos.example.test/podpot
-```
-
-Tiene que ser una URL http o https con host. Vacía o
-inválida es error de arranque que nombra la variable sin
-publicar su valor, porque la URL puede llevar credencial en
-la ruta o la consulta. Por la misma razón el volcado de
-arranque solo dice si el webhook está activado, nunca la
-URL, y el registro de acciones tampoco la lleva.
-
-Cuando existan Ajustes —fase 5— esta preferencia se mudará
-allí y se podrá cambiar sin tocar el Quadlet. Hasta
-entonces, cambiarla es editar el Quadlet y reiniciar podpot.
+`PODPOT_WEBHOOK_URL` en el Quadlet queda como semilla
+heredada: si Ajustes declara URL o apagado expreso, la
+variable queda tapada; si Ajustes no dice nada, manda la
+variable y su origen se enseña heredado. El primer
+guardado desde Ajustes escribe valor o apagado y la
+variable deja de mandar. Declarada vacía o inválida sigue
+siendo error de arranque que nombra la variable sin
+publicar su valor, porque la URL puede llevar credencial
+en la ruta o la consulta. El volcado de arranque solo
+dice si hay semilla, nunca la URL, y el registro de
+acciones tampoco la lleva. Ver `docs/ajustes.md`.
 
 ## Qué avisa y qué no
 
@@ -37,7 +37,9 @@ entonces, cambiarla es editar el Quadlet y reiniciar podpot.
   foto inicial se siembra en silencio. Su recuperación sí
   avisará. Reiniciar podpot resiembra, así que lo que falló
   con podpot caído no avisa al volver: es el precio de no
-  alertar del estado inicial.
+  alertar del estado inicial. Encender el webhook desde
+  Ajustes siembra igual, sin avisar de lo ya fallido, y
+  apagarlo suelta la foto y deja de comparar.
 - Un reinicio rutinario no avisa: solo cuentan las
   transiciones que entran o salen de `failed`.
 - Un recurso `.build` o `.image` fallido no avisa por aquí:
@@ -48,8 +50,9 @@ entonces, cambiarla es editar el Quadlet y reiniciar podpot.
 - Si la capa systemd no responde, el estado desconocido no
   fabrica transiciones: la foto anterior se conserva y la
   transición real se compara cuando la capa vuelve.
-- No avisa de actualización disponible ni de vuelta atrás:
-  eso nace con la fase 5 si lo activas en Ajustes.
+- No avisa todavía de actualización disponible ni de
+  vuelta atrás: el aviso de disponible se guarda en
+  Ajustes y mandará cuando la comprobación exista.
 
 La detección no sondea: compara la instantánea del modelo
 en cada aviso del vigilante de systemd, el mismo que

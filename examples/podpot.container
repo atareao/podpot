@@ -10,7 +10,8 @@
 #
 # Guía completa: docs/migracion-fase-0.md en el repositorio. El
 # guardado seguro y sus montajes mínimos: docs/editor-seguro.md. Los
-# logs de journald y su montaje: docs/logs-journald.md.
+# logs de journald y su montaje: docs/logs-journald.md. Ajustes y
+# estado en HOME: docs/ajustes.md.
 #
 # Ojo, cerradura de exposición: dentro del contenedor podpot escucha en
 # 0.0.0.0:8080, así que OIDC completo es obligatorio aunque el puerto se
@@ -60,6 +61,13 @@ Volume=%t:%t
 # misma ruta dentro y fuera. Sin él —ni HOME— guardar se bloquea: sin
 # copia previa no hay guardado.
 Volume=%h/.local/state/podpot/backups:%h/.local/state/podpot/backups
+# Ajustes y estado de actualizaciones en HOME, en la misma ruta
+# dentro y fuera y sin HOME completo. Crea los directorios en el
+# anfitrión antes de arrancar si no existen. Sin montaje
+# alcanzable Ajustes se enseña en solo lectura con el montaje
+# exacto que falta, sin fingir persistencia.
+Volume=%h/.config/podpot:%h/.config/podpot
+Volume=%h/.local/state/podpot:%h/.local/state/podpot
 # Directorios de journal del anfitrión, en solo lectura y en la misma
 # ruta: de ahí salen los logs por tarjeta, leídos con el journalctl
 # de la imagen. Descomenta los que existan en tu máquina —volátil en
@@ -93,11 +101,11 @@ Environment=PODPOT_BACKUP_DIR=%h/.local/state/podpot/backups
 # lee de otro sitio.
 # Environment=PODPOT_JOURNALCTL=/usr/bin/journalctl
 # Environment=PODPOT_JOURNAL_DIRS=/run/log/journal:/var/log/journal
-# Webhook de fallida y recuperación: descomenta con tu URL para
-# recibir un POST JSON cuando un servicio gobernado pase a
-# fallida o se recupere. Sin declarar, podpot no llama a nadie.
-# Cuando existan Ajustes (fase 5) se mudará allí. Ver
-# docs/webhook.md.
+# Webhook de fallida y recuperación: la URL vive en Ajustes y
+# manda al guardar sin reiniciar. Esta variable es solo la
+# semilla heredada mientras Ajustes no diga nada; el primer
+# guardado desde Ajustes la tapa. Sin URL, podpot no llama a
+# nadie. Ver docs/webhook.md y docs/ajustes.md.
 # Environment=PODPOT_WEBHOOK_URL=https://avisos.example.test/podpot
 
 # OIDC genérico completo. Sustituye los valores de ejemplo por los de tu
