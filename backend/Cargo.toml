@@ -17,8 +17,10 @@ publish = false
 # es parte del crate en 0.8.9 —`pub mod sse` sin `cfg`— y lo único que pedía la
 # feature `tokio` (que ya está) es el `KeepAliveStream` de los latidos. Tampoco se
 # añade ninguna caja de streams: el flujo se compone con `futures-util`, que ya
-# está por el `StreamExt` del cliente de D-Bus.
-axum = { version = "0.8.9", features = ["macros", "json", "tokio"] }
+# está por el `StreamExt` del cliente de D-Bus. La feature `ws` es la terminal:
+# el WebSocket propio contra exec de Podman, con frames, fragmentación, ping y
+# cierre resueltos por la librería en vez de reescribir el protocolo a mano.
+axum = { version = "0.8.9", features = ["macros", "json", "tokio", "ws"] }
 tokio = { version = "1.50.0", features = ["full"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
@@ -131,3 +133,6 @@ rsa = { version = "0.9.10", features = ["pem"] }
 # codifican aquí. Pinned a 0.22 porque es la única major que ya está en el árbol
 # —la arrastran `jsonwebtoken` y `wiremock`—.
 base64 = "0.22.1"
+# Cliente WebSocket de las pruebas de terminal: la misma versión que ya
+# arrastra la feature `ws` de axum, así que no añade paquetes al árbol.
+tokio-tungstenite = "0.29.0"

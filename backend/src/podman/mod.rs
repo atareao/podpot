@@ -8,8 +8,10 @@
 //! —[`BorradorPodman`]— y la descarga de imágenes de registro en
 //! otro —[`DescargadorPodman`]—, para no convertir la foto en un
 //! cliente que todo lo puede. El consumo vive en otro puerto
-//! —[`MedidorPodman`]— y terminal y limpieza son fases
-//! posteriores y no nacen aquí.
+//! —[`MedidorPodman`]— y la terminal en otro
+//! —[`TerminalPodman`]—: cada capacidad que muta o entra en un
+//! contenedor tiene su puerta, y la foto no gana poderes por
+//! compartir socket.
 //!
 //! La capa es degradable por contrato: si el socket no responde, el
 //! error viaja como dato para que el modelo se sirva con la capa
@@ -17,6 +19,9 @@
 //! esté parado.
 
 pub mod cliente;
+
+/// La terminal real sobre exec de la API compat.
+pub mod terminal;
 
 /// El doble de inventario: solo en pruebas, como el de registros.
 #[cfg(test)]
@@ -237,6 +242,115 @@ pub trait MedidorPodman: Send + Sync + fmt::Debug {
     /// La muestra cruda del contenedor, o por qué no se pudo
     /// medir ese contenedor en este ciclo.
     async fn medir(&self, contenedor: &str) -> Result<MuestraCruda, PodmanError>;
+}
+
+/// El tamaño de una terminal: columnas y filas de la tty.
+///
+/// Con cotas dichas: una tty de una columna no es una
+/// terminal y una de diez mil es un abuso contra el
+/// contenedor. Quien pide fuera de cota se rechaza antes
+/// de abrir, y el redimensionado fuera de cota se ignora
+/// sin matar la sesión.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TamanoTerminal {
+    /// Columnas de la tty.
+    pub columnas: u16,
+    /// Filas de la tty.
+    pub filas: u16,
+}
+
+impl TamanoTerminal {
+    /// Columnas mínimas y máximas admitidas.
+    pub const COLUMNAS: std::ops::RangeInclusive<u16> = 2..=500;
+    /// Filas mínimas y máximas admitidas.
+    pub const FILAS: std::ops::RangeInclusive<u16> = 1..=300;
+
+    /// Un tamaño dentro de cota, o `None` si se sale.
+    pub fn nuevo(columnas: u16, filas: u16) -> Option<Self> {
+        (Self::COLUMNAS.contains(&columnas) && Self::FILAS.contains(&filas))
+            .then_some(Self { columnas, filas })
+    }
+}
+
+impl Default for TamanoTerminal {
+    /// El defecto dicho cuando quien abre no declara
+    /// tamaño: 80 por 24, el de toda la vida, corregido
+    /// por el primer redimensionado del panel.
+    fn default() -> Self {
+        Self {
+            columnas: 80,
+            filas: 24,
+        }
+    }
+}
+
+/// Por qué no se pudo abrir una terminal.
+///
+/// Cada variante tiene su traducción HTTP estable y
+/// ninguna lleva la ruta del socket, credenciales ni
+/// contenido: el motivo se explica sin publicar el
+/// despliegue.
+#[derive(Debug, Error)]
+pub enum ErrorTerminal {
+    /// Ninguna shell de la lista existe en el contenedor.
+    #[error("el contenedor no tiene ninguna shell de la lista")]
+    SinShell,
+    /// El contenedor dejó de correr entre el modelo y el
+    /// exec, o Podman dice que no corre.
+    #[error("el contenedor no está en marcha")]
+    ContenedorParado,
+    /// El socket no contesta o la API contestó algo que
+    /// no se puede usar. El texto es para el registro.
+    #[error("la terminal no está disponible: {0}")]
+    NoDisponible(String),
+}
+
+/// Una sesión de terminal abierta dentro de un contenedor.
+///
+/// La salida llega en trozos tal cual salen de la tty y
+/// la entrada va tal cual entra: ni retención más allá
+/// del puente ni registro de lo tecleado o de la salida.
+/// Soltar la sesión sin cerrarla también la mata: una
+/// shell huérfana esperando entrada es justo lo que los
+/// límites quieren evitar.
+#[async_trait]
+pub trait SesionTerminal: Send + fmt::Debug {
+    /// La shell con la que se abrió, de la lista fija.
+    fn shell(&self) -> &str;
+
+    /// Manda entrada a la tty.
+    async fn enviar(&mut self, datos: &[u8]) -> Result<(), ErrorTerminal>;
+
+    /// Recibe el siguiente trozo de salida, o `None`
+    /// cuando la tty termina —la shell salió o el
+    /// contenedor se paró—.
+    async fn recibir(&mut self) -> Option<Vec<u8>>;
+
+    /// Redimensiona la tty. Un fallo no mata la sesión:
+    /// quien llama decide si lo dice o sigue.
+    async fn redimensionar(&mut self, tamano: TamanoTerminal) -> Result<(), ErrorTerminal>;
+
+    /// Cierra la sesión y mata la shell si sigue viva.
+    async fn cerrar(&mut self);
+}
+
+/// El puerto de terminal, separado del inventario, del
+/// borrador, del descargador y del medidor.
+///
+/// Solo sabe abrir una sesión dentro del contenedor que
+/// el modelo resolvió, probando la shell en orden fijo
+/// antes de abrir. Nada de terminal en el anfitrión: el
+/// contenedor entra por identificador resuelto, nunca
+/// por un nombre que llegó de fuera.
+#[async_trait]
+pub trait TerminalPodman: Send + Sync + fmt::Debug {
+    /// Abre la sesión, o dice por qué no: sin shell,
+    /// contenedor parado o terminal no disponible.
+    async fn abrir(
+        &self,
+        contenedor: &str,
+        tamano: TamanoTerminal,
+    ) -> Result<Box<dyn SesionTerminal>, ErrorTerminal>;
 }
 
 /// El puerto del inventario: lo único que el modelo conoce de Podman.

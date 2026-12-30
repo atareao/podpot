@@ -85,8 +85,9 @@ sondeo, porque cada lectura lee el journal en el servidor.
 
 ## Lo que falta
 
-- Webhook de unidad fallida y recuperación: PR 7 de la fase 3.
-- Limpiar huérfanos y abrir terminal se registrarán por el
-  mismo mecanismo cuando existan, en la fase 4.
+- Limpiar huérfanos se registrará por el mismo mecanismo
+  cuando exista, en el PR 5 de la fase 4. Abrir terminal ya
+  se registra desde el PR 3 de la fase 4, con su etiqueta
+  en la vista y sin nada de lo tecleado.
 - La lectura real del journal propio montado en la máquina
   de Lorenzo forma parte de la puerta de release.

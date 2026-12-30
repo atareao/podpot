@@ -125,9 +125,20 @@ parciales y las ausencias se dicen con su conteo y su motivo, y
 salir del panel deja dormir el colector. Ver
 [`docs/consumo-colector.md`](docs/consumo-colector.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase:
-terminal y limpieza protegida por referencias —los externos no
-tienen salida hasta entonces— (fase 4), auto-update nativo gobernado y ajustes
+El backend de la terminal ya está: un WebSocket tras la
+cerradura con reautenticación reciente abre una shell dentro
+del contenedor en marcha de un servicio —probada en orden
+fijo, nunca inventada, nunca en el anfitrión, nunca en
+externos ni en la tarjeta propia—, una sesión por servicio y
+cuatro en total, muerta al cerrar la pestaña y registrada sin
+nada de lo tecleado. La vista en el panel con xterm.js
+diferido es el paso siguiente y todavía no existe. Ver
+[`docs/terminal-backend.md`](docs/terminal-backend.md).
+
+Lo que podpot **todavía no es**, cada cosa con su fase: la
+vista de terminal en el panel y la limpieza protegida por
+referencias —los externos no tienen salida hasta entonces—
+(fase 4), auto-update nativo gobernado y ajustes
 —`AutoUpdate=` se enseña, no se gobierna; la URL del webhook
 se muda a ajustes ahí— (fase 5), y el despliegue especificado
 completo con el HOME entero montado e interfaz bilingüe

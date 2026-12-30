@@ -13,6 +13,7 @@ use tokio::sync::{broadcast, watch};
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
 use podpot::editor::generador::GeneradorQuadlet;
 use podpot::podman::cliente::{PodmanBorrado, PodmanDescarga, PodmanInventario, PodmanMedicion};
+use podpot::podman::terminal::PodmanTerminal;
 use podpot::registros::HubDeRegistros;
 use podpot::registros::journal::Journalctl;
 use podpot::state::{AppState, CAPACIDAD_DE_EVENTOS};
@@ -92,6 +93,11 @@ async fn main() -> ExitCode {
     // colector lo despierta solo si alguien mira el canal y
     // duerme sin suscriptores, sin peticiones que nadie verá.
     let medidor_podman = Arc::new(PodmanMedicion::new(config.podman_socket.clone()));
+    // La terminal comparte socket pero no puerto: entrar
+    // en un contenedor es la capacidad más delicada y
+    // vive separada, tras la cerradura y la
+    // reautenticación de su ruta.
+    let terminal_podman = Arc::new(PodmanTerminal::new(config.podman_socket.clone()));
     // El generador que valida al guardar: la ruta declarada o la
     // búsqueda de rutas conocidas. Sin generador alcanzable no hay
     // rama de error de arranque —abrir y leer sigue funcionando—:
@@ -118,6 +124,7 @@ async fn main() -> ExitCode {
         borrado_podman,
         descarga_podman,
         medidor_podman,
+        terminal_podman,
         generador,
         avisos_modelo,
         apagado,
