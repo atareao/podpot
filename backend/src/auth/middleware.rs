@@ -253,6 +253,7 @@ async fn con_cookie(estado: &AppState, jar: &CookieJar) -> Result<ResolucionDeSe
             sub = %claims.sub,
             "sesión denegada: la identidad no está en la lista permitida"
         );
+        crate::acciones::registrar(&claims.sub, "login", "sesion", "denied");
 
         return Ok(ResolucionDeSesion::NoPermitida);
     }
@@ -407,6 +408,7 @@ async fn renovar_con_proveedor(
                         sub = %identidad.sub,
                         "refresh denegado: la identidad ya no está en la lista permitida"
                     );
+                    crate::acciones::registrar(&identidad.sub, "login", "sesion", "denied");
                     auth.borrar_refresh_token(jti).await;
                     auth.revocar_jti(jti).await;
 

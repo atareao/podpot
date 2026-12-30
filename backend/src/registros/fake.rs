@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
-use super::{EventoDeLector, FuenteJournal, LineaCruda, UnidadDeTarjeta};
+use super::{EstadoDeJournal, EventoDeLector, FuenteJournal, LineaCruda, UnidadDeTarjeta};
 
 /// Una fuente de journal que no habla con nadie.
 #[derive(Debug)]
@@ -123,5 +123,28 @@ impl FuenteJournal for FakeJournal {
             cerrados.fetch_add(1, Ordering::SeqCst);
         });
         receptor
+    }
+
+    async fn cola_de_unidad(
+        &self,
+        unidad: &str,
+        lineas: usize,
+    ) -> Result<Vec<LineaCruda>, EstadoDeJournal> {
+        if let Some((reason, missing_mount)) = &self.degradado {
+            return Err(EstadoDeJournal::degradado(
+                reason.clone(),
+                missing_mount.clone(),
+            ));
+        }
+        let de_la_unidad: Vec<LineaCruda> = self
+            .iniciales
+            .lock()
+            .expect("cola del doble")
+            .iter()
+            .filter(|linea| linea.unit.as_deref() == Some(unidad))
+            .cloned()
+            .collect();
+        let desde = de_la_unidad.len().saturating_sub(lineas);
+        Ok(de_la_unidad[desde..].to_vec())
     }
 }

@@ -8,6 +8,7 @@
 //! `index.html` —la reserva que necesita una SPA, que resuelve sus rutas en el
 //! cliente—. Sin panel, lo que no es de la API es un `404` con la envoltura.
 
+pub mod acciones;
 pub mod auth;
 pub mod borrado;
 pub mod build;
@@ -34,23 +35,23 @@ use crate::state::AppState;
 
 /// Registra una acción de negocio como evento estructurado de tracing.
 ///
-/// Sin base de datos, el journal de la unidad es el registro: evento, actor
-/// `sub` si hay sesión, objetivo —fichero o unidad—, acción y resultado.
-/// Nunca contenido editado, secretos, credenciales ni email o grupos
-/// completos: el `sub` basta para saber quién, y lo demás no se apunta.
+/// Sin base de datos, el journal de la unidad es el registro: marca
+/// legible de vuelta, actor `sub` si hay sesión, objetivo —fichero o
+/// unidad—, acción y resultado, y la ventana en memoria que respalda
+/// la vista de últimas acciones. Nunca contenido editado, secretos,
+/// credenciales ni email o grupos completos: el `sub` basta para saber
+/// quién, y lo demás no se apunta.
 pub(crate) fn registrar_accion(
     identidad: Option<&SessionIdentity>,
     accion: &str,
     objetivo: &str,
     resultado: &str,
 ) {
-    tracing::info!(
-        evento = "accion",
-        actor = identidad.map(|i| i.sub.as_str()).unwrap_or("sin-sesion"),
+    crate::acciones::registrar(
+        identidad.map(|i| i.sub.as_str()).unwrap_or("sin-sesion"),
         accion,
         objetivo,
         resultado,
-        "acción registrada"
     );
 }
 
@@ -107,6 +108,7 @@ pub fn router(state: AppState) -> Router {
     // acordarse.
     let lecturas = Router::new()
         .route("/model", get(modelo::instantanea))
+        .route("/actions", get(acciones::ultimas))
         .route("/jobs/{id}", get(jobs::obtener))
         .route("/quadlets/{name}", get(quadlets::leer))
         .route("/editor/generator", get(editor::estado_generador))

@@ -9,6 +9,7 @@ import type { ResultadoBorrado, ResultadoEtiqueta } from '../types/editor'
 import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPanel'
 import { ModalDeRegistros } from '../components/ModalDeRegistros/ModalDeRegistros'
 import { ModalDeDetalles } from '../components/ModalDeDetalles/ModalDeDetalles'
+import { UltimasAcciones } from '../components/UltimasAcciones/UltimasAcciones'
 import { identidadDe } from '../identidad'
 import { useDetalleDeQuadlet } from '../hooks/useQuadlets'
 import { useAccionDelModelo, useModelo } from '../hooks/useModelo'
@@ -176,6 +177,11 @@ export default function Unidades() {
    * el bloqueo es reautenticación, a reautenticarse y a confirmar de
    * nuevo al volver, sin reejecutar nada solo.
    */
+  /** Las últimas acciones se refrescan al terminar lo de la sesión. */
+  const invalidarAcciones = () => {
+    void queryClient.invalidateQueries({ queryKey: claves.acciones })
+  }
+
   const ensenarResultado = (
     resultado: ResultadoDeAccionDelModelo | TrabajoDeAccion,
     nombre: string,
@@ -186,6 +192,7 @@ export default function Unidades() {
       irAReautenticar('/?reautenticado=1')
       return
     }
+    invalidarAcciones()
     if (resultado.outcome === 'ok') {
       avisar('success', `«${nombre}» ${VERBOS[tipo]}.`)
       return
@@ -303,6 +310,7 @@ export default function Unidades() {
    * No se reinició nada; la marca pendiente lo dice en el panel.
    */
   const alTerminarEtiqueta = (resultado: ResultadoEtiqueta) => {
+    invalidarAcciones()
     avisar('success', descripcionDeEtiqueta(resultado))
     void queryClient.invalidateQueries({ queryKey: claves.modelo })
   }
@@ -333,6 +341,7 @@ export default function Unidades() {
    * —parcial dicho parcial— y modelo refrescado.
    */
   const alTerminarBorrado = (resultado: ResultadoBorrado) => {
+    invalidarAcciones()
     avisar(
       resultado.outcome === 'ok' ? 'success' : 'error',
       descripcionDeBorrado(resultado),
@@ -376,6 +385,7 @@ export default function Unidades() {
   const alCancelarTrabajo = async (id: string) => {
     try {
       await cancelarTrabajo(id)
+      invalidarAcciones()
       avisar('success', 'Trabajo cancelado en cola.')
     } catch (error) {
       avisar('error', mensajeDeError(error))
@@ -439,6 +449,8 @@ export default function Unidades() {
         onUpdateTerminado={(trabajo, nombre) => void alTerminarUpdate(trabajo, nombre)}
         onInspeccionar={setEnInspeccion}
       />
+
+      <UltimasAcciones />
 
       {enRegistros !== null && (
         <ModalDeRegistros

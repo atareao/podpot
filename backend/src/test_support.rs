@@ -397,6 +397,25 @@ pub async fn entorno_oidc_con_registros(registros: Arc<FakeJournal>) -> Entorno 
     entorno
 }
 
+/// Un entorno en modo `oidc` con la fuente de registros y
+/// variables extra: la puerta de últimas acciones, que necesita
+/// la identidad propia declarada y el journal que se le inyecte.
+pub async fn entorno_oidc_con_registros_y_vars(
+    registros: Arc<FakeJournal>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    let mut vars: Vec<(&str, &str)> = extra.to_vec();
+    vars.extend([
+        ("PODPOT_OIDC_ISSUER_URL", EMISOR_CAIDO),
+        ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+        ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+        ("PODPOT_SECRET", SECRETO),
+        ("PODPOT_ALLOWED_USERS", SUB),
+    ]);
+
+    montar_con_vars(Arc::new(FakeSystemd::demo()), None, &vars, registros).await
+}
+
 /// Un entorno en modo `oidc` con variables extra sobre las de siempre.
 ///
 /// Las extra van después y la búsqueda se queda con la primera

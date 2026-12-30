@@ -40,6 +40,14 @@ vi.mock('../api/modelo', () => ({
   ejecutarUpdate: vi.fn(),
 }))
 
+vi.mock('../api/acciones', () => ({
+  obtenerUltimasAcciones: vi.fn().mockResolvedValue({
+    source: 'memory',
+    journal: { state: 'degraded', reason: 'sin journal en la prueba' },
+    actions: [],
+  }),
+}))
+
 vi.mock('../api/quadlets', () => ({
   obtenerQuadlet: vi.fn(),
 }))

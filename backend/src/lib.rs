@@ -10,6 +10,7 @@
 //!
 //! * [`config`] — la configuración leída del entorno y sus reglas de arranque.
 //! * [`error`] — el error tipado de la aplicación y su traducción a HTTP.
+//! * [`acciones`] — el registro de acciones con marca y su ventana.
 //! * [`api`] — el servidor HTTP: envoltura JSON, rutas y manejadores.
 //! * [`auth`] — la autenticación OIDC: sesión, flujo de entrada y *gate*.
 //! * [`fanout`] — el fan-out: convierte avisos de cambio en instantáneas publicadas.
@@ -23,6 +24,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod acciones;
 pub mod api;
 pub mod auth;
 pub mod config;

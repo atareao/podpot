@@ -98,9 +98,20 @@ Lo que podpot es hoy:
   salida dicha, porque el pull por API no hereda esa
   credencial. La ficha del `.image` descarga por la misma vía
   sin reiniciar nada. Ver
-  [`docs/update-manual.md`](docs/update-manual.md).
+  [`docs/update-manual.md`](docs/update-manual.md). Cada
+  acción —arrancar, parar, reiniciar, Down, Build, Update,
+  crear, editar, restaurar, mover, renombrar, borrar,
+  cancelar, iniciar y cerrar sesión y las denegaciones por
+  lista permitida— queda registrada en el journal de la
+  propia unidad de podpot con actor, acción, objetivo y
+  resultado, nunca contenido editado ni secretos, y el panel
+  enseña las últimas 100 leídas de ese journal; sin journal
+  alcanzable enseña solo desde el arranque y lo dice con el
+  montaje que falta. Ver
+  [`docs/ultimas-acciones.md`](docs/ultimas-acciones.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase: gráficas de
+Lo que podpot **todavía no es**, cada cosa con su fase: el
+webhook de fallos (fase 3, último PR), gráficas de
 consumo, terminal y limpieza protegida por referencias —los
 externos no tienen salida hasta entonces— (fase 4), auto-update
 nativo gobernado y ajustes —`AutoUpdate=` se enseña, no se
