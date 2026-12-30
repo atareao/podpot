@@ -588,13 +588,32 @@ fn accion_de_ruta(accion: &str) -> Result<UnitAction, AppError> {
     })
 }
 
+/// El bloqueo de accionar un recurso, con el mismo orden de
+/// guardas que el resto de acciones sobre el grafo.
+///
+/// Lo usa Build para su preflight: un `.build` inválido, con
+/// conflicto, con la capa caída o sin cargar bloquea con el
+/// código de la casa, sin inventar uno paralelo.
+pub(crate) fn bloqueo_de_recurso(recurso: &Recurso) -> Option<(String, String)> {
+    bloqueo(&Vista::from(recurso), UnitAction::Restart, None)
+}
+
 /// Las unidades de una tarjeta para su hub, con el criterio del
 /// flujo de logs: fuera la unidad cargada desde otra ruta.
+///
+/// Entran los servicios y los `.build` que la tarjeta
+/// referencia: la salida del journal de una construcción se lee
+/// en el flujo de la tarjeta, y la membresía es una sola lista
+/// para suscripción y publicación, para que publicar nunca
+/// sustituya el hub que un visor abierto está leyendo. La
+/// descarga de un `.image` es de Update y ampliará la lista
+/// con el mismo gesto.
 pub(crate) fn unidades_de_tarjeta(
     foto: &InstantaneaModelo,
     tarjeta: &str,
 ) -> Vec<crate::registros::UnidadDeTarjeta> {
-    foto.services
+    let mut unidades: Vec<crate::registros::UnidadDeTarjeta> = foto
+        .services
         .iter()
         .filter(|servicio| servicio.card_id == tarjeta)
         .filter(|servicio| servicio.systemd.origin_matches != Some(false))
@@ -602,7 +621,22 @@ pub(crate) fn unidades_de_tarjeta(
             file: servicio.id.clone(),
             unit: servicio.systemd.expected_unit.clone(),
         })
-        .collect()
+        .collect();
+    if let Some(tarjeta) = foto.cards.iter().find(|candidata| candidata.id == tarjeta) {
+        for recurso in tarjeta
+            .resource_ids
+            .iter()
+            .filter_map(|id| foto.resources.iter().find(|r| &r.id == id))
+            .filter(|recurso| recurso.kind == "build")
+            .filter(|recurso| recurso.systemd.origin_matches != Some(false))
+        {
+            unidades.push(crate::registros::UnidadDeTarjeta {
+                file: recurso.id.clone(),
+                unit: recurso.systemd.expected_unit.clone(),
+            });
+        }
+    }
+    unidades
 }
 
 /// `POST /api/v1/model/cards/{id}/{action}` — la tarjeta, solo

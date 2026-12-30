@@ -17,6 +17,8 @@ vi.mock('../api/modelo', () => ({
   cancelarTrabajo: vi.fn(),
   planDownTarjeta: vi.fn(),
   ejecutarDownTarjeta: vi.fn(),
+  planBuild: vi.fn(),
+  ejecutarBuild: vi.fn(),
 }))
 
 vi.mock('../api/quadlets', () => ({

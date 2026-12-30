@@ -80,10 +80,16 @@ What podpot is today:
   files always— and step-up reauthentication; the removed
   network comes back on start because its file is untouched.
   See [`docs/down-con-lista-exacta.md`](docs/down-con-lista-exacta.md)
-  (Spanish).
+  (Spanish). Build per card builds the images of the `.build`
+  files it references —deduplicated, shared ones warning which
+  other cards they affect— and restarts no container; the new
+  image applies on the next restart, and a card with no `.build`
+  shows the button disabled with the reason. The `.build` record
+  builds through the same path. See
+  [`docs/build-separado.md`](docs/build-separado.md) (Spanish).
 
-What podpot is **not** yet, each with its phase: Build or
-Update per card (rest of phase 3), usage graphs,
+What podpot is **not** yet, each with its phase: Update per
+card (rest of phase 3), usage graphs,
 terminal and reference-safe cleanup —externals have no exit until
 then— (phase 4), governed native auto-update and settings
 (`AutoUpdate=` is shown, not governed) (phase 5), and the full

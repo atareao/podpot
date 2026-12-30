@@ -179,7 +179,7 @@ export default function Unidades() {
   const ensenarResultado = (
     resultado: ResultadoDeAccionDelModelo | TrabajoDeAccion,
     nombre: string,
-    tipo: AccionDeUnidad | 'down',
+    tipo: AccionDeUnidad | 'down' | 'build',
   ) => {
     const elementos = esTrabajo(resultado) ? resultado.elements : resultado.results
     if (elementos.some((elemento) => elemento.code === 'reauth_required')) {
@@ -350,6 +350,17 @@ export default function Unidades() {
     void queryClient.invalidateQueries({ queryKey: claves.modelo })
   }
 
+  /**
+   * Build aceptado como trabajo: se espera su desenlace por el
+   * canal y se enseña por elemento, parcial dicho parcial.
+   * Construir no reinició ningún contenedor.
+   */
+  const alTerminarBuild = async (trabajo: TrabajoDeAccion, nombre: string) => {
+    const resultado = await esperarTrabajo(trabajo)
+    ensenarResultado(resultado, nombre, 'build')
+    void queryClient.invalidateQueries({ queryKey: claves.modelo })
+  }
+
   /** Cancela un trabajo en cola; lo empezado no se ofrece. */
   const alCancelarTrabajo = async (id: string) => {
     try {
@@ -413,6 +424,7 @@ export default function Unidades() {
         onVerRegistrosTarjeta={alVerRegistrosTarjeta}
         onBorradoTerminado={alTerminarBorrado}
         onDownTerminado={(trabajo, nombre) => void alTerminarDown(trabajo, nombre)}
+        onBuildTerminado={(trabajo, nombre) => void alTerminarBuild(trabajo, nombre)}
         onInspeccionar={setEnInspeccion}
       />
 

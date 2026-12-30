@@ -2,6 +2,7 @@ import { peticion } from './client'
 import type { AccionDeUnidad } from '../types/api'
 import type {
   InstantaneaDelModelo,
+  PlanDeBuild,
   PlanDeDown,
   RespuestaDeAccion,
   TrabajoDeAccion,
@@ -90,4 +91,44 @@ export function ejecutarDownTarjeta(
       },
     },
   )
+}
+
+/** Desde dónde se pide Build: la tarjeta o la ficha del `.build`. */
+export type DestinoDeBuild = 'tarjeta' | 'entidad'
+
+function rutaDeBuild(destino: DestinoDeBuild, id: string): string {
+  return destino === 'tarjeta'
+    ? `/model/cards/${encodeURIComponent(id)}/build`
+    : `/model/entities/${encodeURIComponent(id)}/build`
+}
+
+/**
+ * `POST /api/v1/model/cards/{id}/build/plan` o
+ * `POST /api/v1/model/entities/{file}/build/plan`: el plan
+ * ligero de Build sin tocar nada, con aviso de compartido.
+ */
+export function planBuild(
+  destino: DestinoDeBuild,
+  id: string,
+): Promise<PlanDeBuild> {
+  return peticion<PlanDeBuild>(`${rutaDeBuild(destino, id)}/plan`, {
+    method: 'POST',
+    cuerpo: {},
+  })
+}
+
+/**
+ * Ejecuta la lista confirmada del plan de Build como trabajo;
+ * si la membresía cambió desde el plan, el servidor bloquea
+ * sin construir. Ningún contenedor se reinicia por construir.
+ */
+export function ejecutarBuild(
+  destino: DestinoDeBuild,
+  id: string,
+  plan: PlanDeBuild,
+): Promise<TrabajoDeAccion> {
+  return peticion<TrabajoDeAccion>(rutaDeBuild(destino, id), {
+    method: 'POST',
+    cuerpo: { builds: plan.builds.map((build) => build.id) },
+  })
 }

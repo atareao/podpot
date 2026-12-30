@@ -339,3 +339,38 @@ export interface PlanDeDown {
   blockers: BloqueoDeDown[]
   executable: boolean
 }
+
+/** Una tarjeta afectada por construir un `.build`. */
+export interface TarjetaAfectadaPorBuild {
+  id: string
+  name: string
+}
+
+/** Un `.build` dentro del plan, deduplicado. */
+export interface BuildDelPlan {
+  id: string
+  unit: string
+  /** Imagen resultante declarada, si el modelo la conoce. */
+  image?: string
+  shared: boolean
+  /** Las demás tarjetas que lo usan, por nombre. */
+  shared_with: string[]
+  affected_cards: TarjetaAfectadaPorBuild[]
+  /** Servicios que usarán la imagen nueva en su próximo reinicio. */
+  affected_services: string[]
+}
+
+/**
+ * El plan ligero de un Build: `.build` a construir deduplicados,
+ * compartidos con las tarjetas afectadas, avisos y bloqueos.
+ * Ejecutar devuelve la lista y el servidor bloquea si cambió.
+ */
+export interface PlanDeBuild {
+  target_type: string
+  target_id: string
+  target_name: string
+  builds: BuildDelPlan[]
+  warnings: string[]
+  blockers: BloqueoDeDown[]
+  executable: boolean
+}

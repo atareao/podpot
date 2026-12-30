@@ -6,6 +6,7 @@ describe('etiquetaDeAccionEnCurso', () => {
     expect(etiquetaDeAccionEnCurso('stop')).toBe('parada')
     expect(etiquetaDeAccionEnCurso('restart')).toBe('reiniciada')
     expect(etiquetaDeAccionEnCurso('down')).toBe('bajada')
+    expect(etiquetaDeAccionEnCurso('build')).toBe('construida')
   })
 
   it('cae al tipo crudo de systemd si no lo conoce', () => {

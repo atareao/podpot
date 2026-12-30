@@ -5,9 +5,10 @@ tarjeta, servicio y recurso nacen como trabajos en segundo plano
 con progreso en directo y salida mezclada en los logs de la
 tarjeta, como en dockrs. Down también nace como trabajo, con
 plan exacto confirmado antes; ver
-[`down-con-lista-exacta.md`](down-con-lista-exacta.md). Build y
-Update nacerán como trabajos en sus PR de la fase 3; todavía no
-existen.
+[`down-con-lista-exacta.md`](down-con-lista-exacta.md). Build
+nace igual, con plan ligero y sin reiniciar contenedores; ver
+[`build-separado.md`](build-separado.md). Update nacerá como
+trabajo en su PR de la fase 3; todavía no existe.
 
 ## Cómo nacen y cómo contestan
 

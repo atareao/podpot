@@ -80,9 +80,16 @@ Lo que podpot es hoy:
   siempre— y reautenticación reciente; la red retirada vuelve
   sola al arrancar porque su archivo no se toca. Ver
   [`docs/down-con-lista-exacta.md`](docs/down-con-lista-exacta.md).
+  Build de tarjeta construye las imágenes de los `.build` que
+  referencia —deduplicados, con aviso de compartido y tarjetas
+  afectadas— y no reinicia ningún contenedor; la imagen nueva
+  se aplica en el próximo reinicio, y una tarjeta sin `.build`
+  enseña el botón desactivado con el motivo. La ficha del
+  `.build` construye por la misma vía. Ver
+  [`docs/build-separado.md`](docs/build-separado.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase: Build
-ni Update de tarjeta (resto de la fase 3), gráficas de
+Lo que podpot **todavía no es**, cada cosa con su fase: Update
+de tarjeta (resto de la fase 3), gráficas de
 consumo, terminal y limpieza protegida por referencias —los
 externos no tienen salida hasta entonces— (fase 4), auto-update
 nativo gobernado y ajustes —`AutoUpdate=` se enseña, no se
