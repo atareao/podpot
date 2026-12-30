@@ -203,6 +203,23 @@ const CODE_PARTIAL_DELETE: &str = "partial_delete";
 /// El código de una recarga fallida con los archivos ya borrados.
 const CODE_RELOAD_FAILED_AFTER_DELETE: &str = "reload_failed_after_delete";
 
+/// El código de un contenedor sin ninguna shell de la lista.
+const CODE_TERMINAL_NO_SHELL: &str = "terminal_no_shell";
+
+/// El código de una terminal pedida sobre un contenedor que no
+/// está en marcha.
+const CODE_TERMINAL_NOT_RUNNING: &str = "terminal_container_not_running";
+
+/// El código de una segunda terminal sobre el mismo servicio.
+const CODE_TERMINAL_ALREADY_OPEN: &str = "terminal_session_already_open";
+
+/// El código de la quinta terminal simultánea.
+const CODE_TERMINAL_LIMIT: &str = "terminal_session_limit";
+
+/// El código de una terminal que no se puede abrir porque
+/// Podman no contesta o su capa está degradada.
+const CODE_TERMINAL_UNAVAILABLE: &str = "terminal_unavailable";
+
 /// El mensaje con el que el cliente recibe que su identidad no tiene acceso.
 ///
 /// Genérico a propósito: no revela qué usuarios o grupos sí están permitidos.
@@ -328,6 +345,26 @@ pub enum AppError {
     #[error("{0}")]
     UpdatePlanChanged(String),
 
+    /// El contenedor no tiene ninguna shell de la lista.
+    #[error("{0}")]
+    TerminalNoShell(String),
+
+    /// El contenedor no está en marcha.
+    #[error("{0}")]
+    TerminalNotRunning(String),
+
+    /// El servicio ya tiene una terminal abierta.
+    #[error("{0}")]
+    TerminalAlreadyOpen(String),
+
+    /// Ya hay cuatro terminales abiertas.
+    #[error("{0}")]
+    TerminalLimit(String),
+
+    /// Podman no contesta o su capa está degradada.
+    #[error("{0}")]
+    TerminalUnavailable(String),
+
     /// La capa de systemd falló. Cada variante suya tiene su propia traducción.
     #[error(transparent)]
     Systemd(#[from] SystemdError),
@@ -447,6 +484,23 @@ impl IntoResponse for AppError {
             Self::UpdatePlanChanged(motivo) => {
                 (StatusCode::CONFLICT, CODE_UPDATE_PLAN_CHANGED, motivo)
             }
+            Self::TerminalNoShell(motivo) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                CODE_TERMINAL_NO_SHELL,
+                motivo,
+            ),
+            Self::TerminalNotRunning(motivo) => {
+                (StatusCode::CONFLICT, CODE_TERMINAL_NOT_RUNNING, motivo)
+            }
+            Self::TerminalAlreadyOpen(motivo) => {
+                (StatusCode::CONFLICT, CODE_TERMINAL_ALREADY_OPEN, motivo)
+            }
+            Self::TerminalLimit(motivo) => (StatusCode::CONFLICT, CODE_TERMINAL_LIMIT, motivo),
+            Self::TerminalUnavailable(motivo) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                CODE_TERMINAL_UNAVAILABLE,
+                motivo,
+            ),
             Self::Systemd(causa) => traducir_systemd(causa),
             Self::Quadlet(causa) => traducir_quadlet(causa),
             Self::Config(causa) => {

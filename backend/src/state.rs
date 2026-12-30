@@ -13,11 +13,14 @@ use std::sync::Arc;
 
 use tokio::sync::{broadcast, watch};
 
+use crate::api::terminal::RegistroSesionesTerminal;
 use crate::auth::AuthState;
 use crate::config::Config;
 use crate::consumo::{ColectorConsumo, ObjetivosDelModelo};
 use crate::editor::generador::ValidadorQuadlet;
-use crate::podman::{BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman};
+use crate::podman::{
+    BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman, TerminalPodman,
+};
 use crate::registros::HubDeRegistros;
 use crate::systemd::SystemdClient;
 use crate::trabajos::RegistroTrabajos;
@@ -104,6 +107,20 @@ pub struct AppState {
     /// tras la gracia, lo duerme y suelta la ventana. Nace
     /// dormido en cada arranque, sin ventana que enseñar.
     pub consumo: Arc<ColectorConsumo>,
+    /// El puerto de terminal dentro del contenedor.
+    ///
+    /// Detrás de un `Arc<dyn …>` como los demás puertos:
+    /// en producción el cliente exec por el socket y en
+    /// pruebas el doble con eco. El registro de sesiones
+    /// vivas vive en la API, no aquí: el puerto solo sabe
+    /// abrir.
+    pub terminal_podman: Arc<dyn TerminalPodman>,
+    /// Las terminales vivas: una por servicio y cuatro en
+    /// total, con el hueco reservado antes de crear el
+    /// exec. Nace vacío en cada arranque, con las
+    /// sesiones que lo llenarían muertas con el proceso
+    /// anterior.
+    pub sesiones_terminal: RegistroSesionesTerminal,
     /// El avisador del webhook de fallida y recuperación.
     ///
     /// Es `Some` **sólo** con URL configurada, como la
@@ -141,6 +158,7 @@ impl AppState {
         borrado_podman: Arc<dyn BorradorPodman>,
         descarga_podman: Arc<dyn DescargadorPodman>,
         medidor_podman: Arc<dyn MedidorPodman>,
+        terminal_podman: Arc<dyn TerminalPodman>,
         generador: Arc<dyn ValidadorQuadlet>,
         avisos_modelo: broadcast::Sender<()>,
         apagado: watch::Receiver<bool>,
@@ -173,6 +191,8 @@ impl AppState {
             borrado_podman,
             descarga_podman,
             generador,
+            terminal_podman,
+            sesiones_terminal: RegistroSesionesTerminal::new(),
             avisos_modelo,
             apagado,
             auth,

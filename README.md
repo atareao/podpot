@@ -124,9 +124,19 @@ with their counts and reasons, and leaving the panel lets the
 collector sleep. See
 [`docs/consumo-colector.md`](docs/consumo-colector.md) (Spanish).
 
-What podpot is **not** yet, each with its phase: terminal and
-reference-safe cleanup —externals have no exit until
-then— (phase 4), governed native auto-update and settings
+The terminal backend is in: a WebSocket behind the lock with
+recent re-authentication opens a shell inside a running
+service container —probed in fixed order, never invented,
+never on the host, never on externals or on podpot's own
+card—, one session per service and four in total, dying with
+the tab and recorded without anything typed. The panel view
+with deferred xterm.js is the next step and does not exist
+yet. See [`docs/terminal-backend.md`](docs/terminal-backend.md)
+(Spanish).
+
+What podpot is **not** yet, each with its phase: the terminal
+panel view and reference-safe cleanup —externals have no exit
+until then— (phase 4), governed native auto-update and settings
 (`AutoUpdate=` is shown, not governed; the webhook URL moves to
 settings there) (phase 5), and the full
 specified deployment with the whole HOME mounted plus bilingual

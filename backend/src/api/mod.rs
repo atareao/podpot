@@ -22,6 +22,7 @@ pub mod modelo;
 pub mod quadlets;
 pub mod response;
 pub mod security;
+pub mod terminal;
 pub mod update;
 
 use std::path::Path;
@@ -98,9 +99,10 @@ pub fn router(state: AppState) -> Router {
     // La salud es lo único público en cualquier modo.
     let public = Router::new().route("/health", get(health::health));
 
-    // La superficie de negocio se parte en lecturas, canales SSE y
-    // mutaciones porque la capa de seguridad HTTP se cuelga solo de las
-    // dos últimas —CSRF y Origin en mutaciones, Origin en SSE— con
+    // La superficie de negocio se parte en lecturas, canales SSE,
+    // terminal y mutaciones porque la capa de seguridad HTTP se cuelga
+    // solo de las tres últimas —CSRF y Origin en mutaciones, Origin en
+    // SSE y en el WebSocket— con
     // `route_layer`, como el *gate*: así no alcanza a los *fallbacks* y
     // el `404`/`405` con envoltura se preserva. Una ruta de mutación
     // nueva tiene que nacer en `mutaciones`, o nacerá sin guarda CSRF.
@@ -132,6 +134,20 @@ pub fn router(state: AppState) -> Router {
         .route("/jobs/stream", get(jobs::stream))
         .route("/model/cards/{id}/logs/stream", get(logs::stream))
         .route("/usage/stream", get(consumo::stream))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            security::mutacion_o_sse,
+        ));
+
+    // La terminal en su propia mitad: un WebSocket no puede
+    // traer la cabecera CSRF, así que su guarda es la de los
+    // canales —gate, Host, Origin— más la reautenticación
+    // reciente que el manejador comprueba antes de aceptar.
+    let terminal = Router::new()
+        .route(
+            "/model/entities/{file}/terminal/stream",
+            get(terminal::stream),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             security::mutacion_o_sse,
@@ -219,7 +235,7 @@ pub fn router(state: AppState) -> Router {
             security::mutacion_o_sse,
         ));
 
-    let negocio = lecturas.merge(canales).merge(mutaciones);
+    let negocio = lecturas.merge(canales).merge(terminal).merge(mutaciones);
 
     // Con proveedor, el flujo de entrada es público y las rutas de sesión, de
     // negocio; sin él, ni unas ni otras se declaran —contestan el `404` de la

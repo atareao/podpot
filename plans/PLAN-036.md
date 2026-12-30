@@ -26,8 +26,8 @@ plan de fase 4 entregado a Lorenzo el 2026-12-30.
 | Orden | PR | Rama | Estado |
 |---:|---|---|---|
 | 1 | Colector de consumo | `feature/usage-collector` | fusionado en el PR #104: puerto de medición sobre la API compat, colector que duerme con ventana de 60 y gracia de 15 segundos, agregación por tarjeta honesta y canal SSE con degradado dicho |
-| 2 | Consumo en el panel | `feature/usage-panel` | hecho en local, sin subir: suscripción de la pantalla que despierta y suelta el colector, cifras por tarjeta, servicio y externo, gráfica SVG propia de 2 minutos en tarjeta y ficha con huecos y resumen, parciales y ausencias enseñados y recuentos titulados como recuentos |
-| 3 | Terminal en backend | por fijar | pendiente: puerto de exec, WebSocket tras la cerradura con reautenticación, shell en orden fijo, límites de sesión y registro de apertura sin tecleo |
+| 2 | Consumo en el panel | `feature/usage-panel` | fusionado en el PR #105: suscripción de la pantalla que despierta y suelta el colector, cifras por tarjeta, servicio y externo, gráfica SVG propia de 2 minutos en tarjeta y ficha con huecos y resumen, parciales y ausencias enseñados y recuentos titulados como recuentos |
+| 3 | Terminal en backend | `feature/terminal-backend` | hecho en local, sin subir: puerto de exec con shell probada en orden fijo antes de abrir, WebSocket tras la cerradura con reautenticación antes de aceptar, protocolo binario/control con topes, una sesión por servicio y cuatro en total con reserva, muerte al cerrar con retirada forzada, cierre dicho si el contenedor se para a mitad y registro de apertura y rechazos sin tecleo |
 | 4 | Terminal en el panel | por fijar | pendiente: botón por servicio con motivos, xterm.js diferido y medido en CI, redimensionado y cierre limpio con la pestaña |
 | 5 | Limpieza protegida | por fijar | pendiente: elegibilidad contra referencias, espacio estimado bajo demanda, página con lista exacta y ejecución como trabajo con parcial |
 | 6 | Cierre de la fase 4 | por fijar | pendiente: guías, estado hecho, guardas de publicación con prueba negativa y este plan archivado con la puerta abierta |
