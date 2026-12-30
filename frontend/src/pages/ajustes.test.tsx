@@ -84,7 +84,9 @@ describe('página de Ajustes', () => {
     montar()
 
     expect(await screen.findByRole('heading', { name: 'Ajustes' })).toBeInTheDocument()
-    expect(screen.getByText('variable heredada del Quadlet')).toBeInTheDocument()
+    // El título se pinta sin esperar la consulta: la etiqueta de origen
+    // solo existe cuando los ajustes llegan, así que se espera por ella.
+    expect(await screen.findByText('variable heredada del Quadlet')).toBeInTheDocument()
     expect(
       screen.getByText(
         'Hoy manda la variable heredada del Quadlet; el primer guardado desde aquí escribe el valor o el apagado y la variable deja de mandar.',
@@ -126,7 +128,8 @@ describe('página de Ajustes', () => {
     montar()
 
     await screen.findByRole('heading', { name: 'Ajustes' })
-    await usuario.click(screen.getByRole('button', { name: 'Guardar ajustes' }))
+    // Igual que arriba: el botón solo existe con los ajustes cargados.
+    await usuario.click(await screen.findByRole('button', { name: 'Guardar ajustes' }))
     expect(
       await screen.findByText('se esperaba una hora HH:MM de 24 horas'),
     ).toBeInTheDocument()

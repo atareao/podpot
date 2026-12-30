@@ -79,7 +79,9 @@ describe('página de creación', () => {
     expect(within(aviso).getByText('Cada camino termina en el editor')).toBeInTheDocument()
     expect(within(aviso).getByText(/sin arrancar nada/i)).toBeInTheDocument()
     expect(
-      within(aviso).getByText(/no escribe AutoUpdate= hasta la fase 5/i),
+      within(aviso).getByText(
+        'La plantilla mínima va precargada como texto, con la etiqueta ya puesta donde toca. Guardar en el editor valida con el generador, escribe el archivo y recarga systemd sin arrancar nada: arrancar sigue siendo decisión tuya. La plantilla no escribe AutoUpdate= todavía.',
+      ),
     ).toBeInTheDocument()
     expect(screen.queryByText(/formulario tipado provisional/i)).not.toBeInTheDocument()
   })
