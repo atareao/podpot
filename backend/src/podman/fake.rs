@@ -663,6 +663,42 @@ impl super::SesionTerminal for SesionFabricada {
 
 #[async_trait]
 impl super::TerminalPodman for std::sync::Arc<FakeTerminal> {
+    async fn comprobar_shell(&self, contenedor: &str) -> Result<String, super::ErrorTerminal> {
+        self.pedidos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .push(contenedor.to_owned());
+        if *self
+            .caido
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+        {
+            return Err(super::ErrorTerminal::NoDisponible(
+                "el doble finge un Podman caído".to_owned(),
+            ));
+        }
+        if *self
+            .parado
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+        {
+            return Err(super::ErrorTerminal::ContenedorParado);
+        }
+        if *self
+            .sin_shell
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+        {
+            return Err(super::ErrorTerminal::SinShell);
+        }
+        Ok(self
+            .shell
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
+            .unwrap_or_else(|| "/bin/sh".to_owned()))
+    }
+
     async fn abrir(
         &self,
         contenedor: &str,

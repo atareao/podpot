@@ -13,6 +13,9 @@ const RE_ANTD = /node_modules\/antd\//
 const RE_ANTD_RC =
   /node_modules\/(@ant-design|@rc-component|rc-[^/]+)\//
 const RE_QUERY = /node_modules\/@tanstack\//
+// La terminal va en chunk propio y diferido: si cayera en el `vendor`
+// genérico, la primera carga pagaría xterm.js sin abrir ningún diálogo.
+const RE_TERMINAL = /node_modules\/@xterm\//
 const REACT_PACKAGES = [
   'react',
   'react-dom',
@@ -26,6 +29,7 @@ const vendorChunk = (id: string): string | undefined => {
   if (RE_ANTD.test(id)) return 'vendor-antd'
   if (RE_ANTD_RC.test(id)) return 'vendor-antd-rc'
   if (RE_QUERY.test(id)) return 'vendor-query'
+  if (RE_TERMINAL.test(id)) return 'vendor-terminal'
   if (REACT_PACKAGES.some((pkg) => id.includes(`node_modules/${pkg}/`))) {
     return 'vendor-react'
   }

@@ -1,6 +1,7 @@
 import { isValidElement } from 'react'
 import type { ReactElement } from 'react'
 import {
+  CodeOutlined,
   DeleteOutlined,
   EditOutlined,
   FileTextOutlined,
@@ -24,6 +25,7 @@ const CASOS: readonly Caso[] = [
   { accion: 'edit', Icono: EditOutlined, etiqueta: 'Editar' },
   { accion: 'logs', Icono: FileTextOutlined, etiqueta: 'Logs' },
   { accion: 'borrar', Icono: DeleteOutlined, etiqueta: 'Borrar' },
+  { accion: 'terminal', Icono: CodeOutlined, etiqueta: 'Terminal' },
 ]
 
 describe('acciones-icono', () => {

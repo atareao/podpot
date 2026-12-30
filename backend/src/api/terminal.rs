@@ -8,7 +8,11 @@
 //! alguno; la sesión se abre entera —sondas de shell y exec
 //! arrancado— antes de aceptar, así el sin shell y el
 //! parado contestan en la envoltura habitual donde el panel
-//! puede enseñarlos. Si el upgrade no se completa, la
+//! puede enseñarlos, y el diagnóstico
+//! `POST …/terminal/check` repite las comprobaciones sin
+//! abrir ni registrar para que el navegador, que no ve
+//! el cuerpo del rechazo del upgrade, enseñe el motivo
+//! exacto. Si el upgrade no se completa, la
 //! sesión abierta se suelta y su cierre la mata: no queda
 //! shell huérfana esperando a nadie.
 //!
@@ -26,10 +30,11 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Extension, Path, Query, State};
 use axum::response::Response;
 use futures_util::{SinkExt, StreamExt};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::api::modelo::construir;
 use crate::api::registrar_accion;
+use crate::api::response::ApiResponse;
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::error::AppError;
 use crate::podman::{ErrorTerminal, SesionTerminal, TamanoTerminal};
@@ -79,6 +84,22 @@ impl RegistroSesionesTerminal {
     /// Un registro vacío, como al arrancar el proceso.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Mira si habría hueco, sin reservarlo: el
+    /// diagnóstico dice el límite sin tocar el registro.
+    fn comprobar(&self, archivo: &str) -> Result<(), ErrorReserva> {
+        let vivas = self
+            .interior
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner());
+        if vivas.contains(archivo) {
+            return Err(ErrorReserva::YaAbierta);
+        }
+        if vivas.len() >= MAXIMO_DE_SESIONES {
+            return Err(ErrorReserva::Limite);
+        }
+        Ok(())
     }
 
     /// Reserva el hueco de un servicio o dice por qué no.
@@ -144,6 +165,168 @@ impl TamanoQuery {
     }
 }
 
+/// El contenedor al que entraría la terminal de un
+/// servicio, resuelto contra el modelo, o el rechazo
+/// dicho. Compartido por la apertura y el diagnóstico:
+/// mismas comprobaciones, mismo orden y mismos códigos.
+/// `registrar` distingue el intento de apertura —que
+/// queda en el registro— del diagnóstico, que no deja
+/// rastro porque el intento ya se registró.
+async fn resolver_contenedor(
+    state: &AppState,
+    archivo: &str,
+    identidad: Option<&SessionIdentity>,
+    registrar: bool,
+) -> Result<String, AppError> {
+    let instantanea = construir(state).await;
+    let Some(servicio) = instantanea
+        .services
+        .iter()
+        .find(|servicio| servicio.id == archivo)
+    else {
+        // Desconocido o no servicio —recurso, externo o
+        // archivo no gobernado—: no hay terminal que abrir
+        // y no se registra el sondeo.
+        return Err(SystemdError::UnitNotFound {
+            unit: archivo.to_owned(),
+        }
+        .into());
+    };
+
+    if servicio.protected {
+        // La propia: esa shell correría junto al socket, el
+        // bus y los secretos.
+        if registrar {
+            registrar_accion(identidad, "terminal", archivo, "protected");
+        }
+        return Err(AppError::ProtectedUnit(
+            "la terminal de la tarjeta propia está bloqueada: esa shell correría junto al socket, el bus y los secretos"
+                .to_owned(),
+        ));
+    }
+
+    if instantanea.layers.podman.status != "ok" {
+        return Err(AppError::TerminalUnavailable(
+            "la capa de Podman está degradada y no se sabe si el contenedor corre".to_owned(),
+        ));
+    }
+
+    // Manda el contenedor real resuelto por el modelo: en
+    // marcha, con identificador, archivo válido y sin
+    // bloqueo por discrepancia. La unidad puede estar
+    // inactiva si el contenedor corre; la realidad manda.
+    match (
+        servicio.file.valid,
+        servicio.blocked,
+        servicio.podman.present,
+        servicio.podman.state.as_deref(),
+        servicio.podman.id.as_deref(),
+    ) {
+        (true, false, Some(true), Some("running"), Some(id)) => Ok(id.to_owned()),
+        _ => {
+            if registrar {
+                registrar_accion(identidad, "terminal", archivo, "not_running");
+            }
+            Err(AppError::TerminalNotRunning(format!(
+                "el servicio {} no tiene un contenedor en marcha al que entrar",
+                servicio.name
+            )))
+        }
+    }
+}
+
+/// El rechazo de límites, dicho igual al reservar y al
+/// diagnosticar; registrarlo es cosa de la apertura.
+fn error_de_reserva(error: ErrorReserva) -> AppError {
+    match error {
+        ErrorReserva::YaAbierta => {
+            AppError::TerminalAlreadyOpen("ese servicio ya tiene una terminal abierta".to_owned())
+        }
+        ErrorReserva::Limite => AppError::TerminalLimit(format!(
+            "ya hay {MAXIMO_DE_SESIONES} terminales abiertas: cierra una antes de abrir otra"
+        )),
+    }
+}
+
+/// El resultado que el registro guarda de un rechazo de
+/// límites.
+fn resultado_de_reserva(error: &ErrorReserva) -> &'static str {
+    match error {
+        ErrorReserva::YaAbierta => "already_open",
+        ErrorReserva::Limite => "limit",
+    }
+}
+
+/// El rechazo de la sonda o la apertura, dicho igual en
+/// ambas; registrarlo es cosa de la apertura.
+fn error_de_apertura(error: ErrorTerminal) -> AppError {
+    match error {
+        ErrorTerminal::SinShell => AppError::TerminalNoShell(
+            "el contenedor no tiene ninguna shell de la lista (/bin/bash, /bin/sh, /bin/ash): no se inventa una"
+                .to_owned(),
+        ),
+        ErrorTerminal::ContenedorParado => AppError::TerminalNotRunning(
+            "el contenedor dejó de estar en marcha antes de abrir la terminal".to_owned(),
+        ),
+        ErrorTerminal::NoDisponible(causa) => {
+            tracing::warn!(causa = %causa, "la terminal no se pudo abrir");
+            AppError::TerminalUnavailable(
+                "la terminal no está disponible: Podman no contestó como se esperaba".to_owned(),
+            )
+        }
+    }
+}
+
+/// El resultado que el registro guarda de un rechazo de
+/// sonda o apertura, si se registra: el no disponible no
+/// se registra, como antes.
+fn resultado_de_apertura(error: &ErrorTerminal) -> Option<&'static str> {
+    match error {
+        ErrorTerminal::SinShell => Some("no_shell"),
+        ErrorTerminal::ContenedorParado => Some("not_running"),
+        ErrorTerminal::NoDisponible(_) => None,
+    }
+}
+
+/// Lo que el diagnóstico contesta cuando abriría: la
+/// shell que la sonda encontró, sin sesión abierta.
+#[derive(Debug, Serialize)]
+pub struct DiagnosticoTerminal {
+    /// La primera shell de la lista que existe.
+    pub shell: String,
+}
+
+/// `POST /api/v1/model/entities/{file}/terminal/check`.
+///
+/// El diagnóstico legible de un rechazo: un WebSocket de
+/// navegador no expone el cuerpo de la respuesta previa
+/// al upgrade, así que el panel pregunta aquí por qué no
+/// se pudo abrir y enseña el motivo exacto. Repite las
+/// comprobaciones de la apertura en el mismo orden
+/// —reautenticación, modelo, límites mirados sin
+/// reservar y shell probada— sin reservar hueco, sin
+/// abrir sesión y sin registrar: el intento de apertura
+/// ya quedó registrado una sola vez.
+pub async fn check(
+    State(state): State<AppState>,
+    Path(archivo): Path<String>,
+    identidad: Option<Extension<SessionIdentity>>,
+) -> Result<ApiResponse<DiagnosticoTerminal>, AppError> {
+    let identidad = identidad.map(|Extension(identidad)| identidad);
+    exigir_autenticacion_reciente(identidad.as_ref())?;
+    let contenedor = resolver_contenedor(&state, &archivo, identidad.as_ref(), false).await?;
+    state
+        .sesiones_terminal
+        .comprobar(&archivo)
+        .map_err(error_de_reserva)?;
+    let shell = state
+        .terminal_podman
+        .comprobar_shell(&contenedor)
+        .await
+        .map_err(error_de_apertura)?;
+    Ok(ApiResponse::new(DiagnosticoTerminal { shell }))
+}
+
 /// `GET /api/v1/model/entities/{file}/terminal/stream`.
 ///
 /// El orden de las guardas es el contrato: tamaño,
@@ -167,71 +350,18 @@ pub async fn stream(
     // como en el resto de acciones delicadas.
     exigir_autenticacion_reciente(identidad.as_ref())?;
 
-    let instantanea = construir(&state).await;
-    let Some(servicio) = instantanea
-        .services
-        .iter()
-        .find(|servicio| servicio.id == archivo)
-    else {
-        // Desconocido o no servicio —recurso, externo o
-        // archivo no gobernado—: no hay terminal que abrir
-        // y no se registra el sondeo.
-        return Err(SystemdError::UnitNotFound {
-            unit: archivo.clone(),
-        }
-        .into());
-    };
-
-    if servicio.protected {
-        // La propia: esa shell correría junto al socket, el
-        // bus y los secretos.
-        registrar_accion(identidad.as_ref(), "terminal", &archivo, "protected");
-        return Err(AppError::ProtectedUnit(
-            "la terminal de la tarjeta propia está bloqueada: esa shell correría junto al socket, el bus y los secretos"
-                .to_owned(),
-        ));
-    }
-
-    if instantanea.layers.podman.status != "ok" {
-        return Err(AppError::TerminalUnavailable(
-            "la capa de Podman está degradada y no se sabe si el contenedor corre".to_owned(),
-        ));
-    }
-
-    // Manda el contenedor real resuelto por el modelo: en
-    // marcha, con identificador, archivo válido y sin
-    // bloqueo por discrepancia. La unidad puede estar
-    // inactiva si el contenedor corre; la realidad manda.
-    let contenedor = match (
-        servicio.file.valid,
-        servicio.blocked,
-        servicio.podman.present,
-        servicio.podman.state.as_deref(),
-        servicio.podman.id.as_deref(),
-    ) {
-        (true, false, Some(true), Some("running"), Some(id)) => id.to_owned(),
-        _ => {
-            registrar_accion(identidad.as_ref(), "terminal", &archivo, "not_running");
-            return Err(AppError::TerminalNotRunning(format!(
-                "el servicio {} no tiene un contenedor en marcha al que entrar",
-                servicio.name
-            )));
-        }
-    };
+    let contenedor = resolver_contenedor(&state, &archivo, identidad.as_ref(), true).await?;
 
     let reserva = match state.sesiones_terminal.reservar(&archivo) {
         Ok(reserva) => reserva,
-        Err(ErrorReserva::YaAbierta) => {
-            registrar_accion(identidad.as_ref(), "terminal", &archivo, "already_open");
-            return Err(AppError::TerminalAlreadyOpen(
-                "ese servicio ya tiene una terminal abierta".to_owned(),
-            ));
-        }
-        Err(ErrorReserva::Limite) => {
-            registrar_accion(identidad.as_ref(), "terminal", &archivo, "limit");
-            return Err(AppError::TerminalLimit(format!(
-                "ya hay {MAXIMO_DE_SESIONES} terminales abiertas: cierra una antes de abrir otra"
-            )));
+        Err(error) => {
+            registrar_accion(
+                identidad.as_ref(),
+                "terminal",
+                &archivo,
+                resultado_de_reserva(&error),
+            );
+            return Err(error_de_reserva(error));
         }
     };
 
@@ -240,24 +370,11 @@ pub async fn stream(
     // envoltura y la reserva se libera al caer.
     let sesion = match state.terminal_podman.abrir(&contenedor, tamano).await {
         Ok(sesion) => sesion,
-        Err(ErrorTerminal::SinShell) => {
-            registrar_accion(identidad.as_ref(), "terminal", &archivo, "no_shell");
-            return Err(AppError::TerminalNoShell(
-                "el contenedor no tiene ninguna shell de la lista (/bin/bash, /bin/sh, /bin/ash): no se inventa una"
-                    .to_owned(),
-            ));
-        }
-        Err(ErrorTerminal::ContenedorParado) => {
-            registrar_accion(identidad.as_ref(), "terminal", &archivo, "not_running");
-            return Err(AppError::TerminalNotRunning(
-                "el contenedor dejó de estar en marcha antes de abrir la terminal".to_owned(),
-            ));
-        }
-        Err(ErrorTerminal::NoDisponible(causa)) => {
-            tracing::warn!(causa = %causa, "la terminal no se pudo abrir");
-            return Err(AppError::TerminalUnavailable(
-                "la terminal no está disponible: Podman no contestó como se esperaba".to_owned(),
-            ));
+        Err(error) => {
+            if let Some(resultado) = resultado_de_apertura(&error) {
+                registrar_accion(identidad.as_ref(), "terminal", &archivo, resultado);
+            }
+            return Err(error_de_apertura(error));
         }
     };
 
@@ -440,7 +557,7 @@ mod tests {
     use crate::systemd::{ActiveState, UnitFileState, UnitName, UnitOrigin, UnitStatus};
     use crate::test_support::{
         Entorno, cookie_de_sesion, cookie_de_sesion_con_auth_time_hace, entorno_con_terminal,
-        entorno_oidc_con_terminal, peticion,
+        entorno_oidc_con_terminal, peticion, peticion_con_cabeceras,
     };
 
     type ClienteWs = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
@@ -553,6 +670,11 @@ mod tests {
     /// La ruta de terminal de un servicio del fixture.
     fn ruta(nombre: &str) -> String {
         format!("/api/v1/model/entities/{nombre}.container/terminal/stream")
+    }
+
+    /// La ruta de diagnóstico de un servicio del fixture.
+    fn ruta_check(nombre: &str) -> String {
+        format!("/api/v1/model/entities/{nombre}.container/terminal/check")
     }
 
     /// Lee el siguiente mensaje con plazo: una prueba que
@@ -931,6 +1053,181 @@ mod tests {
                     && !entrada.actor.contains("secreto-tecleado-xyz")
             }),
             "nada de lo tecleado en el registro"
+        );
+    }
+
+    /// El diagnóstico que pasa dice la shell sin abrir
+    /// sesión, sin reservar hueco y sin registrar.
+    #[tokio::test]
+    async fn diagnostico_pasa_sin_abrir_ni_registrar() {
+        let (entorno, terminal, _) = montar(&[("diag", "running")], &[], false).await;
+
+        let (status, cuerpo) = peticion(&entorno.app(), Method::POST, &ruta_check("diag")).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cuerpo["data"]["shell"], "/bin/sh");
+        assert_eq!(terminal.abiertas(), 0);
+        assert!(
+            crate::acciones::ventana().iter().all(|entrada| {
+                !(entrada.action == "terminal" && entrada.target == "diag.container")
+            }),
+            "el diagnóstico no registra"
+        );
+
+        // El hueco no quedó reservado: abrir funciona.
+        let direccion = servir(&entorno).await;
+        let mut cliente = conectar(direccion, &ruta("diag"), None, "http://127.0.0.1:8080")
+            .await
+            .expect("abre tras diagnosticar");
+        leer_ready(&mut cliente, "/bin/sh").await;
+        cliente.close(None).await.expect("cierra");
+    }
+
+    /// El diagnóstico dice cada rechazo con su código, sin
+    /// abrir sesión ni registrar el intento otra vez.
+    #[tokio::test]
+    async fn diagnostico_dice_cada_rechazo() {
+        let (entorno, terminal, _) = montar(
+            &[("sinshell2", "running"), ("parado2", "exited")],
+            &[],
+            false,
+        )
+        .await;
+        terminal.sin_shell();
+
+        let (status, cuerpo) =
+            peticion(&entorno.app(), Method::POST, &ruta_check("sinshell2")).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(cuerpo["error"]["code"], "terminal_no_shell");
+
+        let (status, cuerpo) = peticion(&entorno.app(), Method::POST, &ruta_check("parado2")).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(cuerpo["error"]["code"], "terminal_container_not_running");
+
+        let (status, cuerpo) =
+            peticion(&entorno.app(), Method::POST, &ruta_check("fantasma")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(cuerpo["error"]["code"], "unit_not_found");
+
+        assert_eq!(terminal.abiertas(), 0);
+        assert!(
+            crate::acciones::ventana().iter().all(|entrada| {
+                !(entrada.action == "terminal"
+                    && (entrada.target == "sinshell2.container"
+                        || entrada.target == "parado2.container"))
+            }),
+            "el diagnóstico no registra rechazos"
+        );
+    }
+
+    /// La propia diagnosticada: protegida con su código,
+    /// sin sondear shell.
+    #[tokio::test]
+    async fn diagnostico_de_la_propia() {
+        let (entorno, terminal, _) = montar(
+            &[("podpot2", "running")],
+            &[
+                ("PODPOT_SELF_UNIT", "podpot2.service"),
+                ("PODPOT_SELF_QUADLET", "podpot2.container"),
+            ],
+            false,
+        )
+        .await;
+
+        let (status, cuerpo) = peticion(&entorno.app(), Method::POST, &ruta_check("podpot2")).await;
+
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(cuerpo["error"]["code"], "protected_unit");
+        assert!(terminal.pedidos().is_empty(), "sin sonda en la propia");
+    }
+
+    /// Los límites diagnosticados: ya abierta y quinta,
+    /// mirados sin reservar ni sondear.
+    #[tokio::test]
+    async fn diagnostico_de_limites() {
+        let servicios = [
+            ("lim1", "running"),
+            ("lim2", "running"),
+            ("lim3", "running"),
+            ("lim4", "running"),
+            ("lim5", "running"),
+        ];
+        let (entorno, terminal, _) = montar(&servicios, &[], false).await;
+        let direccion = servir(&entorno).await;
+
+        let mut clientes = Vec::new();
+        for (nombre, _) in &servicios[..4] {
+            let mut cliente = conectar(direccion, &ruta(nombre), None, "http://127.0.0.1:8080")
+                .await
+                .expect("abre dentro del límite");
+            leer_ready(&mut cliente, "/bin/sh").await;
+            clientes.push(cliente);
+        }
+        let pedidos_antes = terminal.pedidos().len();
+
+        let (status, cuerpo) = peticion(&entorno.app(), Method::POST, &ruta_check("lim1")).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(cuerpo["error"]["code"], "terminal_session_already_open");
+
+        let (status, cuerpo) = peticion(&entorno.app(), Method::POST, &ruta_check("lim5")).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(cuerpo["error"]["code"], "terminal_session_limit");
+        assert_eq!(
+            terminal.pedidos().len(),
+            pedidos_antes,
+            "el límite se mira sin sondear shell"
+        );
+
+        for mut cliente in clientes {
+            cliente.close(None).await.expect("cierra");
+        }
+        esperar(|| terminal.abiertas() == 0, "todas cerradas").await;
+    }
+
+    /// El diagnóstico tras la cerradura: sin sesión en
+    /// OIDC 401, con autenticación vieja reauth dicho y
+    /// sin cabecera CSRF rechazo de mutación, todo sin
+    /// sondear shell.
+    #[tokio::test]
+    async fn diagnostico_tras_la_cerradura() {
+        let (entorno, terminal, _) = montar(&[("seguro2", "running")], &[], true).await;
+        let app = entorno.app();
+
+        let (status, cuerpo) = peticion(&app, Method::POST, &ruta_check("seguro2")).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(cuerpo["error"]["code"], "unauthorized");
+
+        let vieja = cookie_de_sesion_con_auth_time_hace(16 * 60);
+        let (status, cuerpo) = peticion_con_cabeceras(
+            &app,
+            Method::POST,
+            &ruta_check("seguro2"),
+            &[
+                ("host", "127.0.0.1:8080"),
+                ("x-podpot-request", "1"),
+                ("cookie", &vieja),
+            ],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(cuerpo["error"]["code"], "reauth_required");
+
+        let reciente = cookie_de_sesion();
+        let (status, _) = peticion_con_cabeceras(
+            &app,
+            Method::POST,
+            &ruta_check("seguro2"),
+            &[("host", "127.0.0.1:8080"), ("cookie", &reciente)],
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "sin CSRF no diagnostica");
+
+        assert!(
+            terminal.pedidos().is_empty(),
+            "ninguna sonda tras la cerradura: {:?}",
+            terminal.pedidos()
         );
     }
 }

@@ -1,8 +1,8 @@
 import { createElement } from 'react'
 import type { ReactNode } from 'react'
-import { PlayCircleOutlined, StopOutlined, ReloadOutlined, EditOutlined, FileTextOutlined, DeleteOutlined } from '@ant-design/icons'
+import { PlayCircleOutlined, StopOutlined, ReloadOutlined, EditOutlined, FileTextOutlined, DeleteOutlined, CodeOutlined } from '@ant-design/icons'
 
-export type AccionNombre = 'start' | 'stop' | 'restart' | 'edit' | 'logs' | 'borrar'
+export type AccionNombre = 'start' | 'stop' | 'restart' | 'edit' | 'logs' | 'borrar' | 'terminal'
 
 export interface AccionIcono {
   icono: ReactNode
@@ -20,6 +20,7 @@ const ETIQUETAS: Record<AccionNombre, string> = {
   edit: 'Editar',
   logs: 'Logs',
   borrar: 'Borrar',
+  terminal: 'Terminal',
 }
 
 const ACCIONES: Record<AccionNombre, AccionIcono> = {
@@ -29,6 +30,7 @@ const ACCIONES: Record<AccionNombre, AccionIcono> = {
   edit: { icono: createElement(EditOutlined), nombre: (identidad) => `${ETIQUETAS.edit} ${identidad}` },
   logs: { icono: createElement(FileTextOutlined), nombre: (identidad) => `${ETIQUETAS.logs} ${identidad}` },
   borrar: { icono: createElement(DeleteOutlined), nombre: (identidad) => `${ETIQUETAS.borrar} ${identidad}` },
+  terminal: { icono: createElement(CodeOutlined), nombre: (identidad) => `${ETIQUETAS.terminal} ${identidad}` },
 }
 
 /** Etiqueta del tooltip de una acción, sin la identidad de la fila. */

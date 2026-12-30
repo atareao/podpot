@@ -1,13 +1,13 @@
-# Terminal en backend
+# Terminal en el panel y en backend
 
 La terminal entra solo dentro del contenedor de un
 servicio en marcha, con la shell que el contenedor tenga
 y el usuario que ya usa. Nada de terminal en el
 anfitrión, nada en externos y nada en la tarjeta propia:
 esa shell correría junto al socket, el bus y los
-secretos. Este documento describe el backend hecho en el
-PR 3 de la fase 4; el botón y la vista con xterm.js
-diferido son el PR 4 y todavía no existen en el panel.
+secretos. Este documento describe la terminal hecha en
+los PR 3 y 4 de la fase 4: backend tras la cerradura y
+vista de panel con xterm.js diferido.
 
 ## La ruta y sus guardas
 
@@ -47,6 +47,43 @@ código estable, sin abrir flujo ni crear sesión:
 
 Ningún rechazo lleva la ruta del socket, credenciales
 ni contenido.
+
+Un WebSocket de navegador no expone el cuerpo de ese
+rechazo previo al upgrade, así que el panel pregunta
+después a `POST /api/v1/model/entities/{file}/terminal/check`,
+tras gate, Host, Origin, cabecera CSRF y
+reautenticación. El diagnóstico repite las
+comprobaciones en el mismo orden —modelo, propia,
+contenedor en marcha, límites mirados sin reservar y
+shell probada— y contesta el mismo código y mensaje, o
+la shell que abriría si ya se puede. No reserva hueco,
+no abre sesión y no registra: el intento de apertura ya
+quedó registrado una sola vez.
+
+## En el panel
+
+Cada servicio lleva botón *Terminal* en su tarjeta y en
+su ficha. En marcha abre el diálogo; parado, fallido,
+bloqueado, con el archivo inválido o propio se
+desactiva con el motivo escrito junto al botón. En
+recursos y externos no se ofrece.
+
+El diálogo carga xterm.js y su addon de ajuste solo al
+abrirlo, en un chunk diferido propio con presupuesto
+guardado: la primera carga del panel no lo paga. La
+vista ajusta la terminal al diálogo, declara ese tamaño
+en la query al abrir, manda el redimensionado cuando el
+tamaño cambia y enseña la shell elegida al llegar el
+evento de apertura. Si la apertura se rechaza, el
+motivo sale del diagnóstico y se enseña tal cual; si es
+por falta de reautenticación reciente, se guía al
+step-up y al volver se confirma pulsando el botón otra
+vez, sin abrir sola. Cerrar el diálogo desmonta la
+vista, cierra el WebSocket y mata la sesión; no hay
+terminal minimizada ni reconexión sola si el contenedor
+se para a mitad, cuyo cierre se enseña con su motivo.
+La terminal no escribe en el flujo de logs de la
+tarjeta ni se mezcla con él.
 
 ## La shell
 
@@ -114,8 +151,9 @@ Esto forma parte de la puerta de release, que sigue
 abierta: el exec con hijack por la API compat contra el
 Podman real de Lorenzo —respuesta del arranque
 secuestrado, tamaño inicial y retirada con forzado—,
-una shell que ignore el colgar al cerrar la pestaña y
-la ligereza con sesiones abiertas. Aquí se probó contra
+una shell que ignore el colgar al cerrar la pestaña,
+la vista con xterm.js en el navegador real con su CSP
+y la ligereza con sesiones abiertas. Aquí se probó contra
 un Podman de mentira sobre socket unix que habla el
 protocolo fijado y contra el doble con eco; contra el
 Podman de verdad solo se puede probar en su máquina.

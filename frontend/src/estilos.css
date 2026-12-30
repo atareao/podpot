@@ -480,3 +480,18 @@ body {
   height: 72px;
   display: block;
 }
+
+/* Terminal: contenedor oscuro con altura propia; el CSS de xterm.js
+   viaja con el chunk diferido, esto solo le da la caja. */
+.podpot-terminal {
+  height: min(60vh, 560px);
+  min-height: 280px;
+  padding: 8px;
+  border-radius: 6px;
+  background: #1f1f1f;
+  overflow: hidden;
+}
+
+.podpot-terminal .xterm {
+  height: 100%;
+}
