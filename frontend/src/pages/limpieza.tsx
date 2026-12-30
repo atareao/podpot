@@ -40,12 +40,32 @@ function clave(elemento: ElementoDeLimpieza): string {
 export default function Limpieza() {
   const queryClient = useQueryClient()
   const [parametros] = useSearchParams()
-  const [seleccion, setSeleccion] = useState<Record<string, boolean>>({})
-  const [nombres, setNombres] = useState<Record<string, string>>({})
+  const [seleccionGuardada, setSeleccionGuardada] = useState<{
+    trabajoCerradoId: string | null
+    mapa: Record<string, boolean>
+  }>({ trabajoCerradoId: null, mapa: {} })
+  const [nombresGuardados, setNombresGuardados] = useState<{
+    trabajoCerradoId: string | null
+    mapa: Record<string, string>
+  }>({ trabajoCerradoId: null, mapa: {} })
   const [confirmando, setConfirmando] = useState(false)
   const [trabajoId, setTrabajoId] = useState<string | null>(null)
   const trabajos = useTrabajosEnVivo()
   const trabajo = trabajoId === null ? undefined : trabajos.trabajos.find((t) => t.id === trabajoId)
+  const trabajoCerradoId =
+    trabajo !== undefined && trabajoTerminado(trabajo) ? trabajo.id : null
+  // La selección se deriva: la guardada antes de que el trabajo
+  // cerrara deja de contar en cuanto este termina, sin limpiar
+  // estado desde un efecto. Lo seleccionado después lleva la
+  // identidad de ese trabajo cerrado y sí cuenta.
+  const seleccion =
+    trabajoCerradoId !== null && seleccionGuardada.trabajoCerradoId !== trabajoCerradoId
+      ? {}
+      : seleccionGuardada.mapa
+  const nombres =
+    trabajoCerradoId !== null && nombresGuardados.trabajoCerradoId !== trabajoCerradoId
+      ? {}
+      : nombresGuardados.mapa
 
   const consulta = useQuery({
     queryKey: ['limpieza', 'plan'],
@@ -81,12 +101,10 @@ export default function Limpieza() {
   })
 
   useEffect(() => {
-    if (trabajo !== undefined && trabajoTerminado(trabajo)) {
-      setSeleccion({})
-      setNombres({})
+    if (trabajoCerradoId !== null) {
       void queryClient.invalidateQueries({ queryKey: ['limpieza', 'plan'] })
     }
-  }, [trabajo, queryClient])
+  }, [trabajoCerradoId, queryClient])
 
   const error = consulta.error ?? ejecutar.error
   const necesitaReauth = error !== null && error !== undefined && esErrorDeReautenticacion(error)
@@ -171,7 +189,10 @@ export default function Limpieza() {
                     checked={seleccion[clave(item)] ?? false}
                     disabled={!plan.executable}
                     onChange={(evento) =>
-                      setSeleccion((actual) => ({ ...actual, [clave(item)]: evento.target.checked }))
+                      setSeleccionGuardada({
+                        trabajoCerradoId,
+                        mapa: { ...seleccion, [clave(item)]: evento.target.checked },
+                      })
                     }
                   >
                     {item.name}
@@ -191,7 +212,10 @@ export default function Limpieza() {
                         placeholder={item.name}
                         value={nombres[clave(item)] ?? ''}
                         onChange={(evento) =>
-                          setNombres((actual) => ({ ...actual, [clave(item)]: evento.target.value }))
+                          setNombresGuardados({
+                            trabajoCerradoId,
+                            mapa: { ...nombres, [clave(item)]: evento.target.value },
+                          })
                         }
                       />
                     </div>
