@@ -466,3 +466,17 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Consumo: cifras y gráfica SVG propia de 2 minutos. */
+.podpot-consumo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.podpot-consumo__grafica {
+  width: 100%;
+  height: 72px;
+  display: block;
+}

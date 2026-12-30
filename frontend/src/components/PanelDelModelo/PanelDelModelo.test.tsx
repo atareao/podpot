@@ -10,6 +10,7 @@ import {
   servicioDelModelo,
 } from '../../../tests/fixtures'
 import type { InstantaneaDelModelo } from '../../types/modelo'
+import type { InstantaneaDeConsumo } from '../../types/consumo'
 import {
   listarCopias,
   moverServicio,
@@ -168,6 +169,7 @@ function modeloCompleto(): InstantaneaDelModelo {
 function montar(
   modelo: InstantaneaDelModelo = modeloCompleto(),
   conEtiqueta = false,
+  consumo?: InstantaneaDeConsumo | null,
 ) {
   const onAccion = vi.fn()
   const onAccionTarjeta = vi.fn()
@@ -201,6 +203,7 @@ function montar(
             onReautenticar={vi.fn()}
             enCurso={null}
             progresoPorUnidad={{}}
+            consumo={consumo}
           />
         </MemoryRouter>
       </AppDeAntd>
@@ -1112,5 +1115,192 @@ describe('panel del modelo', () => {
       within(dialogo).getByText(/Descargar no reinicia ningún servicio/),
     ).toBeInTheDocument()
     expect(planUpdate).toHaveBeenCalledWith('entidad', 'app.image')
+  })
+})
+
+describe('consumo en el panel', () => {
+  function consumoDelPanel(): InstantaneaDeConsumo {
+    return {
+      generated_at_ms: 2000,
+      status: 'ok',
+      interval_ms: 2000,
+      window_samples: 60,
+      cards: [
+        {
+          id: 'label:atareao',
+          name: 'atareao',
+          cpu_percent: 12.3,
+          memory_bytes: 26 * 1024 * 1024,
+          services_running: 2,
+          services_with_sample: 1,
+          services_with_cpu: 1,
+          partial: true,
+          history: [
+            { timestamp_ms: 0, cpu_percent: 10, memory_bytes: 20 * 1024 * 1024, partial: true },
+            { timestamp_ms: 2000, cpu_percent: 12.3, memory_bytes: 26 * 1024 * 1024, partial: true },
+          ],
+        },
+        {
+          id: 'own:solo.container',
+          name: 'solo',
+          services_running: 0,
+          services_with_sample: 0,
+          services_with_cpu: 0,
+          partial: false,
+          history: [{ timestamp_ms: 2000, partial: false }],
+        },
+      ],
+      services: [
+        {
+          id: 'web.container',
+          card_id: 'label:atareao',
+          state: 'valid',
+          cpu_percent: 12.3,
+          memory_bytes: 26 * 1024 * 1024,
+          history: [
+            { timestamp_ms: 0, cpu_percent: 10, memory_bytes: 20 * 1024 * 1024 },
+            { timestamp_ms: 2000, cpu_percent: 12.3, memory_bytes: 26 * 1024 * 1024 },
+          ],
+        },
+        {
+          id: 'db.container',
+          card_id: 'label:atareao',
+          state: 'absent',
+          reason: 'contenedor en estado exited: sin muestra, no cero',
+          history: [{ timestamp_ms: 2000 }],
+        },
+        {
+          id: 'solo.container',
+          card_id: 'own:solo.container',
+          state: 'absent',
+          reason: 'contenedor en estado exited: sin muestra, no cero',
+          history: [{ timestamp_ms: 2000 }],
+        },
+      ],
+      externals: [
+        {
+          id: 'container:ajeno',
+          state: 'valid',
+          cpu_percent: 3.5,
+          memory_bytes: 8 * 1024 * 1024,
+          history: [{ timestamp_ms: 2000, cpu_percent: 3.5, memory_bytes: 8 * 1024 * 1024 }],
+        },
+      ],
+    }
+  }
+
+  it('tarjeta con agregado parcial y gráfica, servicio con cifras y parado con ausencia', () => {
+    montar(modeloCompleto(), false, consumoDelPanel())
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    const consumoTarjeta = within(atareao).getByRole('group', {
+      name: 'Consumo de la tarjeta atareao',
+    })
+    expect(within(consumoTarjeta).getByText('12,3 %')).toBeInTheDocument()
+    expect(within(consumoTarjeta).getByText('26,0 MiB')).toBeInTheDocument()
+    expect(
+      within(consumoTarjeta).getByText(
+        'Parcial: 1 de 2 servicios con muestra, 1 con CPU',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(consumoTarjeta).getByRole('img', {
+        name: /Consumo de la tarjeta atareao en los últimos 2 minutos/,
+      }),
+    ).toBeInTheDocument()
+
+    const web = within(atareao).getByRole('listitem', {
+      name: 'Servicio web.container',
+    })
+    const consumoWeb = within(web).getByRole('group', {
+      name: 'Consumo de web.container',
+    })
+    expect(within(consumoWeb).getByText('12,3 %')).toBeInTheDocument()
+
+    const db = within(atareao).getByRole('listitem', {
+      name: 'Servicio db.container',
+    })
+    const consumoDb = within(db).getByRole('group', {
+      name: 'Consumo de db.container',
+    })
+    expect(within(consumoDb).getAllByText('—')).toHaveLength(2)
+    expect(
+      within(consumoDb).getByText(
+        'contenedor en estado exited: sin muestra, no cero',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('la ficha del servicio enseña cifras y gráfica', async () => {
+    const usuario = userEvent.setup()
+    montar(modeloCompleto(), false, consumoDelPanel())
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Ficha del servicio web.container' }),
+    )
+
+    const dialogo = await screen.findByRole('dialog')
+    const consumo = within(dialogo).getByRole('group', {
+      name: 'Consumo de web.container',
+    })
+    expect(within(consumo).getByText('12,3 %')).toBeInTheDocument()
+    expect(
+      within(consumo).getByRole('img', {
+        name: /Consumo de web.container en los últimos 2 minutos/,
+      }),
+    ).toBeInTheDocument()
+  })
+
+  it('el externo enseña su cifra sin acciones y la tarjeta parada su ausencia', () => {
+    montar(modeloCompleto(), false, consumoDelPanel())
+
+    const ajeno = screen.getByRole('listitem', { name: 'Externo ajeno' })
+    const consumoAjeno = within(ajeno).getByRole('group', {
+      name: 'Consumo de ajeno',
+    })
+    expect(within(consumoAjeno).getByText('3,5 %')).toBeInTheDocument()
+    expect(within(consumoAjeno).getByText('8,0 MiB')).toBeInTheDocument()
+    expect(within(ajeno).queryAllByRole('button')).toHaveLength(0)
+
+    const solo = screen.getByRole('listitem', { name: 'Tarjeta solo' })
+    const consumoSolo = within(solo).getByRole('group', {
+      name: 'Consumo de la tarjeta solo',
+    })
+    expect(
+      within(consumoSolo).getByText(
+        'Sin consumo: ningún servicio en marcha.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('canal degradado avisa con el motivo y no enseña cifras', () => {
+    montar(modeloCompleto(), false, {
+      ...consumoDelPanel(),
+      status: 'degraded',
+      message: 'la capa de Podman no responde',
+      cards: [],
+      services: [],
+      externals: [],
+    })
+
+    expect(screen.getByText('Consumo degradado')).toBeInTheDocument()
+    expect(screen.getByText('la capa de Podman no responde')).toBeInTheDocument()
+    expect(screen.queryByText('12,3 %')).not.toBeInTheDocument()
+  })
+
+  it('esperando la primera lectura lo dice sin cifras viejas', () => {
+    montar(modeloCompleto(), false, null)
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    const consumoTarjeta = within(atareao).getByRole('group', {
+      name: 'Consumo de la tarjeta atareao',
+    })
+    expect(
+      within(consumoTarjeta).getByText(
+        'Esperando la primera lectura de consumo…',
+      ),
+    ).toBeInTheDocument()
+    expect(within(consumoTarjeta).queryByText('12,3 %')).not.toBeInTheDocument()
   })
 })

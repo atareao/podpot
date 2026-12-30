@@ -22,9 +22,12 @@ const CONTENEDOR: CSSProperties = {
 const CONSULTA_MOVIL = '(max-width: 767px)'
 
 /**
- * Cuatro recuentos derivados de `active_state`; no hay estado propio, así que
- * una nueva instantánea (SSE o recarga) actualiza las tarjetas sin más.
- * Los colores y la densidad salen de los tokens del tema vigente (cssVar).
+ * Cuatro recuentos de servicios derivados de `active_state`; no hay
+ * estado propio, así que una nueva instantánea (SSE o recarga)
+ * actualiza las tarjetas sin más. Son recuentos, no consumo: la
+ * CPU y la memoria van en cada tarjeta, servicio y externo. Los
+ * colores y la densidad salen de los tokens del tema vigente
+ * (cssVar).
  */
 export function MetricasDelPanel({ unidades }: MetricasDelPanelProps) {
   const { token } = theme.useToken()
@@ -61,7 +64,7 @@ export function MetricasDelPanel({ unidades }: MetricasDelPanelProps) {
   }
 
   return (
-    <div style={estiloContenedor}>
+    <section style={estiloContenedor} aria-label="Recuentos de servicios">
       {tarjetas.map((tarjeta) => (
         <section
           key={tarjeta.titulo}
@@ -84,6 +87,6 @@ export function MetricasDelPanel({ unidades }: MetricasDelPanelProps) {
           </div>
         </section>
       ))}
-    </div>
+    </section>
   )
 }

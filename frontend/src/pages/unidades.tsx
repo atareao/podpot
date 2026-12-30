@@ -16,6 +16,7 @@ import { useAccionDelModelo, useModelo } from '../hooks/useModelo'
 import { claves } from '../hooks/claves'
 import { unidadDeServicio } from '../lib/unidadDelModelo'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
+import { useConsumoEnVivo } from '../hooks/useConsumoEnVivo'
 import { cancelarTrabajo } from '../api/modelo'
 import { mensajeDeError } from '../api/errores'
 import { esErrorDeReautenticacion } from '../api/envelope'
@@ -83,6 +84,10 @@ export default function Unidades() {
   // en cada cambio. Alimenta el progreso por unidad y por
   // tarjeta y resuelve las esperas de desenlace de esta sesión.
   const trabajosEnVivo = useTrabajosEnVivo()
+  // Canal de consumo: suscribirse al montar despierta el
+  // colector del servidor y salir de la pantalla lo suelta,
+  // para que duerma tras su gracia sin nadie mirando.
+  const consumoEnVivo = useConsumoEnVivo()
   const trabajosRef = useRef<TrabajoDeAccion[]>([])
   useEffect(() => {
     trabajosRef.current = trabajosEnVivo.trabajos
@@ -429,6 +434,7 @@ export default function Unidades() {
         enCurso={enCurso}
         progresoPorUnidad={progresoPorUnidad}
         trabajos={trabajosEnVivo.trabajos}
+        consumo={consumoEnVivo}
         onCancelarTrabajo={(id) => void alCancelarTrabajo(id)}
         onAccion={(unidad, tipo) => void alAccionar(unidad, tipo)}
         onAccionTarjeta={(tarjeta, tipo) => void alAccionarTarjeta(tarjeta, tipo)}

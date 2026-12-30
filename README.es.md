@@ -117,10 +117,15 @@ Lo que podpot es hoy:
   podpot no llama a nadie. Ver
   [`docs/webhook.md`](docs/webhook.md).
 
+El consumo se muestrea solo si se mira: abrir el panel
+despierta el colector, CPU y memoria se enseñan por tarjeta,
+servicio y externo cada 2 segundos con gráfica de 2 minutos
+dibujada en casa en la tarjeta y en la ficha de servicio, los
+parciales y las ausencias se dicen con su conteo y su motivo, y
+salir del panel deja dormir el colector. Ver
+[`docs/consumo-colector.md`](docs/consumo-colector.md).
+
 Lo que podpot **todavía no es**, cada cosa con su fase:
-gráficas de consumo en el panel —el colector de backend ya
-muestrea solo si se mira, ver
-[`docs/consumo-colector.md`](docs/consumo-colector.md)—,
 terminal y limpieza protegida por referencias —los externos no
 tienen salida hasta entonces— (fase 4), auto-update nativo gobernado y ajustes
 —`AutoUpdate=` se enseña, no se gobierna; la URL del webhook
