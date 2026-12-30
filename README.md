@@ -69,8 +69,14 @@ What podpot is today:
   they open degraded and say the exact mount that is missing, with
   no fallback to the Podman API—, and live state over SSE. See
   [`docs/logs-journald.md`](docs/logs-journald.md) (Spanish).
+  Actions run as background jobs: `202` with the job when the
+  preflight passes, `200` with the blocked result when it does
+  not, serialised per card, cancellable while queued, with
+  progress over SSE and output mixed into the card logs. See
+  [`docs/trabajos-de-accion.md`](docs/trabajos-de-accion.md)
+  (Spanish).
 
-What podpot is **not** yet, each with its phase: action jobs, Down,
+What podpot is **not** yet, each with its phase: Down,
 Build or Update per card (rest of phase 3), usage graphs,
 terminal and reference-safe cleanup —externals have no exit until
 then— (phase 4), governed native auto-update and settings

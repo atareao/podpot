@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Alert, App, Button, Typography } from 'antd'
 import { useQueryClient } from '@tanstack/react-query'
@@ -15,7 +15,7 @@ import { useAccionDelModelo, useModelo } from '../hooks/useModelo'
 import { claves } from '../hooks/claves'
 import { unidadDeServicio } from '../lib/unidadDelModelo'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
-import type { TrabajosEnCurso } from '../hooks/useTrabajosEnVivo'
+import { cancelarTrabajo } from '../api/modelo'
 import { mensajeDeError } from '../api/errores'
 import { esErrorDeReautenticacion } from '../api/envelope'
 import { irAReautenticar } from '../api/sesion'
@@ -24,7 +24,9 @@ import type { AccionDeUnidad, QuadletUnit } from '../types/api'
 import type {
   ResultadoDeAccionDelModelo,
   TarjetaDelModelo,
+  TrabajoDeAccion,
 } from '../types/modelo'
+import { esTrabajo, trabajoTerminado } from '../types/modelo'
 
 /** Duración de las notificaciones de éxito y error. */
 const DURACION_DE_AVISO_S = 3
@@ -38,10 +40,12 @@ type TipoDeAviso = 'success' | 'error'
  * en la ruta diferida del editor (`/editar/<archivo>`): aquí ya no hay
  * formulario.
  *
- * Una acción avisa por `notification` con su desenlace y deja que la
- * mutación refresque el listado (el estado lo manda systemd). Mientras
- * corre, los botones de esa unidad se deshabilitan para no encadenar
- * acciones.
+ * Una acción nace como trabajo: el aviso de desenlace espera a
+ * que el trabajo termine por el canal, con el resultado por
+ * elemento, y el estado lo manda systemd por el canal del
+ * modelo. Mientras un elemento corre, los botones de esa unidad
+ * se deshabilitan; accionar otra vez la tarjeta encola un
+ * segundo trabajo dicho como en cola, cancelable.
  *
  * La vuelta de la creación llega con `?creada=<fichero>`: se avisa y la
  * búsqueda del panel arranca precargada con ese fichero, para enseñar
@@ -74,10 +78,45 @@ export default function Unidades() {
     () => (modelo.data?.services ?? []).map(unidadDeServicio),
     [modelo.data],
   )
-  // Canal de trabajos: alimenta el indicador «en curso» por unidad. Es aditivo;
-  // la acción sigue por su cauce (API + notificación) y el estado, por el canal
-  // del modelo.
-  const trabajosEnCurso = useTrabajosEnVivo()
+  // Canal de trabajos: instantánea al conectar y trabajo entero
+  // en cada cambio. Alimenta el progreso por unidad y por
+  // tarjeta y resuelve las esperas de desenlace de esta sesión.
+  const trabajosEnVivo = useTrabajosEnVivo()
+  const trabajosRef = useRef<TrabajoDeAccion[]>([])
+  useEffect(() => {
+    trabajosRef.current = trabajosEnVivo.trabajos
+  }, [trabajosEnVivo.trabajos])
+  const esperasRef = useRef(
+    new Map<string, (trabajo: TrabajoDeAccion) => void>(),
+  )
+  useEffect(() => {
+    for (const trabajo of trabajosEnVivo.trabajos) {
+      if (!trabajoTerminado(trabajo)) continue
+      const resolver = esperasRef.current.get(trabajo.id)
+      if (resolver !== undefined) {
+        esperasRef.current.delete(trabajo.id)
+        resolver(trabajo)
+      }
+    }
+  }, [trabajosEnVivo.trabajos])
+
+  /** Espera el desenlace de un trabajo por el canal, sin sondeo. */
+  const esperarTrabajo = (trabajo: TrabajoDeAccion): Promise<TrabajoDeAccion> => {
+    const actual =
+      trabajosRef.current.find((candidato) => candidato.id === trabajo.id) ??
+      trabajo
+    if (trabajoTerminado(actual)) return Promise.resolve(actual)
+    return new Promise((resolve) => {
+      esperasRef.current.set(trabajo.id, resolve)
+      const ya = trabajosRef.current.find(
+        (candidato) => candidato.id === trabajo.id,
+      )
+      if (ya !== undefined && trabajoTerminado(ya)) {
+        esperasRef.current.delete(trabajo.id)
+        resolve(ya)
+      }
+    })
+  }
   const accion = useAccionDelModelo()
   // Fichero recién creado en el editor: precarga la búsqueda del panel una
   // sola vez, al montar. La URL se limpia en el efecto de vuelta y la
@@ -129,7 +168,7 @@ export default function Unidades() {
     return null
   })()
 
-  const progresoPorUnidad: TrabajosEnCurso = trabajosEnCurso
+  const progresoPorUnidad = trabajosEnVivo.porUnidad
 
   /**
    * Enseña el resultado por elemento sin resumir de más: un parcial o
@@ -138,11 +177,12 @@ export default function Unidades() {
    * nuevo al volver, sin reejecutar nada solo.
    */
   const ensenarResultado = (
-    resultado: ResultadoDeAccionDelModelo,
+    resultado: ResultadoDeAccionDelModelo | TrabajoDeAccion,
     nombre: string,
     tipo: AccionDeUnidad,
   ) => {
-    if (resultado.results.some((elemento) => elemento.code === 'reauth_required')) {
+    const elementos = esTrabajo(resultado) ? resultado.elements : resultado.results
+    if (elementos.some((elemento) => elemento.code === 'reauth_required')) {
       irAReautenticar('/?reautenticado=1')
       return
     }
@@ -150,7 +190,7 @@ export default function Unidades() {
       avisar('success', `«${nombre}» ${VERBOS[tipo]}.`)
       return
     }
-    const detalle = resultado.results
+    const detalle = elementos
       .map((elemento) =>
         elemento.status === 'ok'
           ? `${elemento.id}: bien`
@@ -161,17 +201,22 @@ export default function Unidades() {
       'error',
       resultado.outcome === 'partial'
         ? `«${nombre}» quedó a medias: ${detalle}.`
-        : `«${nombre}» no se accionó: ${detalle}.`,
+        : resultado.outcome === 'cancelled'
+          ? `«${nombre}» se canceló en cola: ${detalle}.`
+          : `«${nombre}» no se accionó: ${detalle}.`,
     )
   }
 
   const alAccionar = async (unidad: QuadletUnit, tipo: AccionDeUnidad) => {
     try {
-      const resultado = await accion.mutateAsync({
+      const respuesta = await accion.mutateAsync({
         tipo: 'entidad',
         id: unidad.file_name,
         accion: tipo,
       })
+      const resultado = esTrabajo(respuesta)
+        ? await esperarTrabajo(respuesta)
+        : respuesta
       ensenarResultado(resultado, identidadDe(unidad), tipo)
     } catch (error) {
       if (esErrorDeReautenticacion(error)) {
@@ -184,11 +229,14 @@ export default function Unidades() {
 
   const alAccionarTarjeta = async (tarjeta: TarjetaDelModelo, tipo: AccionDeUnidad) => {
     try {
-      const resultado = await accion.mutateAsync({
+      const respuesta = await accion.mutateAsync({
         tipo: 'tarjeta',
         id: tarjeta.id,
         accion: tipo,
       })
+      const resultado = esTrabajo(respuesta)
+        ? await esperarTrabajo(respuesta)
+        : respuesta
       ensenarResultado(resultado, `Tarjeta ${tarjeta.name}`, tipo)
     } catch (error) {
       if (esErrorDeReautenticacion(error)) {
@@ -212,19 +260,25 @@ export default function Unidades() {
     const desenlaces: string[] = []
     for (const servicio of servicios) {
       try {
-        const resultado = await accion.mutateAsync({
+        const respuesta = await accion.mutateAsync({
           tipo: 'entidad',
           id: servicio,
           accion: 'restart',
         })
-        if (resultado.results.some((elemento) => elemento.code === 'reauth_required')) {
+        const resultado = esTrabajo(respuesta)
+          ? await esperarTrabajo(respuesta)
+          : respuesta
+        const elementos = esTrabajo(resultado)
+          ? resultado.elements
+          : resultado.results
+        if (elementos.some((elemento) => elemento.code === 'reauth_required')) {
           irAReautenticar('/?reautenticado=1')
           return
         }
         desenlaces.push(
           resultado.outcome === 'ok'
             ? `${servicio}: bien`
-            : `${servicio}: ${resultado.results[0]?.message ?? resultado.outcome}`,
+            : `${servicio}: ${elementos[0]?.message ?? resultado.outcome}`,
         )
       } catch (error) {
         if (esErrorDeReautenticacion(error)) {
@@ -286,6 +340,16 @@ export default function Unidades() {
     void queryClient.invalidateQueries({ queryKey: claves.modelo })
   }
 
+  /** Cancela un trabajo en cola; lo empezado no se ofrece. */
+  const alCancelarTrabajo = async (id: string) => {
+    try {
+      await cancelarTrabajo(id)
+      avisar('success', 'Trabajo cancelado en cola.')
+    } catch (error) {
+      avisar('error', mensajeDeError(error))
+    }
+  }
+
   return (
     <section className="podpot-pagina" aria-labelledby="titulo-de-la-pantalla">
       <div className="podpot-cabecera-de-pagina">
@@ -322,6 +386,8 @@ export default function Unidades() {
         cargando={modelo.isPending}
         enCurso={enCurso}
         progresoPorUnidad={progresoPorUnidad}
+        trabajos={trabajosEnVivo.trabajos}
+        onCancelarTrabajo={(id) => void alCancelarTrabajo(id)}
         onAccion={(unidad, tipo) => void alAccionar(unidad, tipo)}
         onAccionTarjeta={(tarjeta, tipo) => void alAccionarTarjeta(tarjeta, tipo)}
         onEditar={alEditar}

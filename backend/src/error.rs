@@ -164,6 +164,14 @@ const CODE_PARTIAL_CARD_MOVE: &str = "partial_card_move";
 /// trae el motivo y quién usa el recurso si el bloqueo es por uso.
 const CODE_DELETE_BLOCKED: &str = "delete_blocked";
 
+/// El código de un trabajo que no está en la ventana reciente:
+/// nunca existió o se perdió al reiniciar podpot.
+const CODE_JOB_NOT_FOUND: &str = "job_not_found";
+
+/// El código de un trabajo que ya no se puede cancelar porque
+/// empezó o terminó: solo se cancela lo encolado.
+const CODE_JOB_NOT_CANCELLABLE: &str = "job_not_cancellable";
+
 /// El código de un borrado parcial por capas; el detalle trae lo
 /// borrado, lo que queda y las copias previas.
 const CODE_PARTIAL_DELETE: &str = "partial_delete";
@@ -263,6 +271,14 @@ pub enum AppError {
     /// cuerpo.
     #[error("{0}")]
     BadGateway(String),
+
+    /// El trabajo pedido no está en la ventana reciente.
+    #[error("{0}")]
+    JobNotFound(String),
+
+    /// El trabajo ya no se puede cancelar: empezó o terminó.
+    #[error("{0}")]
+    JobNotCancellable(String),
 
     /// La capa de systemd falló. Cada variante suya tiene su propia traducción.
     #[error(transparent)]
@@ -368,6 +384,10 @@ impl IntoResponse for AppError {
                     CODE_INTERNAL,
                     INTERNAL_MESSAGE.to_owned(),
                 )
+            }
+            Self::JobNotFound(motivo) => (StatusCode::NOT_FOUND, CODE_JOB_NOT_FOUND, motivo),
+            Self::JobNotCancellable(motivo) => {
+                (StatusCode::CONFLICT, CODE_JOB_NOT_CANCELLABLE, motivo)
             }
             Self::Systemd(causa) => traducir_systemd(causa),
             Self::Quadlet(causa) => traducir_quadlet(causa),

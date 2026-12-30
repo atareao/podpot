@@ -17,6 +17,7 @@
 //! * [`podman`] — el inventario de Podman: la capa de realidad.
 //! * [`quadlet`] — la creación de quadlets nuevas: dominio y escritura.
 //! * [`editor`] — el guardado seguro de Quadlets como texto entero.
+//! * [`trabajos`] — los trabajos de acción en memoria, con progreso.
 //! * [`state`] — el estado compartido que se inyecta en los manejadores.
 //! * [`server`] — la escucha y el apagado ordenado.
 
@@ -36,6 +37,7 @@ pub mod secret;
 pub mod server;
 pub mod state;
 pub mod systemd;
+pub mod trabajos;
 
 #[cfg(test)]
 mod test_support;

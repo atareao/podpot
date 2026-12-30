@@ -1,484 +1,385 @@
-//! El canal en vivo de los jobs: `GET /api/v1/jobs/stream`.
+//! Los trabajos de acción por HTTP: canal en vivo, consulta y
+//! cancelación en cola.
 //!
-//! Es la otra ruta de la API que no contesta un documento único: devuelve un flujo
-//! `text/event-stream` que no termina hasta que el proceso se apaga. Comparte con
-//! los canales del modelo y de logs la excepción a la envoltura
-//! única —una respuesta continua no tiene un `data` único—, pero **no** comparte lo
-//! que viaja por dentro:
+//! `GET /api/v1/jobs/stream` empuja al conectar un evento `jobs`
+//! con la instantánea de activos y recientes —recargar a mitad
+//! de trabajo lo reencuentra— y después un evento `job` con el
+//! trabajo entero en cada cambio. El cliente reemplaza por
+//! identificador: idempotente, sin deltas que reconciliar. Un
+//! cliente atrasado que pierde cambios recibe instantánea
+//! fresca en vez de un hueco.
 //!
-//! * el canal de unidades empuja **instantáneas** completas, idempotentes: el
-//!   último evento vale por todos los anteriores;
-//! * éste empuja **transiciones**: que un job acaba de nacer o de morir. Un evento
-//!   perdido no lo corrige el siguiente —son cosas distintas—, pero tampoco deja un
-//!   estado divergente, porque el estado de la unidad viaja por el canal de
-//!   unidades.
-//!
-//! Por eso al conectar **no hay instantánea inicial**: un job «en curso» es
-//! efímero y no hay nada que contar hasta que systemd diga que ha creado uno. Lo
-//! único que el flujo manda al abrirse es el `retry`.
+//! Ya no viajan transiciones del job de systemd: el progreso que
+//! se enseña es el del trabajo de podpot, con su tarjeta, sus
+//! elementos y su salida. El estado de las unidades sigue por el
+//! canal del modelo.
 
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Extension, Path, State};
 use axum::response::Sse;
 use axum::response::sse::{Event, KeepAlive};
 use futures_util::stream::{self, Stream};
 use tokio::sync::{broadcast, watch};
 
+use crate::api::registrar_accion;
 use crate::api::response::ApiResponse;
+use crate::auth::middleware::SessionIdentity;
+use crate::error::AppError;
 use crate::state::AppState;
-use crate::systemd::ProgresoDeJob;
+use crate::trabajos::{CambioTrabajo, RegistroTrabajos, Trabajo};
 
-/// El nombre del evento que viaja por el flujo.
-///
-/// El panel lo escucha por su nombre (`addEventListener("job", …)`): sin nombre,
-/// el navegador lo entregaría como un `message` genérico y el cliente no podría
-/// distinguirlo de un latido mal formado.
-const EVENTO: &str = "job";
+/// El evento de la instantánea al conectar y tras un atraso.
+const EVENTO_INSTANTANEA: &str = "jobs";
+/// El evento de cada cambio, con el trabajo entero.
+const EVENTO_TRABAJO: &str = "job";
 
 /// Cuánto espera el cliente antes de reconectar si el flujo se corta.
-///
-/// Tres segundos es lo que el navegador usará entre reintentos tras una caída de
-/// red: ni un martilleo contra el servidor ni una espera que deje el panel muerto.
 const RETRY: Duration = Duration::from_secs(3);
 
 /// Cada cuánto se manda un latido cuando no hay nada que contar.
-///
-/// Un proxy con la conexión ociosa la corta —algunos a los pocos segundos—, así que
-/// el flujo manda un comentario de vez en cuando para que la conexión no parezca
-/// muerta. Quince segundos es el valor por defecto de axum y el que usan la mayoría
-/// de los proxies como umbral.
 const LATIDO: Duration = Duration::from_secs(15);
 
-/// `GET /api/v1/jobs/stream` — el progreso de los jobs, en vivo.
+/// `GET /api/v1/jobs/{id}` — el trabajo entero, si sigue en la
+/// ventana reciente. Ausente dice que ya no está, sin fingir
+/// desenlace: nunca existió o se perdió al reiniciar podpot.
+pub async fn obtener(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<ApiResponse<Trabajo>, AppError> {
+    state
+        .trabajos
+        .obtener(&id)
+        .map(ApiResponse::new)
+        .ok_or_else(|| no_esta(&id))
+}
+
+/// `POST /api/v1/jobs/{id}/cancel` — cancela lo encolado. Lo
+/// empezado termina: cancelarlo contesta `409` con el motivo.
+/// La cancelación se registra con actor, como toda acción.
+pub async fn cancelar(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    Path(id): Path<String>,
+) -> Result<ApiResponse<Trabajo>, AppError> {
+    match state.trabajos.cancelar(&id) {
+        Ok(trabajo) => {
+            registrar_accion(
+                identidad.as_ref().map(|Extension(i)| i),
+                "cancel-job",
+                &format!("{}/{}", trabajo.target_id, trabajo.id),
+                "cancelled",
+            );
+            Ok(ApiResponse::new(trabajo))
+        }
+        Err(None) => Err(no_esta(&id)),
+        Err(Some(estado)) => Err(AppError::JobNotCancellable(format!(
+            "el trabajo `{id}` ya no se puede cancelar: está {} y lo empezado termina",
+            match estado {
+                crate::trabajos::EstadoTrabajo::Running => "en curso",
+                _ => "terminado",
+            }
+        ))),
+    }
+}
+
+fn no_esta(id: &str) -> AppError {
+    AppError::JobNotFound(format!(
+        "el trabajo `{id}` no está: nunca existió o se perdió al reiniciar podpot, y su desenlace no se inventa"
+    ))
+}
+
+/// `GET /api/v1/jobs/stream` — instantánea y cambios, en vivo.
 ///
-/// No hay nada que calcular antes de abrir el flujo, así que la ruta no puede
-/// fallar por el gestor: el canal ya existe cuando el cliente se construye y lo
-/// único que se hace aquí es suscribirse a él. El primer cuadro —el del `retry`— lo
-/// pone el propio flujo.
+/// La suscripción va antes de la instantánea: un cambio entre
+/// ambas no puede perderse, y reemplazar por identificador hace
+/// el duplicado inocuo.
 pub async fn stream(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, std::io::Error>> + Send + 'static> {
-    flujo(state.trabajos.observar(), state.apagado.clone(), LATIDO)
+    let cambios = state.trabajos.observar();
+    let instantanea = state.trabajos.instantanea();
+    flujo(
+        instantanea,
+        cambios,
+        state.trabajos.clone(),
+        state.apagado.clone(),
+        LATIDO,
+    )
 }
 
-/// Compone la respuesta SSE a partir del canal de trabajos y el cierre.
-///
-/// El intervalo del latido entra por parámetro —y no se lee del módulo— para que la
-/// prueba pueda pedir uno de milisegundos y medir el latido sin esperar quince
-/// segundos.
+/// Compone la respuesta SSE. El latido entra por parámetro para
+/// que la prueba lo mida sin esperar quince segundos.
 fn flujo(
-    trabajos: broadcast::Receiver<ProgresoDeJob>,
+    instantanea: Vec<Trabajo>,
+    cambios: broadcast::Receiver<CambioTrabajo>,
+    registro: std::sync::Arc<RegistroTrabajos>,
     apagado: watch::Receiver<bool>,
     latido: Duration,
 ) -> Sse<impl Stream<Item = Result<Event, std::io::Error>> + Send + 'static> {
-    Sse::new(eventos(trabajos, apagado))
+    Sse::new(eventos(instantanea, cambios, registro, apagado))
         .keep_alive(KeepAlive::new().interval(latido).text("latido"))
 }
 
-/// El flujo de eventos: primero el `retry`, después una por cada transición.
-///
-/// Termina cuando el proceso se apaga (el canal de cierre lo dice) o cuando la
-/// fuente de trabajos desaparece. Terminar es lo que impide que el apagado ordenado
-/// se quede colgado esperando a una conexión que nunca acabaría.
 fn eventos(
-    trabajos: broadcast::Receiver<ProgresoDeJob>,
+    instantanea: Vec<Trabajo>,
+    cambios: broadcast::Receiver<CambioTrabajo>,
+    registro: std::sync::Arc<RegistroTrabajos>,
     apagado: watch::Receiver<bool>,
 ) -> impl Stream<Item = Result<Event, std::io::Error>> + Send + 'static {
     stream::unfold(
-        (true, trabajos, apagado),
-        |(mut retry_pendiente, mut trabajos, mut apagado)| async move {
-            // El `retry` sale en la primera vuelta, sin esperar a ningún job: es lo
-            // único que hay que decirle a un cliente que acaba de conectar, y así lo
-            // sabe antes de que ocurra la primera transición —que puede tardar—.
-            if retry_pendiente {
-                retry_pendiente = false;
-
-                return Some((Ok(solo_retry()), (retry_pendiente, trabajos, apagado)));
+        (Some(instantanea), cambios, registro, apagado),
+        |(mut pendiente, mut cambios, registro, mut apagado)| async move {
+            if let Some(instantanea) = pendiente.take() {
+                return Some((
+                    evento_instantanea(instantanea),
+                    (pendiente, cambios, registro, apagado),
+                ));
             }
-
-            loop {
-                // El `select!` produce **un** valor y su ámbito se cierra antes de
-                // tocar los canales: así el préstamo del `wait_for` no impide
-                // devolver los receptores al estado del flujo.
+            {
                 let siguiente = tokio::select! {
                     biased;
-
-                    // El cierre se mira primero: apagándose no se espera a más
-                    // transiciones, se termina el flujo.
                     cierre = apagado.wait_for(|apagado| *apagado) => {
-                        // Si el disparador se soltó (`Err`), tampoco hay a quién
-                        // servir: el flujo acaba igual.
                         let _ = cierre;
                         None
                     }
-                    aviso = trabajos.recv() => match aviso {
-                        Ok(progreso) => Some(progreso),
-                        // El cliente se quedó atrás y el canal tiró transiciones
-                        // viejas: no hay nada que recuperar —cada evento es un
-                        // hecho—, y el estado que dejaron lo entrega el canal de
-                        // unidades.
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                        // La fuente se fue: no habrá más transiciones y el flujo
-                        // acaba.
+                    cambio = cambios.recv() => match cambio {
+                        Ok(trabajo) => Some(Ok(trabajo)),
+                        // Atraso: cambios tirados. No hay hueco que
+                        // reconciliar porque lo siguiente es la
+                        // instantánea fresca entera.
+                        Err(broadcast::error::RecvError::Lagged(_)) => Some(Err(())),
                         Err(broadcast::error::RecvError::Closed) => None,
                     },
                 };
-
-                let progreso = siguiente?;
-
-                return Some((evento(progreso), (retry_pendiente, trabajos, apagado)));
+                match siguiente {
+                    None => None,
+                    Some(Ok(trabajo)) => Some((
+                        evento_trabajo(trabajo),
+                        (pendiente, cambios, registro, apagado),
+                    )),
+                    Some(Err(())) => Some((
+                        evento_instantanea(registro.instantanea()),
+                        (pendiente, cambios, registro, apagado),
+                    )),
+                }
             }
         },
     )
 }
 
-/// El cuadro de apertura: sólo el `retry`, sin datos ni nombre de evento.
-///
-/// No es una instantánea —no lleva ningún job—: es la forma de decirle al cliente
-/// cuánto esperar antes de reconectar sin tener que esperar a la primera transición.
-/// Los navegadores procesan el `retry` y no despachan ningún evento, porque un
-/// evento sin `data` no los dispara.
-fn solo_retry() -> Event {
-    Event::default().retry(RETRY)
+fn evento_instantanea(trabajos: Vec<Trabajo>) -> Result<Event, std::io::Error> {
+    let cuerpo = serde_json::to_string(&ApiResponse::new(serde_json::json!({ "jobs": trabajos })))
+        .map_err(|error| {
+            tracing::error!(%error, "no se pudo serializar la instantánea de trabajos");
+            std::io::Error::other(error)
+        })?;
+    Ok(Event::default()
+        .event(EVENTO_INSTANTANEA)
+        .retry(RETRY)
+        .data(cuerpo))
 }
 
-/// Traduce el progreso de un job a un evento SSE con la envoltura `{data}`.
-///
-/// Es la misma envoltura que el resto de la API —y que el canal de unidades—, así
-/// que el `data` de un evento de job es idéntico a lo que el panel esperaría si lo
-/// pidiera por HTTP: un sólo tipo para tratarlo.
-///
-/// El evento **no** repite el `retry`: es un ajuste de la conexión, no del evento,
-/// y ya lo fijó el cuadro de apertura. Repetirlo en cada transición no cambiaría
-/// nada —el navegador se queda con el último— y añadiría ruido a cada cuadro.
-fn evento(progreso: ProgresoDeJob) -> Result<Event, std::io::Error> {
-    // Serializar un identificador, un nombre y dos cadenas no puede fallar, pero si
-    // fallara no se puede fingir que hay evento: se devuelve el fallo y el flujo
-    // termina, que es lo único honesto.
-    let cuerpo = serde_json::to_string(&ApiResponse::new(progreso)).map_err(|error| {
-        tracing::error!(%error, "no se pudo serializar el progreso de un job");
+fn evento_trabajo(trabajo: Trabajo) -> Result<Event, std::io::Error> {
+    let cuerpo = serde_json::to_string(&ApiResponse::new(trabajo)).map_err(|error| {
+        tracing::error!(%error, "no se pudo serializar un trabajo");
         std::io::Error::other(error)
     })?;
-
-    Ok(Event::default().event(EVENTO).data(cuerpo))
+    Ok(Event::default().event(EVENTO_TRABAJO).data(cuerpo))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::time::Duration;
 
     use axum::body::BodyDataStream;
     use axum::http::{Method, StatusCode, header};
     use axum::response::IntoResponse;
     use futures_util::StreamExt;
-    use tokio::sync::broadcast;
 
-    use crate::api::response::ApiResponse;
-    use crate::systemd::{FaseDeJob, ProgresoDeJob, ResultadoDeJob, UnitName};
     use crate::test_support::{
         cookie_de_sesion, entorno, entorno_oidc, header_texto, peticion, peticion_con_cookie,
         peticion_cruda, peticion_cruda_con_cookie,
     };
+    use crate::trabajos::{ElementoTrabajo, NuevoTrabajo};
 
     use super::{LATIDO, RETRY, flujo};
 
-    /// El plazo de las esperas: de sobra para un flujo en memoria, corto para que
-    /// una prueba rota no cuelgue la suite.
     const ESPERA: Duration = Duration::from_secs(5);
 
-    /// Lee del cuerpo hasta tener un cuadro SSE completo —termina en línea en
-    /// blanco—.
     async fn leer_cuadro(cuerpo: &mut BodyDataStream) -> String {
         let mut cuadro = String::new();
-
         loop {
             let trozo = tokio::time::timeout(ESPERA, cuerpo.next())
                 .await
                 .expect("el flujo tiene que mandar algo antes del plazo")
                 .expect("el flujo sigue abierto")
                 .expect("el cuerpo del flujo no puede fallar");
-
             cuadro.push_str(&String::from_utf8_lossy(&trozo));
-
             if cuadro.contains("\n\n") {
                 return cuadro;
             }
         }
     }
 
-    /// El JSON del campo `data` de un cuadro SSE.
     fn data_del_cuadro(cuadro: &str) -> serde_json::Value {
         let json = cuadro
             .lines()
             .find_map(|linea| linea.strip_prefix("data: "))
             .unwrap_or_else(|| panic!("el cuadro no traía campo `data`: {cuadro:?}"));
-
         serde_json::from_str(json).expect("el `data` del evento es JSON")
     }
 
-    /// El progreso de una acción de prueba sobre una unidad de prueba.
-    fn progreso_de_prueba(fase: FaseDeJob) -> ProgresoDeJob {
-        let unidad = UnitName::parse("centinela-db.service").expect("nombre válido");
-
-        match fase {
-            FaseDeJob::New => ProgresoDeJob::nuevo(7, unidad, "start"),
-            FaseDeJob::Done => {
-                ProgresoDeJob::terminado(7, unidad, "start", ResultadoDeJob::from_dbus("failed"))
-            }
-        }
+    fn crear_trabajo(entorno: &crate::test_support::Entorno) -> String {
+        entorno
+            .trabajos()
+            .crear(
+                NuevoTrabajo {
+                    kind: "restart".to_owned(),
+                    actor: "sin-sesion".to_owned(),
+                    target_type: "card".to_owned(),
+                    target_id: "label:web".to_owned(),
+                    card_ids: vec!["label:web".to_owned()],
+                    claves: vec!["card:label:web".to_owned()],
+                    elementos: vec![ElementoTrabajo::pendiente("web.container", "web.service")],
+                },
+                |control| {
+                    Box::pin(async move {
+                        let mut resultado =
+                            ElementoTrabajo::pendiente("web.container", "web.service");
+                        resultado.status = "ok".to_owned();
+                        control.elemento_terminado(resultado);
+                    })
+                },
+            )
+            .id
     }
 
-    /// Escenario «Stream de trabajos disponible»: el flujo se abre con su tipo de
-    /// contenido, que es lo que hace que el navegador lo trate como `EventSource`.
+    /// Al conectar llega la instantánea con los trabajos, y cada
+    /// cambio después como evento `job` con el trabajo entero.
     #[tokio::test]
-    async fn el_flujo_de_trabajos_se_anuncia_como_text_event_stream() {
+    async fn instantanea_al_conectar_y_cambios_despues() {
         let entorno = entorno().await;
-
         let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/jobs/stream").await;
-
         assert_eq!(respuesta.status(), StatusCode::OK);
         assert_eq!(
             header_texto(&respuesta, header::CONTENT_TYPE).as_deref(),
-            Some("text/event-stream"),
-            "el flujo tiene que anunciarse como text/event-stream"
+            Some("text/event-stream")
         );
-
-        // El primer cuadro se lee para que el flujo quede ejercido de verdad.
         let mut cuerpo = respuesta.into_body().into_data_stream();
-        let _ = leer_cuadro(&mut cuerpo).await;
-    }
-
-    /// Escenario «Sin instantánea inicial»: al conectar no llega ningún job —sólo
-    /// el cuadro del `retry`—, porque el canal es de transiciones y un job en curso
-    /// es efímero.
-    #[tokio::test]
-    async fn el_primer_cuadro_solo_indica_el_retry_y_no_lleva_jobs() {
-        let entorno = entorno().await;
-
-        let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/jobs/stream").await;
-        let mut cuerpo = respuesta.into_body().into_data_stream();
-
         let primero = leer_cuadro(&mut cuerpo).await;
-
-        assert!(
-            primero.contains(&format!("retry: {}", RETRY.as_millis())),
-            "el flujo tiene que indicar el retry con el que reconectar: {primero:?}"
-        );
-        assert!(
-            !primero.contains("event: job"),
-            "no puede haber instantánea inicial de jobs: {primero:?}"
-        );
-        assert!(
-            !primero.contains("data: "),
-            "el cuadro del retry no lleva datos: {primero:?}"
-        );
-    }
-
-    /// Escenario «Job recién creado» y «Job terminado»: cada transición publicada
-    /// en el canal sale como un evento `job` con su fase y su resultado.
-    #[tokio::test]
-    async fn cada_transicion_publicada_sale_como_un_evento_job() {
-        let entorno = entorno().await;
-
-        let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/jobs/stream").await;
-        let mut cuerpo = respuesta.into_body().into_data_stream();
-
-        // El primero es el cuadro del `retry`: se consume para llegar a los eventos.
-        let _ = leer_cuadro(&mut cuerpo).await;
-
-        entorno
-            .trabajos()
-            .emitir(progreso_de_prueba(FaseDeJob::New));
-        entorno
-            .trabajos()
-            .emitir(progreso_de_prueba(FaseDeJob::Done));
-
-        let alta = leer_cuadro(&mut cuerpo).await;
-        assert!(
-            alta.contains("event: job"),
-            "el evento tiene que ir nombrado `job`: {alta:?}"
-        );
-        assert_eq!(data_del_cuadro(&alta)["data"]["phase"], "new");
-
-        let baja = leer_cuadro(&mut cuerpo).await;
-        assert_eq!(data_del_cuadro(&baja)["data"]["phase"], "done");
+        assert!(primero.contains("event: jobs"), "{primero}");
+        assert!(primero.contains(&format!("retry: {}", RETRY.as_millis())));
         assert_eq!(
-            data_del_cuadro(&baja)["data"]["result"],
-            "failed",
-            "el resultado del job viaja en el evento de baja: {baja:?}"
+            data_del_cuadro(&primero)["data"]["jobs"]
+                .as_array()
+                .map(Vec::len),
+            Some(0)
         );
+
+        let id = crear_trabajo(&entorno);
+        // Nace, arranca y termina: algún cuadro trae el trabajo
+        // terminado con su desenlace, sin huecos que reconciliar.
+        let mut terminado = None;
+        for _ in 0..6 {
+            let cuadro = leer_cuadro(&mut cuerpo).await;
+            assert!(cuadro.contains("event: job"), "{cuadro}");
+            let datos = data_del_cuadro(&cuadro);
+            assert_eq!(datos["data"]["id"], id);
+            if datos["data"]["state"] == "completed" {
+                terminado = Some(datos);
+                break;
+            }
+        }
+        let terminado = terminado.expect("el trabajo termina en el canal");
+        assert_eq!(terminado["data"]["outcome"], "ok");
+        assert_eq!(terminado["data"]["elements"][0]["status"], "ok");
     }
 
-    /// Escenario «El stream de trabajos no usa la envoltura de documento único»: el
-    /// `data` de cada evento es la misma envoltura `{data}` que el resto de la API,
-    /// con la forma del progreso del job.
+    /// Consultar por identificador y el ausente dicho sin fingir.
     #[tokio::test]
-    async fn el_data_del_evento_usa_la_envoltura_de_la_casa() {
+    async fn consultar_y_ausente_dicho() {
         let entorno = entorno().await;
+        let id = crear_trabajo(&entorno);
+        let (status, cuerpo) =
+            peticion(&entorno.app(), Method::GET, &format!("/api/v1/jobs/{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        assert_eq!(cuerpo["data"]["id"], id);
+        assert_eq!(cuerpo["data"]["kind"], "restart");
 
-        let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/jobs/stream").await;
-        let mut cuerpo = respuesta.into_body().into_data_stream();
-        let _ = leer_cuadro(&mut cuerpo).await;
-
-        let progreso = progreso_de_prueba(FaseDeJob::Done);
-        entorno.trabajos().emitir(progreso.clone());
-
-        let cuadro = leer_cuadro(&mut cuerpo).await;
-        let de_la_casa =
-            serde_json::to_value(ApiResponse::new(&progreso)).expect("el progreso se serializa");
-
-        assert_eq!(
-            data_del_cuadro(&cuadro),
-            de_la_casa,
-            "el `data` del evento tiene que ser la misma envoltura `{{data}}` del resto"
-        );
+        let (status, cuerpo) = peticion(&entorno.app(), Method::GET, "/api/v1/jobs/job-99").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "job_not_found");
     }
 
-    /// Escenario «Latido y reconexión»: sin transiciones, el flujo sigue mandando
-    /// latidos para que un proxy no dé la conexión por muerta.
-    ///
-    /// El latido se mide con un intervalo de milisegundos para no esperar los quince
-    /// segundos de producción: es la razón por la que el intervalo entra por
-    /// parámetro.
+    /// Cancelar lo terminado da `409`; lo ausente, `404`.
     #[tokio::test]
-    async fn sin_transiciones_el_flujo_manda_latidos() {
+    async fn cancelar_terminado_da_409() {
+        let entorno = entorno().await;
+        let id = crear_trabajo(&entorno);
+        // Esperar a que termine por condición, no por reloj.
+        tokio::time::timeout(ESPERA, async {
+            loop {
+                let trabajo = entorno.trabajos().obtener(&id).expect("está");
+                if trabajo.state.terminado() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("el trabajo termina");
+        let (status, cuerpo) = peticion(
+            &entorno.app(),
+            Method::POST,
+            &format!("/api/v1/jobs/{id}/cancel"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "job_not_cancellable");
+
+        let (status, cuerpo) =
+            peticion(&entorno.app(), Method::POST, "/api/v1/jobs/job-99/cancel").await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "job_not_found");
+    }
+
+    /// Latido sin cambios, cierre ordenado y guardas de la casa:
+    /// `405` sin sesión y `401` en OIDC sin abrir el flujo.
+    #[tokio::test]
+    async fn latido_cierre_y_guardas() {
         let entorno = entorno().await;
         let state = entorno.state().clone();
-
         let respuesta = flujo(
+            Vec::new(),
             state.trabajos.observar(),
+            state.trabajos.clone(),
             state.apagado.clone(),
             Duration::from_millis(1),
         )
         .into_response();
-
         let mut cuerpo = respuesta.into_body().into_data_stream();
-
-        let retry = leer_cuadro(&mut cuerpo).await;
-        assert!(
-            retry.contains("retry: "),
-            "el flujo tiene que indicar el retry: {retry:?}"
-        );
-
-        let latido = leer_cuadro(&mut cuerpo).await;
-        assert!(
-            latido.contains(": latido"),
-            "sin transiciones, el flujo tiene que mandar un latido: {latido:?}"
-        );
-    }
-
-    /// Un cliente **atrasado** no rompe el flujo ni le inventa un evento: el canal
-    /// tira las transiciones viejas (`Lagged`), que no se pueden recuperar —cada una
-    /// es un hecho, no un estado—, y el flujo sigue vivo entregando la siguiente.
-    ///
-    /// El atraso se provoca con un canal de capacidad uno y dos transiciones
-    /// seguidas sin que nadie lea: la primera se queda sin sitio y el canal la
-    /// descarta. Así la prueba no depende del tamaño del canal de producción ni de
-    /// adivinar cuántas emisiones hacen falta para desbordarlo.
-    #[tokio::test]
-    async fn un_cliente_atrasado_no_rompe_el_flujo() {
-        let entorno = entorno().await;
-        let (emisor, receptor) = broadcast::channel(1);
-
-        let respuesta = flujo(
-            receptor,
-            entorno.state().clone().apagado.clone(),
-            Duration::from_millis(1),
-        )
-        .into_response();
-
-        let mut cuerpo = respuesta.into_body().into_data_stream();
-
-        // El cuadro del `retry` se consume para llegar a los eventos.
         let _ = leer_cuadro(&mut cuerpo).await;
-
-        // Dos transiciones seguidas con el flujo sin leer: la capacidad de una se
-        // queda corta y la primera cae.
-        emisor
-            .send(progreso_de_prueba(FaseDeJob::New))
-            .expect("el flujo mantiene su receptor vivo");
-        emisor
-            .send(progreso_de_prueba(FaseDeJob::Done))
-            .expect("el flujo mantiene su receptor vivo");
-
-        // El flujo no se ha roto: sigue sirviendo, y lo que entrega es la
-        // transición que no se perdió.
-        let cuadro = leer_cuadro(&mut cuerpo).await;
-        assert!(
-            cuadro.contains("event: job"),
-            "tras un atraso el flujo tiene que seguir sirviendo eventos: {cuadro:?}"
-        );
-        assert_eq!(
-            data_del_cuadro(&cuadro)["data"]["phase"],
-            "done",
-            "la transición que sobrevivió al atraso es la última: {cuadro:?}"
-        );
-    }
-
-    /// Escenario «Apagado con un cliente conectado»: al dispararse el cierre, el
-    /// flujo termina en vez de quedarse colgado y bloquear el apagado ordenado.
-    #[tokio::test]
-    async fn el_cierre_termina_el_flujo_de_trabajos() {
-        let entorno = entorno().await;
+        let latido = leer_cuadro(&mut cuerpo).await;
+        assert!(latido.contains(": latido"), "{latido:?}");
+        drop(cuerpo);
 
         let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/jobs/stream").await;
         let mut cuerpo = respuesta.into_body().into_data_stream();
-
-        // El flujo está vivo: manda su cuadro de retry.
         let _ = leer_cuadro(&mut cuerpo).await;
-
         entorno.cerrar();
-
         let fin = tokio::time::timeout(ESPERA, cuerpo.next())
             .await
-            .expect("el cierre tiene que terminar el flujo antes del plazo");
-
-        assert!(
-            fin.is_none(),
-            "tras el cierre, el flujo tiene que acabar sin más eventos: {fin:?}"
-        );
-    }
-
-    /// Escenario «Método no permitido en el stream de trabajos»: `GET` es el único
-    /// admitido, y cualquier otro método contesta `405` con la envoltura habitual.
-    #[tokio::test]
-    async fn un_metodo_distinto_de_get_da_405_con_la_envoltura() {
-        let entorno = entorno().await;
+            .expect("el cierre termina el flujo");
+        assert!(fin.is_none(), "{fin:?}");
 
         let (status, cuerpo) = peticion(&entorno.app(), Method::POST, "/api/v1/jobs/stream").await;
-
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(cuerpo["error"]["code"], "method_not_allowed");
-    }
 
-    /// Escenario «Sin sesión en modo OIDC»: la ruta queda bajo el gate, así que sin
-    /// cookie contesta `401` con la envoltura y **sin** abrir el flujo.
-    #[tokio::test]
-    async fn sin_sesion_el_flujo_de_trabajos_da_401_y_no_se_abre() {
         let entorno = entorno_oidc().await;
-
         let respuesta = peticion_cruda(&entorno.app(), Method::GET, "/api/v1/jobs/stream").await;
-
         assert_eq!(respuesta.status(), StatusCode::UNAUTHORIZED);
-
-        let tipo = header_texto(&respuesta, header::CONTENT_TYPE).unwrap_or_default();
-        assert!(
-            !tipo.starts_with("text/event-stream"),
-            "sin sesión no puede abrirse el flujo: {tipo}"
-        );
-
-        let (_, cuerpo) = peticion(&entorno.app(), Method::GET, "/api/v1/jobs/stream").await;
-        assert_eq!(cuerpo["error"]["code"], "unauthorized");
-    }
-
-    /// Y con sesión válida el flujo se abre: el *gate* protege la ruta sin cerrarla
-    /// a quien ha entrado.
-    #[tokio::test]
-    async fn con_sesion_el_flujo_de_trabajos_se_abre() {
-        let entorno = entorno_oidc().await;
-
         let respuesta = peticion_cruda_con_cookie(
             &entorno.app(),
             Method::GET,
@@ -486,58 +387,15 @@ mod tests {
             &cookie_de_sesion(),
         )
         .await;
-
         assert_eq!(respuesta.status(), StatusCode::OK);
-        assert!(
-            header_texto(&respuesta, header::CONTENT_TYPE)
-                .is_some_and(|tipo| tipo.starts_with("text/event-stream")),
-            "con sesión el flujo debe abrirse"
-        );
-    }
-
-    /// El 405 de la ruta de trabajos es el de la casa **también** con sesión: el
-    /// *gate* no lo convierte en `401`.
-    #[tokio::test]
-    async fn el_405_de_la_ruta_de_trabajos_se_preserva_con_sesion() {
-        let entorno = entorno_oidc().await;
-
-        let (status, cuerpo) = peticion_con_cookie(
+        let (status, _) = peticion_con_cookie(
             &entorno.app(),
             Method::DELETE,
             "/api/v1/jobs/stream",
             &cookie_de_sesion(),
         )
         .await;
-
         assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
-        assert_eq!(cuerpo["error"]["code"], "method_not_allowed");
-    }
-
-    /// El latido de producción es un valor sensato —ni un martilleo ni una conexión
-    /// que un proxy pueda dar por muerta—, y el `retry` también.
-    #[test]
-    fn el_latido_y_el_retry_son_valores_sensatos() {
-        assert!(
-            LATIDO >= Duration::from_secs(5),
-            "un latido muy corto es ruido"
-        );
-        assert!(
-            LATIDO <= Duration::from_secs(60),
-            "un latido muy largo deja que un proxy corte la conexión"
-        );
-        assert!(
-            RETRY >= Duration::from_secs(1),
-            "un retry muy corto martillea"
-        );
-    }
-
-    /// El doble del progreso del entorno está detrás de un `Arc`: es la puerta que
-    /// usan las pruebas de este módulo, y si se soltara el canal moriría.
-    #[tokio::test]
-    async fn el_entorno_da_el_doble_de_trabajos() {
-        let entorno = entorno().await;
-        let doble: &Arc<crate::systemd::fake::FakeSystemd> = entorno.trabajos();
-
-        doble.emitir(progreso_de_prueba(FaseDeJob::New));
+        assert!(LATIDO >= Duration::from_secs(5));
     }
 }

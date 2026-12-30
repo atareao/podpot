@@ -68,10 +68,15 @@ Lo que podpot es hoy:
   búsqueda y descarga en el visor; sin el journal montado nacen
   degradados y dicen el montaje exacto que falta, sin vuelta a la
   API de Podman—, y el estado en vivo por SSE. Ver
-  [`docs/logs-journald.md`](docs/logs-journald.md).
+  [`docs/logs-journald.md`](docs/logs-journald.md). Las acciones
+  corren como trabajos en segundo plano: `202` con el trabajo si
+  el preflight pasa, `200` con el bloqueo si no, serializados por
+  tarjeta, cancelables en cola, con progreso por SSE y salida
+  mezclada en los logs de la tarjeta. Ver
+  [`docs/trabajos-de-accion.md`](docs/trabajos-de-accion.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase: trabajos de
-acción, Down, Build ni Update de tarjeta (resto de la fase 3), gráficas de
+Lo que podpot **todavía no es**, cada cosa con su fase: Down, Build
+ni Update de tarjeta (resto de la fase 3), gráficas de
 consumo, terminal y limpieza protegida por referencias —los
 externos no tienen salida hasta entonces— (fase 4), auto-update
 nativo gobernado y ajustes —`AutoUpdate=` se enseña, no se

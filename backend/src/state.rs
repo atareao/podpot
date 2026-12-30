@@ -18,7 +18,8 @@ use crate::config::Config;
 use crate::editor::generador::ValidadorQuadlet;
 use crate::podman::{BorradorPodman, FuenteInventario};
 use crate::registros::HubDeRegistros;
-use crate::systemd::{ProgresoDeTrabajos, SystemdClient};
+use crate::systemd::SystemdClient;
+use crate::trabajos::RegistroTrabajos;
 
 /// Cuántos avisos caben en el canal del modelo antes de perder el más viejo.
 ///
@@ -38,14 +39,12 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// El cliente de systemd: el real, o el doble si la configuración lo pidió.
     pub systemd: Arc<dyn SystemdClient>,
-    /// El progreso de los trabajos de systemd, para el canal de trabajos.
+    /// El registro de trabajos de acción, en memoria acotada.
     ///
-    /// Va detrás de un `Arc<dyn …>` por la misma razón que el cliente: las pruebas
-    /// no pueden depender de que la máquina que compila tenga un bus en pie, así que
-    /// la capa API sólo conoce el puerto —[`ProgresoDeTrabajos`]— y la
-    /// implementación real o el doble entran por aquí. Es un **trazo del mismo
-    /// objeto** que `systemd`: en el cliente real los dos son el mismo `DbusSystemdClient`.
-    pub trabajos: Arc<dyn ProgresoDeTrabajos>,
+    /// Concreto y compartido: la ventana de recientes, la
+    /// serialización por claves y el canal de cambios viven en
+    /// él; reiniciar el proceso lo pierde entero, dicho en la API.
+    pub trabajos: Arc<RegistroTrabajos>,
     /// El hub de logs por tarjeta sobre journald.
     ///
     /// Concreto y compartido: un lector por tarjeta, anillo acotado y
@@ -116,7 +115,7 @@ impl AppState {
     pub fn new(
         config: Config,
         systemd: Arc<dyn SystemdClient>,
-        trabajos: Arc<dyn ProgresoDeTrabajos>,
+        trabajos: Arc<RegistroTrabajos>,
         registros: Arc<HubDeRegistros>,
         inventario: Arc<dyn FuenteInventario>,
         borrado_podman: Arc<dyn BorradorPodman>,
@@ -150,31 +149,39 @@ impl AppState {
 mod tests {
     use std::time::Duration;
 
-    use crate::systemd::{FaseDeJob, ProgresoDeJob, UnitName};
     use crate::test_support::entorno;
+    use crate::trabajos::{ElementoTrabajo, NuevoTrabajo};
 
-    /// El estado lleva el puerto del progreso de trabajos: quien se suscribe a él
-    /// recibe lo que publique la fuente que se le inyectó —el doble, sin bus—.
-    ///
-    /// Es lo que mide que el cableado esté hecho: con el puerto fuera del estado, la
-    /// capa API no tendría de dónde suscribirse y el endpoint de trabajos no
-    /// existiría.
+    /// El estado lleva el registro de trabajos: quien se suscribe
+    /// a él recibe el trabajo que nazca, con su estado entero.
     #[tokio::test]
-    async fn el_estado_lleva_el_puerto_del_progreso_de_trabajos() {
+    async fn el_estado_lleva_el_registro_de_trabajos() {
         let entorno = entorno().await;
         let mut suscriptor = entorno.state().trabajos.observar();
 
-        let unidad = UnitName::parse("centinela-db.service").expect("nombre válido");
-        entorno
-            .trabajos()
-            .emitir(ProgresoDeJob::nuevo(7, unidad, "start"));
+        let nacido = entorno.state().trabajos.crear(
+            NuevoTrabajo {
+                kind: "restart".to_owned(),
+                actor: "sin-sesion".to_owned(),
+                target_type: "card".to_owned(),
+                target_id: "label:web".to_owned(),
+                card_ids: vec!["label:web".to_owned()],
+                claves: vec!["label:web".to_owned()],
+                elementos: vec![ElementoTrabajo::pendiente("web.container", "web.service")],
+            },
+            |control| {
+                Box::pin(async move {
+                    let mut resultado = ElementoTrabajo::pendiente("web.container", "web.service");
+                    resultado.status = "ok".to_owned();
+                    control.elemento_terminado(resultado);
+                })
+            },
+        );
 
         let recibido = tokio::time::timeout(Duration::from_secs(1), suscriptor.recv())
             .await
-            .expect("el evento tiene que llegar antes del plazo")
+            .expect("el cambio tiene que llegar antes del plazo")
             .expect("el canal sigue vivo mientras el estado exista");
-
-        assert_eq!(recibido.job, 7);
-        assert_eq!(recibido.phase, FaseDeJob::New);
+        assert_eq!(recibido.id, nacido.id);
     }
 }

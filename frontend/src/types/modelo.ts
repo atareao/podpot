@@ -211,3 +211,68 @@ export interface ResultadoDeAccionDelModelo {
   outcome: string
   results: ResultadoDeElemento[]
 }
+
+/** Estado de un trabajo de acción. */
+export type EstadoDeTrabajo =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'completed_with_failures'
+  | 'failed'
+  | 'cancelled'
+
+/** Un elemento del trabajo con su progreso y resultado. */
+export interface ElementoDeTrabajo {
+  id: string
+  unit: string
+  /** `pending`, `running`, `ok`, `error`, `blocked`, `skipped` o `cancelled`. */
+  status: string
+  active_state?: string
+  code?: string
+  message?: string
+}
+
+/** Una línea de salida retenida del trabajo. */
+export interface LineaDeTrabajo {
+  timestamp_ms: number
+  element_id?: string
+  line: string
+  truncated: boolean
+}
+
+/**
+ * Trabajo de acción: lo que contesta accionar con `202` y lo que
+ * empuja el canal de trabajos en cada cambio.
+ */
+export interface TrabajoDeAccion {
+  id: string
+  kind: string
+  actor: string
+  target_type: string
+  target_id: string
+  card_ids: string[]
+  state: EstadoDeTrabajo
+  outcome?: string
+  elements: ElementoDeTrabajo[]
+  output: LineaDeTrabajo[]
+  output_truncated: boolean
+  created_at_ms: number
+  started_at_ms?: number
+  finished_at_ms?: number
+}
+
+/**
+ * Respuesta de accionar: trabajo aceptado o bloqueo dicho por el
+ * preflight, sin trabajo que finja ejecutarse.
+ */
+export type RespuestaDeAccion = TrabajoDeAccion | ResultadoDeAccionDelModelo
+
+/** ¿La respuesta es un trabajo aceptado y no un bloqueo? */
+export function esTrabajo(respuesta: RespuestaDeAccion): respuesta is TrabajoDeAccion {
+  return 'state' in respuesta
+}
+
+/** ¿El trabajo ya terminó, de cualquier manera? */
+export function trabajoTerminado(trabajo: TrabajoDeAccion): boolean {
+  return trabajo.state !== 'queued' && trabajo.state !== 'running'
+}

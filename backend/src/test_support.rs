@@ -26,6 +26,7 @@ use crate::secret::SecretString;
 use crate::state::{AppState, CAPACIDAD_DE_EVENTOS};
 use crate::systemd::fake::FakeSystemd;
 use crate::systemd::{SystemdClient, SystemdError, UnitWatcher};
+use crate::trabajos::RegistroTrabajos;
 
 /// Usuario distinguible de la sesión de pruebas.
 pub const SUB: &str = "usuario-distinguible-1";
@@ -45,14 +46,10 @@ pub const EMISOR_CAIDO: &str = "http://127.0.0.1:1";
 /// Lo que una prueba necesita para ejercer la aplicación.
 pub struct Entorno {
     state: AppState,
-    /// El doble del progreso de los trabajos.
-    ///
-    /// Es un doble **aparte** del cliente de systemd —y no el mismo objeto— porque
-    /// el entorno admite cualquier `Arc<dyn SystemdClient>` y de ahí no se puede
-    /// recuperar el puerto. No hace falta que sean el mismo: el progreso sólo empuja
-    /// eventos y nadie los consulta, así que un doble propio para los jobs basta
-    /// para medir el canal y su endpoint.
-    trabajos: Arc<FakeSystemd>,
+    /// El registro de trabajos del entorno, el mismo que lleva
+    /// el estado: la prueba crea trabajos por él y el endpoint
+    /// los lee del otro lado.
+    trabajos: Arc<RegistroTrabajos>,
     /// El disparador del cierre.
     ///
     /// Vive aquí —y no dentro del estado— porque el estado sólo necesita poder
@@ -98,12 +95,9 @@ impl Entorno {
             .expect("el entorno de prueba declara copias")
     }
 
-    /// El doble del progreso de los trabajos, para que la prueba emita eventos.
-    ///
-    /// Es la puerta del canal de trabajos: sin bus no hay señales de
-    /// `JobNew`/`JobRemoved` que reenviar, así que los eventos de un job los emite
-    /// la prueba con [`FakeSystemd::emitir`] y el endpoint los lee del otro lado.
-    pub fn trabajos(&self) -> &Arc<FakeSystemd> {
+    /// El registro de trabajos, para que la prueba cree trabajos
+    /// sin pasar por una acción y mida el canal y su endpoint.
+    pub fn trabajos(&self) -> &Arc<RegistroTrabajos> {
         &self.trabajos
     }
 
@@ -485,9 +479,9 @@ async fn montar_con_borrado(
     let (avisos_modelo, _) = broadcast::channel(CAPACIDAD_DE_EVENTOS);
     let (cierre, apagado) = watch::channel(false);
 
-    // El doble del progreso de los trabajos: propio del entorno, para que una prueba
-    // pueda emitir eventos de job sin tocar un bus.
-    let trabajos = Arc::new(FakeSystemd::new());
+    // El registro de trabajos: propio de cada entorno, vacío al
+    // nacer como en cada arranque del proceso.
+    let trabajos = Arc::new(RegistroTrabajos::new());
 
     Entorno {
         state: AppState::new(

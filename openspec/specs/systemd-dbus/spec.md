@@ -79,6 +79,10 @@ La capa de systemd SHALL exponer un puerto de **notificaciones de cambio** de un
 
 La capa de systemd SHALL exponer un puerto de **eventos de progreso de job** que publique el ciclo de vida de los jobs del manager: al crearse un job (fase `new`) y al terminarse, con el resultado (fase `done`). La implementación real SHALL alimentarse de las señales `JobNew`/`JobRemoved` que systemd emite por D-Bus, sin sondeo, y SHALL publicar los eventos con independencia del origen del job. El doble de pruebas SHALL poder emitir estos eventos sin bus real. La publicación NO SHALL depender de que el panel haya solicitado el job.
 
+Desde el PR 2 de la fase 3 este puerto es interno y sin
+consumidor en el panel: el progreso vigente son los trabajos de
+acción. Su retirada completa es el PR 7 de cierre de la fase.
+
 El tipo de job NO viaja en esas señales (la firma real de `JobNew` es `(uos)`; la de `JobRemoved`, `(uoss)`), así que la implementación real SHALL leerlo de la propiedad `JobType` del objeto del job al procesar el alta y SHALL conservarlo para completar el evento de baja. Si no puede determinarlo —no vio el alta, o el objeto del job ya no existe cuando pregunta—, SHALL publicar el evento con el tipo a `unknown`, sin descartarlo.
 
 #### Scenario: Alta de job reenviada

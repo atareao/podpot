@@ -4,7 +4,7 @@
  * que está afirmando.
  */
 
-import type { ProgresoDeJob, QuadletUnit } from '../src/types/api'
+import type { QuadletUnit } from '../src/types/api'
 import type {
   CambioPendiente,
   ExternoDelModelo,
@@ -12,6 +12,7 @@ import type {
   RecursoDelModelo,
   ServicioDelModelo,
   TarjetaDelModelo,
+  TrabajoDeAccion,
 } from '../src/types/modelo'
 
 /** Una unidad de prueba con la tarjeta en la que el modelo la pondría. */
@@ -40,16 +41,32 @@ export function unidad(
 }
 
 /**
- * Progreso de un job de una unidad, con la forma que publica el canal
- * `GET /api/v1/jobs/stream` ya desenvuelta. Por defecto, un alta (`new`) sin
- * resultado; cada prueba sobrescribe lo que afirma.
+ * Trabajo de acción con la forma que publica el canal
+ * `GET /api/v1/jobs/stream` ya desenvuelta. Por defecto, un
+ * reinicio en curso de la tarjeta `label:web` con su servicio en
+ * curso; cada prueba sobrescribe lo que afirma. La identidad de
+ * la tarjeta se deriva del objetivo salvo que se pase otra: el
+ * fixture no supone una tarjeta distinta de la que nombra.
  */
-export function progresoDeJob(campos: Partial<ProgresoDeJob> & { unit: string }): ProgresoDeJob {
+export function trabajoDeAccion(
+  campos: Partial<TrabajoDeAccion> = {},
+): TrabajoDeAccion {
+  const targetId = campos.target_id ?? 'label:web'
   return {
-    job: 1,
-    kind: 'start',
-    phase: 'new',
-    result: null,
+    id: 'job-1',
+    kind: 'restart',
+    actor: 'sin-sesion',
+    target_type: 'card',
+    target_id: targetId,
+    card_ids: [targetId],
+    state: 'running',
+    elements: [
+      { id: 'web.container', unit: 'web.service', status: 'running' },
+    ],
+    output: [],
+    output_truncated: false,
+    created_at_ms: 1,
+    started_at_ms: 2,
     ...campos,
   }
 }
