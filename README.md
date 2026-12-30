@@ -116,11 +116,16 @@ What podpot is today:
   calls nobody. See [`docs/webhook.md`](docs/webhook.md)
   (Spanish).
 
-What podpot is **not** yet, each with its phase: usage graphs in
-the panel —the backend collector already samples only while
-someone watches, see
-[`docs/consumo-colector.md`](docs/consumo-colector.md) (Spanish)—
-terminal and reference-safe cleanup —externals have no exit until
+Usage is sampled only while someone watches: opening the panel
+wakes the collector, CPU and memory show per card, service and
+external every 2 seconds with a hand-drawn 2-minute chart on the
+card and the service record, partials and absences are stated
+with their counts and reasons, and leaving the panel lets the
+collector sleep. See
+[`docs/consumo-colector.md`](docs/consumo-colector.md) (Spanish).
+
+What podpot is **not** yet, each with its phase: terminal and
+reference-safe cleanup —externals have no exit until
 then— (phase 4), governed native auto-update and settings
 (`AutoUpdate=` is shown, not governed; the webhook URL moves to
 settings there) (phase 5), and the full

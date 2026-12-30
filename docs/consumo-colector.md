@@ -1,10 +1,9 @@
 # Colector de consumo
 
-Estado: backend hecho en el PR 1 de la fase 4. El panel
-todavía no enseña cifras ni gráfica; eso es el PR 2 y hasta
-entonces el consumo no se vende como hecho en la interfaz.
-Lo que aquí se describe es el contrato que ese panel va a
-consumir.
+Estado: hecho en los PR 1 y 2 de la fase 4. El colector
+mide en el backend y el panel enseña cifras por tarjeta,
+servicio y externo, con gráfica de los últimos 2 minutos
+en la tarjeta y en la ficha de servicio.
 
 ## Qué se muestrea y cuándo duerme
 
@@ -72,3 +71,33 @@ puerta de release: estadísticas que cuadran con su suelo de
 versión, coste del muestreo con sus tarjetas y ligereza
 medida mirando con el colector despierto, además de en
 reposo. Cerrar este PR no cierra esa puerta.
+
+## Cómo se ve en el panel
+
+- Abrir la pantalla principal suscribe el canal y eso
+  despierta el colector; salir de la pantalla lo suelta y
+  tras la gracia duerme. Al volver, la primera lectura es
+  inmediata y la gráfica nace de la ventana nueva, sin la
+  de antes pintada como actual. Si el canal se cae, las
+  cifras viejas se sueltan y se enseña la espera hasta que
+  la reconexión trae instantánea fresca.
+- La tarjeta enseña su agregado y su gráfica; cada
+  servicio, sus cifras en su fila y cifras con gráfica en
+  su ficha; el externo contenedor, sus cifras en su zona,
+  sin acciones nuevas. Los recursos no enseñan consumo:
+  su peso es el de los servicios que los usan.
+- La gráfica se dibuja en casa con SVG propio, sin
+  librería de gráficas: CPU y memoria en dos series, hueco
+  donde no hubo muestra sin línea que atraviese un parado,
+  máximos de la ventana en texto y resumen accesible con
+  actual, máximo y servicios que faltan.
+- CPU con un decimal y memoria en la unidad binaria que
+  toque, con su límite cuando la API lo dio. Parcial con
+  su conteo, ausencia con guion y motivo, primera CPU
+  pendiente dicha como pendiente y canal degradado con
+  aviso y motivo, sin cifras inventadas y con el resto
+  del panel habitable.
+- Los recuentos de la cabecera —total, en ejecución,
+  paradas y fallidas— cuentan servicios por estado y se
+  titulan como recuentos: no son consumo y no se confunden
+  con las cifras de cada tarjeta.

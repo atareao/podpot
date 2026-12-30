@@ -89,6 +89,9 @@ describe('MetricasDelPanel', () => {
       />,
     )
 
+    expect(
+      screen.getByRole('region', { name: 'Recuentos de servicios' }),
+    ).toBeInTheDocument()
     expect(valorEn('Total')).toBe('6')
     expect(valorEn('En ejecución')).toBe('3')
     expect(valorEn('Paradas')).toBe('2')

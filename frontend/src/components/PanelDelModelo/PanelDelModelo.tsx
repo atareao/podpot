@@ -11,6 +11,8 @@ import {
 } from '../../lib/filtrosDelModelo'
 import { unidadDeRecurso, unidadDeServicio } from '../../lib/unidadDelModelo'
 import { CopiasPrevias } from '../CopiasPrevias/CopiasPrevias'
+import { Consumo } from '../Consumo/Consumo'
+import type { InstantaneaDeConsumo } from '../../types/consumo'
 import { DialogoEtiqueta } from './DialogoEtiqueta'
 import { DialogoBorrado } from './DialogoBorrado'
 import { DialogoDown } from './DialogoDown'
@@ -100,6 +102,12 @@ export interface PanelDelModeloProps {
   trabajos?: TrabajoDeAccion[]
   /** Cancela un trabajo en cola por su identificador. */
   onCancelarTrabajo?: (id: string) => void
+  /**
+   * Instantánea de consumo del canal, si la página lo suscribe.
+   * Sin esta prop no se pinta consumo; a `null`, espera de la
+   * primera lectura sin cifras viejas como actuales.
+   */
+  consumo?: InstantaneaDeConsumo | null
 }
 
 type Seleccion =
@@ -922,6 +930,73 @@ function AccionesDeTarjeta({
   )
 }
 
+/** Cifras y gráfica de una tarjeta desde la instantánea de consumo. */
+function ConsumoDeTarjeta({
+  tarjeta,
+  consumo,
+  conGrafica = false,
+}: {
+  tarjeta: TarjetaDelModelo
+  consumo: InstantaneaDeConsumo | null
+  conGrafica?: boolean
+}) {
+  const agregado = consumo?.cards.find((candidata) => candidata.id === tarjeta.id)
+  return (
+    <Consumo
+      contexto={`la tarjeta ${tarjeta.name}`}
+      esperando={consumo === null}
+      cpuPercent={agregado?.cpu_percent}
+      memoryBytes={agregado?.memory_bytes}
+      memoryLimitBytes={agregado?.memory_limit_bytes}
+      motivo={
+        agregado !== undefined && agregado.services_running === 0
+          ? 'Sin consumo: ningún servicio en marcha.'
+          : undefined
+      }
+      parcial={
+        agregado?.partial === true
+          ? {
+              enMarcha: agregado.services_running,
+              conMuestra: agregado.services_with_sample,
+              conCpu: agregado.services_with_cpu,
+            }
+          : null
+      }
+      historia={agregado?.history ?? []}
+      conGrafica={conGrafica}
+    />
+  )
+}
+
+/** Cifras de un servicio o externo desde la instantánea de consumo. */
+function ConsumoDeContenedor({
+  contexto,
+  consumo,
+  id,
+  clase,
+  conGrafica = false,
+}: {
+  contexto: string
+  consumo: InstantaneaDeConsumo | null
+  id: string
+  clase: 'services' | 'externals'
+  conGrafica?: boolean
+}) {
+  const muestra = consumo?.[clase].find((candidata) => candidata.id === id)
+  return (
+    <Consumo
+      contexto={contexto}
+      esperando={consumo === null}
+      cpuPercent={muestra?.cpu_percent}
+      memoryBytes={muestra?.memory_bytes}
+      memoryLimitBytes={muestra?.memory_limit_bytes}
+      motivo={muestra?.reason}
+      historia={muestra?.history ?? []}
+      conGrafica={conGrafica}
+    />
+  )
+}
+
 interface FichaProps {
   seleccion: Seleccion | null
   modelo: InstantaneaDelModelo
@@ -941,10 +1016,11 @@ interface FichaProps {
   onBuildTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onUpdateTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onVerRegistrosTarjeta?: PanelDelModeloProps['onVerRegistrosTarjeta']
+  consumo?: InstantaneaDeConsumo | null
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onBuildTarjeta, onUpdateTarjeta, onVerRegistrosTarjeta }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onBuildTarjeta, onUpdateTarjeta, onVerRegistrosTarjeta, consumo }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -1005,6 +1081,9 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
               : undefined
           }
         />
+        {consumo !== undefined && (
+          <ConsumoDeTarjeta tarjeta={tarjeta} consumo={consumo} conGrafica />
+        )}
         {!tarjeta.own_card && (
           <p>
             <Link
@@ -1118,6 +1197,15 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
         <Dato etiqueta="LogDriver" valor={servicio?.log_driver} />
         <Dato etiqueta="Tarjeta" valor={servicio?.card_name} />
       </dl>
+      {servicio !== null && consumo !== undefined && (
+        <ConsumoDeContenedor
+          contexto={servicio.id}
+          consumo={consumo}
+          id={servicio.id}
+          clase="services"
+          conGrafica
+        />
+      )}
       {entidad.file.errors.length > 0 && (
         <Alert
           type="error"
@@ -1242,6 +1330,7 @@ export function PanelDelModelo({
   progresoPorUnidad = {},
   trabajos = [],
   onCancelarTrabajo,
+  consumo,
 }: PanelDelModeloProps) {
   const [busqueda, setBusqueda] = useState(busquedaInicial)
   const [tipo, setTipo] = useState<string | null>(null)
@@ -1398,6 +1487,19 @@ export function PanelDelModelo({
         />
       ))}
 
+      {consumo !== undefined && consumo !== null && consumo.status !== 'ok' && (
+        <Alert
+          type="warning"
+          showIcon
+          message="Consumo degradado"
+          description={
+            consumo.message ??
+            'El canal de consumo no responde; el resto del panel sigue habitable sin cifras inventadas.'
+          }
+          style={{ marginBottom: 12 }}
+        />
+      )}
+
       {vacio ? (
         <Empty
           description={
@@ -1512,6 +1614,13 @@ export function PanelDelModelo({
                             : undefined
                         }
                       />
+                      {consumo !== undefined && (
+                        <ConsumoDeTarjeta
+                          tarjeta={tarjeta}
+                          consumo={consumo}
+                          conGrafica
+                        />
+                      )}
                       {!tarjeta.own_card && (
                         <Link
                           to={`/crear?camino=servicio&tarjeta=${encodeURIComponent(tarjeta.name)}`}
@@ -1591,6 +1700,14 @@ export function PanelDelModelo({
                               />
                               <Dato etiqueta="AutoUpdate" valor={servicio.auto_update} />
                             </dl>
+                            {consumo !== undefined && (
+                              <ConsumoDeContenedor
+                                contexto={servicio.id}
+                                consumo={consumo}
+                                id={servicio.id}
+                                clase="services"
+                              />
+                            )}
                             <Discrepancias discrepancias={servicio.discrepancies} />
                             <MarcaPendiente
                               pendiente={servicio.pending_change}
@@ -1718,8 +1835,9 @@ export function PanelDelModelo({
             <section aria-label="Externos" className="podpot-zona">
               <Typography.Title level={2}>Externos</Typography.Title>
               <Typography.Paragraph type="secondary">
-                Objetos de Podman sin Quadlet, en solo lectura. Su única salida será la
-                página de limpieza de la fase 4.
+                Objetos de Podman sin Quadlet, en solo lectura y con su consumo
+                cuando es un contenedor. Su única salida será la página de
+                limpieza de la fase 4.
               </Typography.Paragraph>
               <div role="list" aria-label="Externos sin Quadlet" className="podpot-grupo__tarjetas">
                 {filtrado.externos.map((externo) => (
@@ -1744,6 +1862,14 @@ export function PanelDelModelo({
                         }
                       />
                     </dl>
+                    {consumo !== undefined && externo.kind === 'container' && (
+                      <ConsumoDeContenedor
+                        contexto={externo.name}
+                        consumo={consumo}
+                        id={externo.id}
+                        clase="externals"
+                      />
+                    )}
                     <Discrepancias discrepancias={externo.discrepancies} />
                   </article>
                 ))}
@@ -1799,6 +1925,7 @@ export function PanelDelModelo({
             : undefined
         }
         onVerRegistrosTarjeta={onVerRegistrosTarjeta}
+        consumo={consumo}
         onDownTarjeta={
           onDownTerminado !== undefined
             ? (tarjeta) =>
