@@ -12,12 +12,14 @@
 //! una quadlet nueva, un `daemon-reload`— ni mantener un estado
 //! incremental que pueda divergir de las tres capas.
 //!
-//! Con webhook configurado, el fan-out además siembra la foto
-//! inicial al arrancar —sin avisar de lo ya fallido— y en cada
-//! aviso reconstruye el modelo para comparar transiciones a
-//! fallida y de recuperación. Sin URL no reconstruye nada: cero
-//! coste y cero llamadas. El envío va en una tarea aparte para
-//! que un receptor lento no retrase los avisos al modelo.
+//! Con webhook encendido, el fan-out además siembra la foto
+//! —sin avisar de lo ya fallido— al arrancar y cada vez que
+//! Ajustes lo enciende en caliente, y en cada aviso
+//! reconstruye el modelo para comparar transiciones a
+//! fallida y de recuperación. Apagado no reconstruye nada:
+//! cero coste y cero llamadas, y la foto se suelta. El envío
+//! va en una tarea aparte para que un receptor lento no
+//! retrase los avisos al modelo.
 
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
@@ -51,30 +53,45 @@ pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
     // La siembra va antes del bucle: la suscripción ya está
     // hecha y los avisos que lleguen mientras se reconstruye
     // quedan en el canal para compararse después.
-    let mut foto = match &estado.webhook {
-        Some(_) => {
-            let instantanea = modelo::construir(
-                &estado.config,
-                estado.systemd.as_ref(),
-                estado.inventario.as_ref(),
-            )
-            .await;
-            Some(FotoAnterior::sembrar(&instantanea))
-        }
-        None => None,
+    // Suscribirse antes de mirar si está encendido: un
+    // encendido entre la mirada y la suscripción no se
+    // puede perder.
+    let mut webhook_vivo = estado.webhook.suscribir();
+    let mut foto = if estado.webhook.activo() {
+        let instantanea = modelo::construir(
+            &estado.config,
+            estado.systemd.as_ref(),
+            estado.inventario.as_ref(),
+        )
+        .await;
+        Some(FotoAnterior::sembrar(&instantanea))
+    } else {
+        None
     };
 
+    enum Despertar {
+        Cierre,
+        Webhook(bool),
+        Aviso,
+    }
+
     loop {
-        tokio::select! {
+        let despertar = tokio::select! {
             biased;
 
             // El cierre se mira primero: apagándose no se avisa de nada más.
             cierre = apagado.wait_for(|apagado| *apagado) => {
                 let _ = cierre;
-                return;
+                Despertar::Cierre
             }
+            cambio = webhook_vivo.changed() => match cambio {
+                Ok(()) => Despertar::Webhook(*webhook_vivo.borrow_and_update()),
+                // El titular vive en el estado: si se va,
+                // el proceso se está apagando.
+                Err(_) => Despertar::Cierre,
+            },
             aviso = avisos.recv() => match aviso {
-                Ok(()) => {}
+                Ok(()) => Despertar::Aviso,
                 // El fan-out se quedó atrás y el canal tiró avisos viejos. No
                 // hay nada que recuperar: la reconstrucción es de la
                 // instantánea entera, así que este aviso ya la pone al día.
@@ -83,15 +100,37 @@ pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
                         omitidos,
                         "el fan-out se saltó avisos de cambio: se avisa igual"
                     );
+                    Despertar::Aviso
                 }
-                Err(broadcast::error::RecvError::Closed) => return,
+                Err(broadcast::error::RecvError::Closed) => Despertar::Cierre,
             },
+        };
+
+        match despertar {
+            Despertar::Cierre => return,
+            Despertar::Webhook(true) => {
+                // Encendido en caliente: sembrar sin avisar
+                // de lo que ya estaba fallido.
+                let instantanea = modelo::construir(
+                    &estado.config,
+                    estado.systemd.as_ref(),
+                    estado.inventario.as_ref(),
+                )
+                .await;
+                foto = Some(FotoAnterior::sembrar(&instantanea));
+                continue;
+            }
+            Despertar::Webhook(false) => {
+                foto = None;
+                continue;
+            }
+            Despertar::Aviso => {}
         }
 
         // Sin suscriptores el envío falla, y no es un error: nadie mira.
         let _ = estado.avisos_modelo.send(());
 
-        if let (Some(foto), Some(avisador)) = (&mut foto, &estado.webhook) {
+        if let (Some(foto), Some(avisador)) = (&mut foto, estado.webhook.actual()) {
             let instantanea = modelo::construir(
                 &estado.config,
                 estado.systemd.as_ref(),
@@ -100,7 +139,6 @@ pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
             .await;
             let eventos = foto.comparar(&instantanea, ahora_ms());
             if !eventos.is_empty() {
-                let avisador = avisador.clone();
                 tokio::spawn(async move {
                     for evento in &eventos {
                         enviar_con_reintento(avisador.as_ref(), evento).await;
@@ -199,8 +237,8 @@ mod tests {
         escribir_demo(&entorno);
 
         let webhook = Arc::new(FakeWebhook::new());
-        let mut estado = entorno.state().clone();
-        estado.webhook = Some(webhook.clone());
+        let estado = entorno.state().clone();
+        estado.webhook.fijar(Some(webhook.clone()));
         let mut avisos = estado.avisos_modelo.subscribe();
         let fanout = arrancar(estado, vigilante.as_ref());
 
@@ -221,6 +259,52 @@ mod tests {
         doble.con_estado("podpot-demo-db.service", ActiveState::Active);
         esperar_intentos(&webhook, 2).await;
         assert_eq!(webhook.intentos()[1].event, "unit_recovered");
+
+        entorno.cerrar();
+        tokio::time::timeout(ESPERA, fanout)
+            .await
+            .expect("el fan-out termina al apagarse")
+            .expect("el fan-out no puede entrar en pánico");
+    }
+
+    /// Encender el webhook en caliente siembra sin avisar
+    /// de lo ya fallido; apagarlo suelta la foto y deja de
+    /// comparar.
+    #[tokio::test]
+    async fn el_webhook_en_caliente_siembra_y_apagado_no_compara() {
+        let doble = Arc::new(FakeSystemd::demo());
+        let (entorno, vigilante) = entorno_con_vigilante(doble.clone()).await;
+        escribir_demo(&entorno);
+        let estado = entorno.state().clone();
+        let mut avisos = estado.avisos_modelo.subscribe();
+        let fanout = arrancar(estado.clone(), vigilante.as_ref());
+
+        doble.con_estado("podpot-demo-db.service", ActiveState::Failed);
+        tokio::time::timeout(ESPERA, avisos.recv())
+            .await
+            .expect("aviso sin webhook")
+            .expect("canal vivo");
+
+        let webhook = Arc::new(FakeWebhook::new());
+        estado.webhook.fijar(Some(webhook.clone()));
+        doble.notificar();
+        tokio::time::timeout(ESPERA, avisos.recv())
+            .await
+            .expect("aviso tras encender")
+            .expect("canal vivo");
+        assert!(webhook.intentos().is_empty(), "sembrar no avisa");
+
+        doble.con_estado("podpot-demo-db.service", ActiveState::Active);
+        esperar_intentos(&webhook, 1).await;
+        assert_eq!(webhook.intentos()[0].event, "unit_recovered");
+
+        estado.webhook.fijar(None);
+        doble.con_estado("podpot-demo-db.service", ActiveState::Failed);
+        tokio::time::timeout(ESPERA, avisos.recv())
+            .await
+            .expect("aviso tras apagar")
+            .expect("canal vivo");
+        assert_eq!(webhook.intentos().len(), 1, "apagado no compara");
 
         entorno.cerrar();
         tokio::time::timeout(ESPERA, fanout)

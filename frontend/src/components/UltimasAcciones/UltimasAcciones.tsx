@@ -42,6 +42,7 @@ const ACCIONES: Record<string, string> = {
   terminal: 'Terminal',
   cleanup: 'Limpieza',
   'cleanup-plan': 'Plan de limpieza',
+  'settings-save': 'Guardar ajustes',
 }
 
 /** El resultado en lenguaje llano; lo desconocido, crudo. */

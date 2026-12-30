@@ -28,6 +28,7 @@
 #![forbid(unsafe_code)]
 
 pub mod acciones;
+pub mod ajustes;
 pub mod api;
 pub mod auth;
 pub mod config;

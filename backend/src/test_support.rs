@@ -70,6 +70,9 @@ pub struct Entorno {
     /// copias resolvería contra el estado real del usuario que compila
     /// y las pruebas escribirían allí.
     _copias: tempfile::TempDir,
+    /// La casa temporal: Ajustes y estado escriben aquí,
+    /// nunca en el HOME de quien compila.
+    _casa: tempfile::TempDir,
 }
 
 impl Entorno {
@@ -95,6 +98,15 @@ impl Entorno {
             .backup_dir
             .as_deref()
             .expect("el entorno de prueba declara copias")
+    }
+
+    /// La ruta de Ajustes del entorno.
+    pub fn settings_path(&self) -> &std::path::Path {
+        self.state
+            .config
+            .settings_path
+            .as_deref()
+            .expect("el entorno de prueba resuelve ajustes")
     }
 
     /// El registro de trabajos, para que la prueba cree trabajos
@@ -708,6 +720,9 @@ async fn montar_con_terminal(
     // él, así que no puede apuntar al del usuario que compila.
     let quadlets = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
     let copias = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
+    let casa = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
+    std::fs::create_dir_all(casa.path().join(".config")).expect("config de la casa temporal");
+    std::fs::create_dir_all(casa.path().join(".local/state")).expect("estado de la casa temporal");
 
     // Los canales del canal en vivo. El extremo «de escritura» de cada uno se
     // queda aquí: el de avisos no hace falta —el fan-out publica con el que
@@ -721,7 +736,7 @@ async fn montar_con_terminal(
 
     Entorno {
         state: AppState::new(
-            config_de_prueba_con_vars(panel, quadlets.path(), copias.path(), extra),
+            config_de_prueba_con_vars(panel, quadlets.path(), copias.path(), casa.path(), extra),
             systemd,
             trabajos.clone(),
             Arc::new(HubDeRegistros::new(registros.clone())),
@@ -738,6 +753,7 @@ async fn montar_con_terminal(
         cierre,
         _quadlets: quadlets,
         _copias: copias,
+        _casa: casa,
     }
 }
 
@@ -747,6 +763,7 @@ pub fn config_de_prueba_con_vars(
     panel: Option<&std::path::Path>,
     quadlets: &std::path::Path,
     copias: &std::path::Path,
+    casa: &std::path::Path,
     extra: &[(&str, &str)],
 ) -> Config {
     let panel = panel.map(|ruta| {
@@ -762,6 +779,10 @@ pub fn config_de_prueba_con_vars(
         .to_str()
         .expect("la ruta de copias de prueba es UTF-8")
         .to_owned();
+    let casa = casa
+        .to_str()
+        .expect("la ruta de casa de prueba es UTF-8")
+        .to_owned();
 
     Config::from_source(|clave| match clave {
         "BIND_ADDRESS" => Some("127.0.0.1:8080".to_owned()),
@@ -771,6 +792,11 @@ pub fn config_de_prueba_con_vars(
         // Las copias se declaran al temporal del entorno: sin esto el
         // defecto resolvería contra el estado real de quien compila.
         "PODPOT_BACKUP_DIR" => Some(copias.clone()),
+        // Ajustes y estado a la casa temporal: sin esto
+        // resolverían contra el HOME real de quien compila.
+        "HOME" => Some(casa.clone()),
+        "XDG_CONFIG_HOME" => Some(format!("{casa}/.config")),
+        "XDG_STATE_HOME" => Some(format!("{casa}/.local/state")),
         // El socket se declara y no se deja al defecto: una prueba no puede
         // depender de que la máquina que compila tenga `XDG_RUNTIME_DIR`. Nada se
         // conecta a él —la fuente de registros es el doble—, así que la ruta sólo

@@ -1,7 +1,10 @@
 //! El webhook de fallida y recuperación: detección y envío.
 //!
-//! Sin URL configurada no hay avisador y no sale ninguna
-//! llamada: cero telemetría. Con URL, el fan-out compara la
+//! Sin URL efectiva no hay avisador y no sale ninguna
+//! llamada: cero telemetría. La URL manda desde Ajustes,
+//! con la variable del Quadlet como semilla heredada, y
+//! guardar la reconstruye en caliente sin reiniciar. Con
+//! URL, el fan-out compara la
 //! instantánea del modelo entre avisos del vigilante y este
 //! módulo decide qué transiciones avisan —a fallida y de
 //! recuperación desde fallida, una vez cada una, nunca del
@@ -17,6 +20,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -154,6 +158,59 @@ pub trait AvisadorWebhook: Send + Sync + fmt::Debug {
     /// Envía un aviso. El error es un motivo corto sin la
     /// URL: puede acabar en el registro.
     async fn enviar(&self, evento: &EventoWebhook) -> Result<(), String>;
+}
+
+/// El avisador vigente, reconstruible en caliente.
+///
+/// Ajustes manda sobre la URL y guardar no reinicia: el
+/// avisador se sustituye aquí y el fan-out se entera por
+/// el canal de actividad para sembrar la foto cuando
+/// nace y soltarla cuando muere. Apagado es `None`: sin
+/// avisador no se compara ni se llama, coste cero.
+pub struct WebhookVivo {
+    actual: RwLock<Option<Arc<dyn AvisadorWebhook>>>,
+    activo: tokio::sync::watch::Sender<bool>,
+}
+
+impl fmt::Debug for WebhookVivo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookVivo")
+            .field("activo", &self.activo())
+            .finish()
+    }
+}
+
+impl WebhookVivo {
+    /// Nace con el avisador efectivo al arrancar, si hay.
+    pub fn new(avisador: Option<Arc<dyn AvisadorWebhook>>) -> Self {
+        let (activo, _) = tokio::sync::watch::channel(avisador.is_some());
+        Self {
+            actual: RwLock::new(avisador),
+            activo,
+        }
+    }
+
+    /// El avisador vigente, si el webhook está encendido.
+    pub fn actual(&self) -> Option<Arc<dyn AvisadorWebhook>> {
+        self.actual.read().expect("webhook vivo").clone()
+    }
+
+    /// Si hay avisador vigente.
+    pub fn activo(&self) -> bool {
+        self.actual.read().expect("webhook vivo").is_some()
+    }
+
+    /// Sustituye el avisador y avisa al fan-out.
+    pub fn fijar(&self, avisador: Option<Arc<dyn AvisadorWebhook>>) {
+        let encendido = avisador.is_some();
+        *self.actual.write().expect("webhook vivo") = avisador;
+        let _ = self.activo.send(encendido);
+    }
+
+    /// Suscripción a encendido y apagado, para el fan-out.
+    pub fn suscribir(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.activo.subscribe()
+    }
 }
 
 /// Envía con un reintento como mucho y registra el

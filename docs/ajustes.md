@@ -1,0 +1,99 @@
+# Ajustes en HOME
+
+Estado: hecho en el PR 1 de la fase 5. La política por
+defecto, la comprobación y la vuelta atrás se guardan ya,
+pero empiezan a mandar cuando lleguen sus piezas; el
+webhook manda desde este PR.
+
+Las preferencias de funcionamiento viven en la página
+*Ajustes* del panel, guardadas en
+`~/.config/podpot/settings.toml` y aplicadas sin
+reiniciar podpot. Arranque y cerradura no se tocan desde
+ahí: puerto, hosts permitidos, OIDC y secreto siguen en
+el Quadlet. Sin base de datos: ajustes en HOME, auditoría
+en el journal y estado de actualizaciones en
+`~/.local/state/podpot/update-state.toml`, separado de
+las preferencias porque uno lo edita una persona y el
+otro lo escribe podpot.
+
+Se respetan `XDG_CONFIG_HOME` y `XDG_STATE_HOME`
+absolutos; uno relativo se ignora y se dice en la página.
+Cada valor enseña su origen: valor seguro por defecto,
+archivo de Ajustes o variable heredada.
+
+## Montajes mínimos
+
+El ejemplo monta en la misma ruta dentro y fuera:
+
+```ini
+Volume=%h/.config/podpot:%h/.config/podpot
+Volume=%h/.local/state/podpot:%h/.local/state/podpot
+```
+
+Crea los directorios en el anfitrión antes de arrancar
+si no existen. Sin montaje alcanzable o escribible,
+Ajustes se enseña en solo lectura con el montaje exacto
+que falta: no se finge persistencia en memoria ni dentro
+del contenedor. HOME completo sigue siendo fase 6.
+
+## Qué se guarda
+
+- Política por defecto de servicios nuevos: sin
+  autoactualización, registro o local. Todavía no se
+  aplica a ningún servicio.
+- Comprobación periódica: apagada, cada hora, cada 6
+  horas, diaria o semanal el lunes, con hora elegida
+  para la diaria y la semanal. Todavía no comprueba
+  nada.
+- Aviso por webhook de actualización disponible,
+  apagado por defecto.
+- URL del webhook de fallida y recuperación, vacía para
+  apagar. Manda al guardar, sin reiniciar.
+- Ventana de vuelta atrás automática, de 1 a 60
+  minutos, y plazo de protección de la imagen anterior,
+  de 1 a 90 días. Todavía no hay vuelta atrás.
+
+Valores seguros de nacimiento: sin autoactualización
+por defecto, comprobación diaria a las 04:00, aviso de
+disponible apagado, ventana de 10 minutos y plazo de
+7 días.
+
+## Guardado seguro
+
+Guardar escribe atómicamente —temporal en el mismo
+directorio, permisos `0600`, `fsync` y renombrado— en
+directorio `0700`, porque el archivo lleva la URL del
+webhook. Una clave desconocida se conserva y se avisa
+por nombre. Un valor inválido rechaza el guardado entero
+con el error por clave. Si el archivo cambió fuera
+desde que se leyó, guardar bloquea y hay que recargar:
+no se pisa en silencio. Un archivo corrupto no tumba el
+arranque: mandan los valores seguros, el error se enseña
+en Ajustes y ningún guardado lo sobrescribe sin copia
+previa con marca de tiempo junto a él.
+
+Cada guardado queda en el registro de acciones con actor
+y resultado, sin la URL del webhook. Cambiar la URL
+—ponerla, cambiarla o apagarla— pide reautenticación
+reciente, porque es un destino de salida nuevo; guardar
+el resto no.
+
+## Mudanza del webhook
+
+Ajustes manda. Si Ajustes declara URL o apagado
+expreso, `PODPOT_WEBHOOK_URL` queda tapada y la página
+lo dice. Si Ajustes no dice nada y la variable existe,
+manda la variable como semilla heredada y su origen se
+enseña; el primer guardado desde Ajustes escribe valor
+o apagado expreso y desde entonces la variable ya no
+manda. Guardar reconstruye el avisador sin reiniciar:
+encenderlo siembra la foto sin avisar de lo ya fallido y
+apagarlo deja de comparar, coste cero. Ver
+`docs/webhook.md`.
+
+## Puerta de release
+
+Sigue abierta: ajustes persistidos en la máquina de
+Lorenzo con el montaje del ejemplo, webhook mudado
+contra su receptor real y ligereza medida allí entran
+en ella antes de `main` o release.

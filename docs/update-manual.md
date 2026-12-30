@@ -3,8 +3,9 @@
 Update descarga y construye las imágenes de una tarjeta y
 reinicia solo lo que corría y cambió, como en dockrs. Es
 manual y por tarjeta: el gobierno del auto-update nativo de
-Podman, la comprobación periódica, la vuelta atrás y los
-Ajustes son de la fase 5 y no están aquí. La ficha de un
+Podman, la comprobación periódica y la vuelta atrás son del
+resto de la fase 5 y no están aquí; Ajustes ya guarda la
+política por defecto, pero todavía no la aplica. La ficha de un
 `.image` descarga por la misma vía sin reiniciar ningún
 servicio: aplicar la imagen nueva es Update de la tarjeta o
 Restart.

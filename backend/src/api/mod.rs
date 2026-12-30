@@ -9,6 +9,7 @@
 //! cliente—. Sin panel, lo que no es de la API es un `404` con la envoltura.
 
 pub mod acciones;
+pub mod ajustes;
 pub mod auth;
 pub mod borrado;
 pub mod build;
@@ -113,6 +114,7 @@ pub fn router(state: AppState) -> Router {
     let lecturas = Router::new()
         .route("/model", get(modelo::instantanea))
         .route("/actions", get(acciones::ultimas))
+        .route("/settings", get(ajustes::obtener_ajustes))
         .route("/jobs/{id}", get(jobs::obtener))
         .route("/quadlets/{name}", get(quadlets::leer))
         .route("/editor/generator", get(editor::estado_generador))
@@ -155,6 +157,7 @@ pub fn router(state: AppState) -> Router {
         ));
 
     let mutaciones = Router::new()
+        .route("/settings", axum::routing::put(ajustes::guardar_ajustes))
         .route("/jobs/{id}/cancel", post(jobs::cancelar))
         .route("/cleanup/plan", post(limpieza::plan_limpieza))
         .route("/cleanup", post(limpieza::ejecutar_limpieza))

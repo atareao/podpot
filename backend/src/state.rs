@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use tokio::sync::{broadcast, watch};
 
+use crate::ajustes::{AjustesEnCasa, EstadoActualizaciones};
 use crate::api::terminal::RegistroSesionesTerminal;
 use crate::auth::AuthState;
 use crate::config::Config;
@@ -24,7 +25,7 @@ use crate::podman::{
 use crate::registros::HubDeRegistros;
 use crate::systemd::SystemdClient;
 use crate::trabajos::RegistroTrabajos;
-use crate::webhook::{AvisadorWebhook, WebhookHttp};
+use crate::webhook::{AvisadorWebhook, WebhookHttp, WebhookVivo};
 
 /// Cuántos avisos caben en el canal del modelo antes de perder el más viejo.
 ///
@@ -121,13 +122,19 @@ pub struct AppState {
     /// sesiones que lo llenarían muertas con el proceso
     /// anterior.
     pub sesiones_terminal: RegistroSesionesTerminal,
-    /// El avisador del webhook de fallida y recuperación.
+    /// Ajustes vivos guardados en HOME.
     ///
-    /// Es `Some` **sólo** con URL configurada, como la
-    /// autenticación se deriva de la configuración en
-    /// [`AppState::new`]: sin URL no hay avisador que
-    /// llamar y el fan-out ni compara instantáneas.
-    pub webhook: Option<Arc<dyn AvisadorWebhook>>,
+    /// La foto se aplica en caliente al guardar; la
+    /// configuración de arranque no se relee.
+    pub ajustes: Arc<AjustesEnCasa>,
+    /// Estado persistente de actualizaciones, sin base
+    /// de datos y separado de las preferencias.
+    pub estado_actualizaciones: Arc<EstadoActualizaciones>,
+    /// El avisador del webhook vigente.
+    ///
+    /// Reconstruible en caliente desde Ajustes: sin URL
+    /// efectiva no hay avisador y el fan-out ni compara.
+    pub webhook: Arc<WebhookVivo>,
 }
 
 impl AppState {
@@ -177,10 +184,18 @@ impl AppState {
             apagado.clone(),
         ));
         let auth = AuthState::from_config(&config);
-        let webhook = config
-            .webhook_url
-            .clone()
-            .map(|url| Arc::new(WebhookHttp::new(url)) as Arc<dyn AvisadorWebhook>);
+        let ajustes = Arc::new(AjustesEnCasa::cargar(
+            config.settings_path.clone(),
+            config.webhook_url.clone(),
+            config.settings_path_warnings.clone(),
+        ));
+        let estado_actualizaciones = Arc::new(EstadoActualizaciones::cargar(
+            config.update_state_path.clone(),
+        ));
+        let webhook =
+            Arc::new(WebhookVivo::new(ajustes.webhook_efectivo().map(|url| {
+                Arc::new(WebhookHttp::new(url)) as Arc<dyn AvisadorWebhook>
+            })));
 
         Self {
             config,
@@ -197,8 +212,19 @@ impl AppState {
             apagado,
             auth,
             consumo,
+            ajustes,
+            estado_actualizaciones,
             webhook,
         }
+    }
+
+    /// Reconstruye el avisador desde Ajustes, sin reiniciar.
+    pub fn reconstruir_webhook(&self) {
+        self.webhook.fijar(
+            self.ajustes
+                .webhook_efectivo()
+                .map(|url| Arc::new(WebhookHttp::new(url)) as Arc<dyn AvisadorWebhook>),
+        );
     }
 
     /// La dirección en la que escucha el proceso.
