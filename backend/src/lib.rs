@@ -19,6 +19,7 @@
 //! * [`quadlet`] — la creación de quadlets nuevas: dominio y escritura.
 //! * [`editor`] — el guardado seguro de Quadlets como texto entero.
 //! * [`trabajos`] — los trabajos de acción en memoria, con progreso.
+//! * [`webhook`] — el aviso de unidad fallida y recuperación.
 //! * [`state`] — el estado compartido que se inyecta en los manejadores.
 //! * [`server`] — la escucha y el apagado ordenado.
 
@@ -40,6 +41,7 @@ pub mod server;
 pub mod state;
 pub mod systemd;
 pub mod trabajos;
+pub mod webhook;
 
 #[cfg(test)]
 mod test_support;

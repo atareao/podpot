@@ -11,12 +11,21 @@
 //! corta: no hay que decidir **qué** cambió —una unidad que arranca,
 //! una quadlet nueva, un `daemon-reload`— ni mantener un estado
 //! incremental que pueda divergir de las tres capas.
+//!
+//! Con webhook configurado, el fan-out además siembra la foto
+//! inicial al arrancar —sin avisar de lo ya fallido— y en cada
+//! aviso reconstruye el modelo para comparar transiciones a
+//! fallida y de recuperación. Sin URL no reconstruye nada: cero
+//! coste y cero llamadas. El envío va en una tarea aparte para
+//! que un receptor lento no retrase los avisos al modelo.
 
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 
+use crate::modelo;
 use crate::state::AppState;
 use crate::systemd::UnitWatcher;
+use crate::webhook::{FotoAnterior, ahora_ms, enviar_con_reintento};
 
 /// Arranca la tarea del fan-out y devuelve su trazo.
 ///
@@ -31,14 +40,29 @@ pub fn arrancar(estado: AppState, vigilante: &dyn UnitWatcher) -> JoinHandle<()>
 
 /// El bucle del fan-out: por cada aviso, avisa al modelo.
 ///
-/// Termina —sin dejar nada colgado— cuando el proceso se apaga o cuando el
-/// vigilante se va, que es lo que pasa si se cae el bus.
+/// Con webhook, siembra la foto inicial reconstruyendo sin
+/// avisar y compara en cada aviso; los eventos salen en una
+/// tarea aparte, en orden. Termina —sin dejar nada colgado—
+/// cuando el proceso se apaga o cuando el vigilante se va,
+/// que es lo que pasa si se cae el bus.
 pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
-    let AppState {
-        avisos_modelo,
-        mut apagado,
-        ..
-    } = estado;
+    let mut apagado = estado.apagado.clone();
+
+    // La siembra va antes del bucle: la suscripción ya está
+    // hecha y los avisos que lleguen mientras se reconstruye
+    // quedan en el canal para compararse después.
+    let mut foto = match &estado.webhook {
+        Some(_) => {
+            let instantanea = modelo::construir(
+                &estado.config,
+                estado.systemd.as_ref(),
+                estado.inventario.as_ref(),
+            )
+            .await;
+            Some(FotoAnterior::sembrar(&instantanea))
+        }
+        None => None,
+    };
 
     loop {
         tokio::select! {
@@ -65,7 +89,25 @@ pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
         }
 
         // Sin suscriptores el envío falla, y no es un error: nadie mira.
-        let _ = avisos_modelo.send(());
+        let _ = estado.avisos_modelo.send(());
+
+        if let (Some(foto), Some(avisador)) = (&mut foto, &estado.webhook) {
+            let instantanea = modelo::construir(
+                &estado.config,
+                estado.systemd.as_ref(),
+                estado.inventario.as_ref(),
+            )
+            .await;
+            let eventos = foto.comparar(&instantanea, ahora_ms());
+            if !eventos.is_empty() {
+                let avisador = avisador.clone();
+                tokio::spawn(async move {
+                    for evento in &eventos {
+                        enviar_con_reintento(avisador.as_ref(), evento).await;
+                    }
+                });
+            }
+        }
     }
 }
 
@@ -74,8 +116,10 @@ mod tests {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use crate::systemd::ActiveState;
     use crate::systemd::fake::FakeSystemd;
-    use crate::test_support::entorno_con_vigilante;
+    use crate::test_support::{entorno_con_vigilante, escribir_demo};
+    use crate::webhook::fake::FakeWebhook;
 
     use super::arrancar;
 
@@ -144,5 +188,57 @@ mod tests {
             .await
             .expect("un fan-out que arranca apagado tiene que terminar enseguida")
             .expect("el fan-out no puede entrar en pánico");
+    }
+    /// Con webhook, una unidad gobernada que pasa a fallida
+    /// avisa una vez y su recuperación otra; el estado
+    /// inicial sembrado no avisa.
+    #[tokio::test]
+    async fn el_webhook_avisa_de_fallida_y_recuperacion() {
+        let doble = Arc::new(FakeSystemd::demo());
+        let (entorno, vigilante) = entorno_con_vigilante(doble.clone()).await;
+        escribir_demo(&entorno);
+
+        let webhook = Arc::new(FakeWebhook::new());
+        let mut estado = entorno.state().clone();
+        estado.webhook = Some(webhook.clone());
+        let mut avisos = estado.avisos_modelo.subscribe();
+        let fanout = arrancar(estado, vigilante.as_ref());
+
+        // Un aviso inocuo confirma que la siembra terminó:
+        // el bucle solo avisa al modelo tras sembrar.
+        doble.notificar();
+        tokio::time::timeout(ESPERA, avisos.recv())
+            .await
+            .expect("el aviso inocuo llega al modelo")
+            .expect("el canal sigue vivo");
+        assert!(webhook.intentos().is_empty(), "sembrar no avisa");
+
+        doble.con_estado("podpot-demo-db.service", ActiveState::Failed);
+        esperar_intentos(&webhook, 1).await;
+        assert_eq!(webhook.intentos()[0].event, "unit_failed");
+        assert_eq!(webhook.intentos()[0].service, "podpot-demo-db.container");
+
+        doble.con_estado("podpot-demo-db.service", ActiveState::Active);
+        esperar_intentos(&webhook, 2).await;
+        assert_eq!(webhook.intentos()[1].event, "unit_recovered");
+
+        entorno.cerrar();
+        tokio::time::timeout(ESPERA, fanout)
+            .await
+            .expect("el fan-out termina al apagarse")
+            .expect("el fan-out no puede entrar en pánico");
+    }
+
+    /// Espera por condición a que el doble anote `cuantos`
+    /// intentos, sin fiarse del reloj de pared más que como
+    /// plazo de la prueba.
+    async fn esperar_intentos(webhook: &FakeWebhook, cuantos: usize) {
+        tokio::time::timeout(ESPERA, async {
+            while webhook.intentos().len() < cuantos {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("el aviso tiene que llegar al doble");
     }
 }

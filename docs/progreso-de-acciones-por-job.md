@@ -4,8 +4,11 @@
 > **Documento histórico.** El canal de transiciones de job de systemd que
 > describe se retiró como contrato del panel en el PR 2 de la fase 3: el
 > progreso vigente son los trabajos de acción, con instantánea y trabajo
-> entero en cada cambio, en `docs/trabajos-de-accion.md`. Se conserva como
-> historia; no es la vía vigente.
+> entero en cada cambio, en `docs/trabajos-de-accion.md`. El vigilante
+> interno de jobs que quedaba sin consumidor se retiró entero en el PR 7
+> de la fase 3; la espera del fin del job propio al accionar una unidad
+> no era ese vigilante y sigue. Se conserva como historia; no es la vía
+> vigente.
 
 ## Qué es
 

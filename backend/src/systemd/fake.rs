@@ -24,8 +24,8 @@ use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
 
 use super::{
-    ActiveState, ProgresoDeJob, ProgresoDeTrabajos, SystemdClient, SystemdError, UnidadCargada,
-    UnitAction, UnitFileState, UnitName, UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
+    ActiveState, SystemdClient, SystemdError, UnidadCargada, UnitAction, UnitFileState, UnitName,
+    UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
 };
 
 /// Cuántos avisos de cambio caben antes de perder el más viejo.
@@ -34,13 +34,6 @@ use super::{
 /// canal no puede ser de capacidad cero: con cero no habría avisos y el panel se
 /// quedaría congelado sin que nada lo delatara.
 const CAPACIDAD_DE_AVISOS: usize = 16;
-
-/// Cuántos eventos del ciclo de vida de un job caben antes de perder el más viejo.
-///
-/// Perder uno no rompe el panel —los jobs en curso caben de sobra en esta
-/// capacidad, y el estado final llega igual por el canal de unidades—, pero con
-/// cero no habría ningún evento y el canal sería un decorado.
-const CAPACIDAD_DE_TRABAJOS: usize = 16;
 
 /// Un cliente de systemd que no habla con systemd.
 #[derive(Debug)]
@@ -80,12 +73,6 @@ pub struct FakeSystemd {
     /// avisos los emite la prueba con [`FakeSystemd::notificar`]. Es exactamente
     /// lo que hace falta para medir el fan-out y el stream sin un bus de sesión.
     avisos: broadcast::Sender<()>,
-    /// El canal del ciclo de vida de los jobs ([`ProgresoDeTrabajos`]).
-    ///
-    /// Igual que el de avisos: sin bus no hay señales que reenviar, así que los
-    /// eventos los emite la prueba con [`FakeSystemd::emitir`]. Es lo que permite
-    /// medir el canal de trabajos —y su endpoint— sin un systemd de verdad.
-    trabajos: broadcast::Sender<ProgresoDeJob>,
     /// Puerta de las acciones: si la prueba la cierra, `action`
     /// espera a que la abra. Es lo que permite medir un trabajo
     /// en curso y otro en cola sin reloj de pared.
@@ -102,7 +89,6 @@ impl FakeSystemd {
     /// Un doble que no conoce ninguna unidad.
     pub fn new() -> Self {
         let (avisos, _) = broadcast::channel(CAPACIDAD_DE_AVISOS);
-        let (trabajos, _) = broadcast::channel(CAPACIDAD_DE_TRABAJOS);
 
         Self {
             unidades: Mutex::new(BTreeMap::new()),
@@ -113,7 +99,6 @@ impl FakeSystemd {
             fallos: Mutex::new(BTreeSet::new()),
             recarga_falla: std::sync::atomic::AtomicBool::new(false),
             avisos,
-            trabajos,
             puerta: Mutex::new(None),
         }
     }
@@ -220,16 +205,17 @@ impl FakeSystemd {
         let _ = self.avisos.send(());
     }
 
-    /// Emite un evento del ciclo de vida de un job, como si systemd lo hubiera
-    /// señalado.
+    /// Cambia el estado activo de una unidad conocida y
+    /// emite el aviso, como haría systemd al señalarlo.
     ///
-    /// Es la mitad que el doble añade al puerto [`ProgresoDeTrabajos`]: sin bus no
-    /// hay señales de `JobNew`/`JobRemoved` que reenviar, así que quien emite el
-    /// evento a mano es la prueba que está midiendo el canal o su endpoint. No hay
-    /// error posible: si nadie está suscrito el evento se pierde, que es justo lo
-    /// que hace un canal sin receptores.
-    pub fn emitir(&self, progreso: ProgresoDeJob) {
-        let _ = self.trabajos.send(progreso);
+    /// Es la puerta de las transiciones del webhook: la
+    /// prueba pone la unidad fallida o recuperada y el
+    /// fan-out lo observa al reconstruir.
+    pub fn con_estado(&self, unidad: &str, estado: ActiveState) {
+        if let Some(conocida) = self.bloquear().get_mut(unidad) {
+            conocida.active_state = estado;
+        }
+        self.notificar();
     }
 
     /// Toma el candado de las unidades sin poder entrar en pánico.
@@ -377,16 +363,5 @@ impl UnitWatcher for FakeSystemd {
     /// los dos sólo hablan de «algo cambió».
     fn subscribe(&self) -> broadcast::Receiver<()> {
         self.avisos.subscribe()
-    }
-}
-
-impl ProgresoDeTrabajos for FakeSystemd {
-    /// Se suscribe a los eventos que emita [`FakeSystemd::emitir`].
-    ///
-    /// Es el mismo contrato que cumple el cliente real por señales de D-Bus, pero
-    /// sin bus: lo que se mide con él —el canal de trabajos y su endpoint— es lo
-    /// mismo, porque los dos sólo hablan de transiciones de job.
-    fn observar(&self) -> broadcast::Receiver<ProgresoDeJob> {
-        self.trabajos.subscribe()
     }
 }

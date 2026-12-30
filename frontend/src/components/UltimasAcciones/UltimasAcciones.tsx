@@ -38,6 +38,7 @@ const ACCIONES: Record<string, string> = {
   login: 'Inicio de sesión',
   reauth: 'Reautenticación',
   logout: 'Cierre de sesión',
+  webhook: 'Aviso webhook',
 }
 
 /** El resultado en lenguaje llano; lo desconocido, crudo. */

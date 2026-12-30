@@ -93,6 +93,17 @@ pub const JOURNAL_DIRS_VAR: &str = "PODPOT_JOURNAL_DIRS";
 /// Los directorios de journal conocidos sin declarar nada.
 pub const JOURNAL_DIRS_POR_DEFECTO: [&str; 2] = ["/run/log/journal", "/var/log/journal"];
 
+/// La URL del webhook de fallida y recuperación.
+///
+/// Sin declarar, podpot no llama a nadie: cero telemetría.
+/// Declarada, tiene que ser una URL http o https con host;
+/// vacía o inválida es error de arranque que nombra la
+/// variable sin publicar su valor, porque la URL puede
+/// llevar credencial en la ruta o la consulta. Cuando
+/// existan Ajustes —fase 5— esta preferencia se mudará
+/// allí; hasta entonces vive en el Quadlet.
+pub const WEBHOOK_URL_VAR: &str = "PODPOT_WEBHOOK_URL";
+
 /// El directorio de ejecución del usuario, del que cuelga el socket por defecto.
 ///
 /// **No** es una variable de podpot: es la del sistema (`pam_systemd` la pone en
@@ -559,6 +570,11 @@ pub struct Config {
     /// conocidos. Que ninguno exista no impide arrancar; los logs
     /// nacen degradados y dichos con el montaje que falta.
     pub journal_dirs: Vec<PathBuf>,
+    /// La URL del webhook de fallida y recuperación, si se
+    /// declaró. Sin ella no sale ninguna llamada. Nunca se
+    /// publica en el volcado de arranque: puede llevar
+    /// credencial.
+    pub webhook_url: Option<String>,
     /// El modo de autenticación efectivo.
     ///
     /// Es `Disabled` salvo que estén las tres variables del proveedor: es lo que
@@ -648,6 +664,7 @@ impl Config {
             quadlet_generator: quadlet_generator(&leer)?,
             journalctl: journalctl(&leer)?,
             journal_dirs: journal_dirs(&leer)?,
+            webhook_url: webhook_url(&leer)?,
             backup_dir,
             home_dir: opcional(&leer, HOME_VAR).map(PathBuf::from),
         })
@@ -750,7 +767,7 @@ impl Config {
 
         format!(
             "bind_address={} systemd={} log_filter={} panel={} quadlets={} podman_socket={} \
-             generador={} copias={} journalctl={} journal_dirs={} auth_mode={}{cerradura}{propia}",
+             generador={} copias={} journalctl={} journal_dirs={} webhook={} auth_mode={}{cerradura}{propia}",
             self.bind_address,
             self.systemd_backend,
             self.log_filter,
@@ -774,6 +791,13 @@ impl Config {
                 .map(|dir| dir.display().to_string())
                 .collect::<Vec<_>>()
                 .join(":"),
+            // Solo si está activado: la URL puede llevar
+            // credencial y no sale en el volcado.
+            if self.webhook_url.is_some() {
+                "activado"
+            } else {
+                "ausente"
+            },
             self.auth.as_str()
         )
     }
@@ -1658,6 +1682,35 @@ fn journal_dirs(leer: &impl Fn(&str) -> Option<String>) -> Result<Vec<PathBuf>, 
     }
 }
 
+/// La URL del webhook: ausente apaga, presente se valida.
+///
+/// Tiene que parsear como URL http o https con host. El
+/// error nombra la variable y la causa sin publicar el
+/// valor: la URL puede llevar credencial.
+fn webhook_url(leer: &impl Fn(&str) -> Option<String>) -> Result<Option<String>, ConfigError> {
+    match presencia(leer, WEBHOOK_URL_VAR) {
+        Presencia::Ausente => Ok(None),
+        Presencia::Vacia => Err(ConfigError::Empty {
+            var: WEBHOOK_URL_VAR,
+        }),
+        Presencia::Valor(valor) => {
+            let valida = reqwest::Url::parse(&valor)
+                .map(|url| {
+                    matches!(url.scheme(), "http" | "https")
+                        && url.host_str().is_some_and(|host| !host.is_empty())
+                })
+                .unwrap_or(false);
+            if !valida {
+                return Err(ConfigError::Invalid {
+                    var: WEBHOOK_URL_VAR,
+                    causa: "se esperaba una URL http o https con host".to_owned(),
+                });
+            }
+            Ok(Some(valor))
+        }
+    }
+}
+
 /// El directorio de copias previas: el declarado, el del estado del
 /// usuario o ninguno.
 ///
@@ -2094,6 +2147,60 @@ mod tests {
 
     /// Escenario «Journal por defecto»: sin variables, el binario del
     /// `PATH` y los directorios conocidos.
+    /// Escenario «Webhook sin URL y con URL»: ausente apaga
+    /// y el volcado lo dice ausente; presente válida activa
+    /// sin publicar la URL, que puede llevar credencial.
+    #[test]
+    fn el_webhook_sin_url_no_llama_a_nadie_y_con_url_no_se_publica() {
+        let config = Config::from_source(minimo()).expect("la configuración mínima debe leerse");
+        assert_eq!(config.webhook_url, None);
+        assert!(
+            config.describe().contains("webhook=ausente"),
+            "{}",
+            config.describe()
+        );
+
+        let url = "https://avisos.example.test/credencial-distinguible";
+        let config = Config::from_source(fuente(&[(super::WEBHOOK_URL_VAR, url)]))
+            .expect("la URL válida se lee");
+        assert_eq!(config.webhook_url.as_deref(), Some(url));
+        assert!(
+            config.describe().contains("webhook=activado"),
+            "{}",
+            config.describe()
+        );
+        assert!(
+            !config.describe().contains("credencial-distinguible"),
+            "la URL no sale en el volcado: {}",
+            config.describe()
+        );
+    }
+
+    /// Escenario «URL de webhook inválida»: vacía, sin
+    /// esquema http o https o sin host no arranca, y el
+    /// error nombra la variable sin publicar el valor.
+    #[test]
+    fn la_url_de_webhook_invalida_no_arranca() {
+        for valor in [
+            "",
+            "avisos-distinguible",
+            "ftp://avisos.example.test/credencial-distinguible",
+            "https://:443/sin-host-distinguible",
+        ] {
+            let error = Config::from_source(fuente(&[(super::WEBHOOK_URL_VAR, valor)]))
+                .expect_err("la URL inválida no arranca");
+            let mensaje = error.to_string();
+            assert!(
+                mensaje.contains(super::WEBHOOK_URL_VAR),
+                "el error nombra la variable: {mensaje}"
+            );
+            assert!(
+                !mensaje.contains("distinguible"),
+                "el error no publica el valor: {mensaje}"
+            );
+        }
+    }
+
     #[test]
     fn el_journal_por_defecto_usa_el_path_y_los_directorios_conocidos() {
         let config = Config::from_source(minimo()).expect("la configuración mínima debe leerse");

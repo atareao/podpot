@@ -108,22 +108,32 @@ Lo que podpot es hoy:
   enseña las últimas 100 leídas de ese journal; sin journal
   alcanzable enseña solo desde el arranque y lo dice con el
   montaje que falta. Ver
-  [`docs/ultimas-acciones.md`](docs/ultimas-acciones.md).
+  [`docs/ultimas-acciones.md`](docs/ultimas-acciones.md). Un
+  webhook genérico opcional (`PODPOT_WEBHOOK_URL`) manda un
+  POST JSON cuando un servicio gobernado pasa a fallida y
+  cuando se recupera —una vez por transición, nunca del
+  estado inicial ni de reinicios rutinarios, con un reintento
+  como mucho y el desenlace en últimas acciones—; sin URL,
+  podpot no llama a nadie. Ver
+  [`docs/webhook.md`](docs/webhook.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase: el
-webhook de fallos (fase 3, último PR), gráficas de
-consumo, terminal y limpieza protegida por referencias —los
-externos no tienen salida hasta entonces— (fase 4), auto-update
-nativo gobernado y ajustes —`AutoUpdate=` se enseña, no se
-gobierna— (fase 5), y el despliegue especificado completo con el
-HOME entero montado e interfaz bilingüe (fase 6). Las fases 0
-(seguridad y publicación), 1 (el modelo nuevo) y 2 (editor seguro
-y ciclo de vida por capas) están cerradas en `development`; ver
-`plans/PLAN-033-ARCHIVED.md`, `plans/PLAN-034-ARCHIVED.md` y la
+Lo que podpot **todavía no es**, cada cosa con su fase:
+gráficas de consumo, terminal y limpieza protegida por
+referencias —los externos no tienen salida hasta entonces—
+(fase 4), auto-update nativo gobernado y ajustes
+—`AutoUpdate=` se enseña, no se gobierna; la URL del webhook
+se muda a ajustes ahí— (fase 5), y el despliegue especificado
+completo con el HOME entero montado e interfaz bilingüe
+(fase 6). Las fases 0 (seguridad y publicación), 1 (el modelo
+nuevo), 2 (editor seguro y ciclo de vida por capas) y 3
+(acciones completas y logs de journald) están cerradas en
+`development`; ver `plans/PLAN-033-ARCHIVED.md`,
+`plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md` y la
 guía del editor [`docs/editor-seguro.md`](docs/editor-seguro.md).
 Nada de esto autoriza release: el ejemplo Quadlet aún tiene que
-probarse en una máquina real —generador montado incluido—, la
-ligereza medirse allí y la release aprobarse expresamente.
+probarse en una máquina real —generador montado y journal
+montado y leído de verdad incluidos—, la ligereza medirse allí
+y la release aprobarse expresamente.
 
 ¿Vienes de la agrupación por prefijo o de `groups.toml`? La guía de
 migración es [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md):
