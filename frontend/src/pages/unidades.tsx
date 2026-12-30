@@ -83,7 +83,9 @@ export default function Unidades() {
   // tarjeta y resuelve las esperas de desenlace de esta sesión.
   const trabajosEnVivo = useTrabajosEnVivo()
   const trabajosRef = useRef<TrabajoDeAccion[]>([])
-  trabajosRef.current = trabajosEnVivo.trabajos
+  useEffect(() => {
+    trabajosRef.current = trabajosEnVivo.trabajos
+  }, [trabajosEnVivo.trabajos])
   const esperasRef = useRef(
     new Map<string, (trabajo: TrabajoDeAccion) => void>(),
   )
