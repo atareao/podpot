@@ -172,6 +172,14 @@ const CODE_JOB_NOT_FOUND: &str = "job_not_found";
 /// empezó o terminó: solo se cancela lo encolado.
 const CODE_JOB_NOT_CANCELLABLE: &str = "job_not_cancellable";
 
+/// El código de un Down bloqueado por su preflight entero, sin
+/// parar ni retirar nada.
+const CODE_DOWN_BLOCKED: &str = "down_blocked";
+
+/// El código de un Down cuya membresía cambió desde el plan
+/// confirmado: se confirma de nuevo o no se ejecuta.
+const CODE_DOWN_PLAN_CHANGED: &str = "down_plan_changed";
+
 /// El código de un borrado parcial por capas; el detalle trae lo
 /// borrado, lo que queda y las copias previas.
 const CODE_PARTIAL_DELETE: &str = "partial_delete";
@@ -279,6 +287,14 @@ pub enum AppError {
     /// El trabajo ya no se puede cancelar: empezó o terminó.
     #[error("{0}")]
     JobNotCancellable(String),
+
+    /// El preflight de Down bloqueó la ejecución sin tocar nada.
+    #[error("{0}")]
+    DownBlocked(String),
+
+    /// La membresía cambió entre el plan de Down y su ejecución.
+    #[error("{0}")]
+    DownPlanChanged(String),
 
     /// La capa de systemd falló. Cada variante suya tiene su propia traducción.
     #[error(transparent)]
@@ -389,6 +405,8 @@ impl IntoResponse for AppError {
             Self::JobNotCancellable(motivo) => {
                 (StatusCode::CONFLICT, CODE_JOB_NOT_CANCELLABLE, motivo)
             }
+            Self::DownBlocked(motivo) => (StatusCode::CONFLICT, CODE_DOWN_BLOCKED, motivo),
+            Self::DownPlanChanged(motivo) => (StatusCode::CONFLICT, CODE_DOWN_PLAN_CHANGED, motivo),
             Self::Systemd(causa) => traducir_systemd(causa),
             Self::Quadlet(causa) => traducir_quadlet(causa),
             Self::Config(causa) => {

@@ -74,8 +74,14 @@ Lo que podpot es hoy:
   tarjeta, cancelables en cola, con progreso por SSE y salida
   mezclada en los logs de la tarjeta. Ver
   [`docs/trabajos-de-accion.md`](docs/trabajos-de-accion.md).
+  Down de tarjeta para sus contenedores y retira solo la red
+  que ninguna otra usa, con confirmación de lista exacta que
+  nombra lo conservado —volúmenes, imágenes y archivos
+  siempre— y reautenticación reciente; la red retirada vuelve
+  sola al arrancar porque su archivo no se toca. Ver
+  [`docs/down-con-lista-exacta.md`](docs/down-con-lista-exacta.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase: Down, Build
+Lo que podpot **todavía no es**, cada cosa con su fase: Build
 ni Update de tarjeta (resto de la fase 3), gráficas de
 consumo, terminal y limpieza protegida por referencias —los
 externos no tienen salida hasta entonces— (fase 4), auto-update

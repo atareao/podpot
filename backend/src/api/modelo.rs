@@ -64,7 +64,7 @@ pub async fn stream(
 }
 
 /// Reconstruye la instantánea desde el estado compartido.
-async fn construir(state: &AppState) -> InstantaneaModelo {
+pub(crate) async fn construir(state: &AppState) -> InstantaneaModelo {
     modelo::construir(
         &state.config,
         state.systemd.as_ref(),
@@ -312,7 +312,7 @@ fn bloqueo(
 }
 
 /// Código y mensaje publicables de un fallo de systemd, sin causa cruda.
-fn fallo_publicable(error: &SystemdError, unidad: &str) -> (String, String) {
+pub(crate) fn fallo_publicable(error: &SystemdError, unidad: &str) -> (String, String) {
     match error {
         SystemdError::UnitNotFound { .. } => (
             "unit_not_found".to_owned(),
@@ -590,7 +590,7 @@ fn accion_de_ruta(accion: &str) -> Result<UnitAction, AppError> {
 
 /// Las unidades de una tarjeta para su hub, con el criterio del
 /// flujo de logs: fuera la unidad cargada desde otra ruta.
-fn unidades_de_tarjeta(
+pub(crate) fn unidades_de_tarjeta(
     foto: &InstantaneaModelo,
     tarjeta: &str,
 ) -> Vec<crate::registros::UnidadDeTarjeta> {

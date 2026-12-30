@@ -11,8 +11,9 @@
 //! todos los archivos, borrar los archivos, una sola recarga y, solo
 //! con casilla expresa, borrar el objeto real por el puerto de
 //! Podman sin forzado. El borrado normal conserva volúmenes, redes
-//! e imágenes. Down no nace aquí: es fase 3 y el borrado no retira
-//! redes de tarjeta.
+//! e imágenes. Down vive en su propio módulo y reutiliza de aquí el
+//! grafo de uso y el objeto real; el borrado no retira redes
+//! de tarjeta.
 //!
 //! Reautenticación delicada también en el plan: enseña archivos,
 //! unidades y objetos reales y es la antesala de la acción. Cada
@@ -257,7 +258,7 @@ async fn instantanea(state: &AppState) -> InstantaneaModelo {
 /// servicio monte como configuración la ruta del archivo de un
 /// recurso no es usar el recurso. Todo lo demás que apunte a él
 /// bloquea, también desde la tarjeta propia.
-fn quien_usa(instantanea: &InstantaneaModelo, recurso_id: &str) -> Vec<UsoQueBloquea> {
+pub(crate) fn quien_usa(instantanea: &InstantaneaModelo, recurso_id: &str) -> Vec<UsoQueBloquea> {
     let mut usos: Vec<UsoQueBloquea> = Vec::new();
     let mut anadir = |uso: UsoQueBloquea| {
         if !usos.contains(&uso) {
@@ -325,7 +326,7 @@ fn conservados_de(instantanea: &InstantaneaModelo, servicios: &[Servicio]) -> Ve
 }
 
 /// Si una unidad está en un estado que exige Stop antes de borrar.
-fn exige_parada(servicio: &Servicio) -> bool {
+pub(crate) fn exige_parada(servicio: &Servicio) -> bool {
     matches!(
         servicio.systemd.active_state.as_deref(),
         Some("active" | "activating" | "deactivating" | "reloading")
@@ -406,7 +407,7 @@ fn bloqueos_de_servicio(state: &AppState, servicio: &Servicio) -> Vec<BloqueoDel
 }
 
 /// El objeto real de un recurso, por el nombre o id del modelo.
-fn objeto_de(recurso: &Recurso) -> ObjetoRealDelPlan {
+pub(crate) fn objeto_de(recurso: &Recurso) -> ObjetoRealDelPlan {
     let (kind, name, requires_typed_name) = match recurso.kind.as_str() {
         "volume" => (
             "volume",
