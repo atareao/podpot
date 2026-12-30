@@ -11,6 +11,7 @@ import {
 } from '../../lib/filtrosDelModelo'
 import { unidadDeRecurso, unidadDeServicio } from '../../lib/unidadDelModelo'
 import { CopiasPrevias } from '../CopiasPrevias/CopiasPrevias'
+import { ModalDeTerminal } from '../ModalDeTerminal/ModalDeTerminal'
 import { Consumo } from '../Consumo/Consumo'
 import type { InstantaneaDeConsumo } from '../../types/consumo'
 import { DialogoEtiqueta } from './DialogoEtiqueta'
@@ -54,8 +55,10 @@ export interface PanelDelModeloProps {
    * prop no se ofrecen mover ni renombrar.
    */
   onEtiquetaTerminada?: (resultado: ResultadoEtiqueta) => void
-  /** Sin autenticación reciente al mover, renombrar o borrar. */
+  /** Sin autenticación reciente al mover, renombrar, borrar o abrir terminal. */
   onReautenticar?: () => void
+  /** Al cerrar el diálogo de terminal: refrescar últimas acciones. */
+  onTerminalCerrada?: () => void
   onVerRegistros: (unidad: QuadletUnit) => void
   /**
    * Abre el visor de logs de la tarjeta entera. Sin esta prop no se
@@ -258,6 +261,8 @@ interface AccionesProps {
   onConstruirEntidad?: (unidad: QuadletUnit) => void
   /** Abre el diálogo de descarga de esta entidad, si es un `.image`. */
   onDescargarEntidad?: (unidad: QuadletUnit) => void
+  /** Abre el diálogo de terminal de este servicio. */
+  onAbrirTerminal?: (unidad: QuadletUnit) => void
 }
 
 /**
@@ -282,6 +287,7 @@ function AccionesDeEntidad({
   onBorrarEntidad,
   onConstruirEntidad,
   onDescargarEntidad,
+  onAbrirTerminal,
 }: AccionesProps) {
   const identidad = unidad.file_name
   const kinds = progresoPorUnidad[unidad.name] ?? []
@@ -295,6 +301,27 @@ function AccionesDeEntidad({
       : cargada === false
         ? 'La unidad no está cargada en systemd: pendiente de daemon-reload'
         : null
+  // La terminal manda sobre el contenedor real: la unidad no cargada no
+  // bloquea por sí sola si el servicio está en marcha, como en el backend.
+  const motivoTerminal = !esServicio
+    ? null
+    : unidad.protected
+      ? 'Terminal bloqueada: esa shell correría junto al socket, el bus y los secretos'
+      : !archivoValido
+        ? 'Terminal no disponible: el archivo tiene errores'
+        : bloqueado
+          ? 'Terminal no disponible: bloqueado por una discrepancia'
+          : operando
+            ? 'Terminal no disponible: hay una acción en curso'
+            : estado !== 'running'
+              ? `Terminal no disponible: el servicio está ${
+                  estado === 'stopped'
+                    ? 'parado'
+                    : estado === 'failed'
+                      ? 'fallido'
+                      : etiquetaDeEstado(estado).toLocaleLowerCase()
+                }`
+              : null
   // `.image` y `.build` ya se editan y borran como el resto: el bloqueo
   // que los esperaba hasta la página de creación se retiró en el PR 5.
 
@@ -304,6 +331,7 @@ function AccionesDeEntidad({
   const { nombre: editar, icono: iconoEditar } = iconoYAccion('edit')
   const { nombre: logs, icono: iconoLogs } = iconoYAccion('logs')
   const { nombre: borrar, icono: iconoBorrar } = iconoYAccion('borrar')
+  const { nombre: terminal, icono: iconoTerminal } = iconoYAccion('terminal')
 
   // Un recurso compartido se acciona desde su ficha listando antes
   // las tarjetas y servicios afectados: nadie toca lo compartido sin
@@ -447,6 +475,23 @@ function AccionesDeEntidad({
               {iconoLogs}
             </Button>
           </Tooltip>
+        )}
+        {esServicio && onAbrirTerminal !== undefined && (
+          <>
+            <Tooltip title={motivoTerminal ?? etiquetaDeAccion('terminal')}>
+              <Button
+                size="small"
+                aria-label={terminal(identidad)}
+                disabled={motivoTerminal !== null}
+                onClick={() => onAbrirTerminal(unidad)}
+              >
+                {iconoTerminal} Terminal
+              </Button>
+            </Tooltip>
+            {motivoTerminal !== null && (
+              <Typography.Text type="secondary">{motivoTerminal}</Typography.Text>
+            )}
+          </>
         )}
         {kind === 'build' && onConstruirEntidad !== undefined && (
           <Tooltip
@@ -1318,6 +1363,7 @@ export function PanelDelModelo({
   onRestaurarCopia,
   onEtiquetaTerminada,
   onReautenticar,
+  onTerminalCerrada,
   onVerRegistros,
   onVerRegistrosTarjeta,
   onBorradoTerminado,
@@ -1355,6 +1401,7 @@ export function PanelDelModelo({
     id: string
     nombre: string
   } | null>(null)
+  const [dialogoTerminal, setDialogoTerminal] = useState<string | null>(null)
   const [dialogoEtiqueta, setDialogoEtiqueta] = useState<
     | { tipo: 'mover'; servicio: ServicioDelModelo }
     | { tipo: 'renombrar'; tarjeta: TarjetaDelModelo }
@@ -1431,6 +1478,7 @@ export function PanelDelModelo({
               nombre: unidad.file_name,
             })
         : undefined,
+    onAbrirTerminal: (unidad: QuadletUnit) => setDialogoTerminal(unidad.file_name),
   }
   const hayFiltros = busqueda.trim() !== '' || tipo !== null || estado !== null
   const vacio =
@@ -1963,6 +2011,22 @@ export function PanelDelModelo({
             : undefined
         }
       />
+
+      {dialogoTerminal !== null && (
+        <ModalDeTerminal
+          key={dialogoTerminal}
+          archivo={dialogoTerminal}
+          onCerrar={() => {
+            setDialogoTerminal(null)
+            onTerminalCerrada?.()
+          }}
+          onReautenticar={() => {
+            setDialogoTerminal(null)
+            onTerminalCerrada?.()
+            onReautenticar?.()
+          }}
+        />
+      )}
 
       {dialogoEtiqueta !== null && onEtiquetaTerminada !== undefined && (
         <DialogoEtiqueta

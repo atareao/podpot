@@ -447,6 +447,7 @@ export default function Unidades() {
         }
         onEtiquetaTerminada={alTerminarEtiqueta}
         onReautenticar={() => irAReautenticar('/?reautenticado=1')}
+        onTerminalCerrada={invalidarAcciones}
         onVerRegistros={alVerRegistros}
         onVerRegistrosTarjeta={alVerRegistrosTarjeta}
         onBorradoTerminado={alTerminarBorrado}

@@ -260,6 +260,71 @@ describe('panel del modelo', () => {
     expect(screen.getByText(/solo lectura/i)).toBeInTheDocument()
   })
 
+  it('terminal activa en marcha y desactivada con motivo en fallido y parado', () => {
+    montar()
+
+    const web = screen.getByRole('listitem', { name: 'Servicio web.container' })
+    expect(
+      within(web).getByRole('button', { name: 'Terminal web.container' }),
+    ).toBeEnabled()
+
+    const db = screen.getByRole('listitem', { name: 'Servicio db.container' })
+    expect(
+      within(db).getByRole('button', { name: 'Terminal db.container' }),
+    ).toBeDisabled()
+    expect(
+      within(db).getByText('Terminal no disponible: el servicio está fallido'),
+    ).toBeInTheDocument()
+
+    const solo = screen.getByRole('listitem', { name: 'Servicio solo.container' })
+    expect(
+      within(solo).getByRole('button', { name: 'Terminal solo.container' }),
+    ).toBeDisabled()
+    expect(
+      within(solo).getByText('Terminal no disponible: el servicio está parado'),
+    ).toBeInTheDocument()
+
+    const ajeno = screen.getByRole('listitem', { name: 'Externo ajeno' })
+    expect(
+      within(ajeno).queryByRole('button', { name: /Terminal/ }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('la ficha del servicio también ofrece terminal', async () => {
+    const usuario = userEvent.setup()
+    montar()
+
+    await usuario.click(
+      screen.getByRole('button', { name: 'Ficha del servicio web.container' }),
+    )
+    const ficha = await screen.findByRole('dialog')
+    await within(ficha).findByText('Ficha de web.container')
+    expect(
+      within(ficha).getByRole('button', { name: 'Terminal web.container' }),
+    ).toBeEnabled()
+  })
+
+  it('la terminal de la propia está bloqueada con su motivo', () => {
+    const propia = servicioDelModelo({
+      id: 'podpot.container',
+      protected: true,
+      state: 'running',
+    })
+    montar(modeloDelPanel({ services: [propia] }))
+
+    const servicio = screen.getByRole('listitem', {
+      name: 'Servicio podpot.container',
+    })
+    expect(
+      within(servicio).getByRole('button', { name: 'Terminal podpot.container' }),
+    ).toBeDisabled()
+    expect(
+      within(servicio).getByText(
+        'Terminal bloqueada: esa shell correría junto al socket, el bus y los secretos',
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('la discrepancia se enseña con su explicación', () => {
     montar()
     expect(screen.getByText(/el LogDriver no es journald/)).toBeInTheDocument()

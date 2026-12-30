@@ -536,6 +536,20 @@ fn segmento_escapado(valor: &str) -> String {
 
 #[async_trait]
 impl TerminalPodman for PodmanTerminal {
+    async fn comprobar_shell(&self, contenedor: &str) -> Result<String, ErrorTerminal> {
+        for shell in SHELLS {
+            if self
+                .interior
+                .probar_shell(contenedor, shell)
+                .await
+                .map_err(ErrorTerminal::from)?
+            {
+                return Ok(shell.to_owned());
+            }
+        }
+        Err(ErrorTerminal::SinShell)
+    }
+
     async fn abrir(
         &self,
         contenedor: &str,

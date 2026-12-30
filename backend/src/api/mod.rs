@@ -190,6 +190,13 @@ pub fn router(state: AppState) -> Router {
             "/model/entities/{file}/update",
             post(update::ejecutar_update_entidad),
         )
+        // El diagnóstico de terminal muta en apariencia
+        // —sondea la shell con exec cortos— y lleva la
+        // guarda CSRF de mutaciones, no la de canales.
+        .route(
+            "/model/entities/{file}/terminal/check",
+            post(terminal::check),
+        )
         .route(
             "/model/entities/{file}/{action}",
             post(modelo::accionar_entidad),

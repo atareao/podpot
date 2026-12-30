@@ -344,6 +344,11 @@ pub trait SesionTerminal: Send + fmt::Debug {
 /// por un nombre que llegó de fuera.
 #[async_trait]
 pub trait TerminalPodman: Send + Sync + fmt::Debug {
+    /// Comprueba qué shell abriría, sin abrir sesión:
+    /// la misma sonda en orden fijo que la apertura, para
+    /// diagnosticar un rechazo sin crear exec de sesión.
+    async fn comprobar_shell(&self, contenedor: &str) -> Result<String, ErrorTerminal>;
+
     /// Abre la sesión, o dice por qué no: sin shell,
     /// contenedor parado o terminal no disponible.
     async fn abrir(
