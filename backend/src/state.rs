@@ -16,7 +16,7 @@ use tokio::sync::{broadcast, watch};
 use crate::auth::AuthState;
 use crate::config::Config;
 use crate::editor::generador::ValidadorQuadlet;
-use crate::podman::{BorradorPodman, FuenteInventario};
+use crate::podman::{BorradorPodman, DescargadorPodman, FuenteInventario};
 use crate::registros::HubDeRegistros;
 use crate::systemd::SystemdClient;
 use crate::trabajos::RegistroTrabajos;
@@ -61,6 +61,10 @@ pub struct AppState {
     /// inventario: la foto no muta nada y borrar un volumen, una red
     /// o una imagen pasa solo por aquí, sin forzado.
     pub borrado_podman: Arc<dyn BorradorPodman>,
+    /// El descargador de imágenes de registro de Podman, puerto
+    /// separado del inventario y del borrador: Update descarga por
+    /// aquí, sin credenciales del Quadlet y con progreso acotado.
+    pub descarga_podman: Arc<dyn DescargadorPodman>,
     /// El puerto de validación con el generador Quadlet.
     ///
     /// Detrás de un `Arc<dyn …>` como los demás puertos: en
@@ -119,6 +123,7 @@ impl AppState {
         registros: Arc<HubDeRegistros>,
         inventario: Arc<dyn FuenteInventario>,
         borrado_podman: Arc<dyn BorradorPodman>,
+        descarga_podman: Arc<dyn DescargadorPodman>,
         generador: Arc<dyn ValidadorQuadlet>,
         avisos_modelo: broadcast::Sender<()>,
         apagado: watch::Receiver<bool>,
@@ -132,6 +137,7 @@ impl AppState {
             registros,
             inventario,
             borrado_podman,
+            descarga_podman,
             generador,
             avisos_modelo,
             apagado,

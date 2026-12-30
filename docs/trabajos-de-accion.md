@@ -7,8 +7,10 @@ tarjeta, como en dockrs. Down también nace como trabajo, con
 plan exacto confirmado antes; ver
 [`down-con-lista-exacta.md`](down-con-lista-exacta.md). Build
 nace igual, con plan ligero y sin reiniciar contenedores; ver
-[`build-separado.md`](build-separado.md). Update nacerá como
-trabajo en su PR de la fase 3; todavía no existe.
+[`build-separado.md`](build-separado.md). Update también, con
+plan exacto, fuentes en secuencia y reinicio solo de lo que
+corría y cambió de digest; ver
+[`update-manual.md`](update-manual.md).
 
 ## Cómo nacen y cómo contestan
 

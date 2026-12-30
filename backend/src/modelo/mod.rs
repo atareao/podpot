@@ -1002,7 +1002,7 @@ fn marcar_conflictos(preparados: &mut [Preparado]) {
 /// `nginx`, `nginx:latest` y `docker.io/library/nginx:latest` son la
 /// misma imagen a efectos de enlace; sin normalizar, la referencia a
 /// un `.image` declarado se perdería por la forma de escribirla.
-fn normalizar_imagen(imagen: &str) -> String {
+pub(crate) fn normalizar_imagen(imagen: &str) -> String {
     let imagen = imagen.trim();
     let sin_registro = imagen
         .strip_prefix("docker.io/library/")
@@ -1498,6 +1498,25 @@ fn imagen_coincide(real: &crate::podman::ImagenReal, declarada: &str) -> bool {
             .id
             .strip_prefix("sha256:")
             .is_some_and(|sin| declarada.strip_prefix("sha256:").unwrap_or(declarada) == sin)
+}
+
+/// El identificador de la imagen que resuelve una referencia.
+///
+/// Es el id de imagen del inventario, no el digest de
+/// repositorio: una imagen construida en casa puede no tener
+/// digest de registro y su id sí cambia al reconstruir. Si
+/// varias imágenes casan, no se elige ninguna en silencio:
+/// `None`, no comprobable, como manda el modelo.
+pub(crate) fn identificador_resuelto(inventario: &Inventario, declarada: &str) -> Option<String> {
+    let mut casan = inventario
+        .imagenes
+        .iter()
+        .filter(|imagen| imagen_coincide(imagen, declarada));
+    let primera = casan.next()?;
+    if casan.next().is_some() {
+        return None;
+    }
+    Some(primera.id.clone())
 }
 
 /// Resuelve una referencia a archivo del sistema.

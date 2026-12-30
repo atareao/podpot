@@ -12,7 +12,7 @@ use tokio::sync::{broadcast, watch};
 
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
 use podpot::editor::generador::GeneradorQuadlet;
-use podpot::podman::cliente::{PodmanBorrado, PodmanInventario};
+use podpot::podman::cliente::{PodmanBorrado, PodmanDescarga, PodmanInventario};
 use podpot::registros::HubDeRegistros;
 use podpot::registros::journal::Journalctl;
 use podpot::state::{AppState, CAPACIDAD_DE_EVENTOS};
@@ -84,6 +84,10 @@ async fn main() -> ExitCode {
     // el inventario: borrar volumen, red o imagen es la única
     // mutación contra Podman y vive separada de la foto de lectura.
     let borrado_podman = Arc::new(PodmanBorrado::new(config.podman_socket.clone()));
+    // El descargador de registro comparte socket pero no puerto con
+    // el inventario ni con el borrador: Update descarga por aquí,
+    // sin heredar el AuthFile= del Quadlet.
+    let descarga_podman = Arc::new(PodmanDescarga::new(config.podman_socket.clone()));
     // El generador que valida al guardar: la ruta declarada o la
     // búsqueda de rutas conocidas. Sin generador alcanzable no hay
     // rama de error de arranque —abrir y leer sigue funcionando—:
@@ -108,6 +112,7 @@ async fn main() -> ExitCode {
         registros,
         inventario,
         borrado_podman,
+        descarga_podman,
         generador,
         avisos_modelo,
         apagado,

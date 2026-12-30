@@ -20,8 +20,10 @@ import {
 import {
   ejecutarBuild,
   ejecutarDownTarjeta,
+  ejecutarUpdate,
   planBuild,
   planDownTarjeta,
+  planUpdate,
 } from '../../api/modelo'
 import { PanelDelModelo } from './PanelDelModelo'
 
@@ -52,6 +54,8 @@ vi.mock('../../api/modelo', () => ({
   ejecutarDownTarjeta: vi.fn(),
   planBuild: vi.fn(),
   ejecutarBuild: vi.fn(),
+  planUpdate: vi.fn(),
+  ejecutarUpdate: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -171,6 +175,7 @@ function montar(
   const onVerRegistrosTarjeta = vi.fn()
   const onDownTerminado = vi.fn()
   const onBuildTerminado = vi.fn()
+  const onUpdateTerminado = vi.fn()
   // La ficha lista las copias previas con React Query: sin proveedor
   // la consulta no tiene cliente y la ficha no se puede abrir.
   const cliente = new QueryClient({
@@ -191,6 +196,7 @@ function montar(
             onBorradoTerminado={vi.fn()}
             onDownTerminado={onDownTerminado}
             onBuildTerminado={onBuildTerminado}
+            onUpdateTerminado={onUpdateTerminado}
             onEtiquetaTerminada={conEtiqueta ? onEtiquetaTerminada : undefined}
             onReautenticar={vi.fn()}
             enCurso={null}
@@ -200,7 +206,7 @@ function montar(
       </AppDeAntd>
     </QueryClientProvider>,
   )
-  return { onAccion, onAccionTarjeta, onEtiquetaTerminada, onVerRegistrosTarjeta, onDownTerminado, onBuildTerminado, ...vista }
+  return { onAccion, onAccionTarjeta, onEtiquetaTerminada, onVerRegistrosTarjeta, onDownTerminado, onBuildTerminado, onUpdateTerminado, ...vista }
 }
 
 describe('panel del modelo', () => {
@@ -917,5 +923,194 @@ describe('panel del modelo', () => {
       within(dialogo).getByText('Construir app.build'),
     ).toBeInTheDocument()
     expect(planBuild).toHaveBeenCalledWith('entidad', 'app.build')
+  })
+  it('Update confirma con lista exacta, compartido y bloqueo por servicio', async () => {
+    const usuario = userEvent.setup()
+    const plan = {
+      target_type: 'card',
+      target_id: 'label:atareao',
+      target_name: 'atareao',
+      services: [
+        {
+          service_id: 'web.container',
+          unit: 'web.service',
+          image: 'nginx',
+          source_kind: 'registry',
+          source_id: 'registry:docker.io/library/nginx:latest',
+          source_image: 'nginx',
+          running: true,
+          state: 'running',
+        },
+        {
+          service_id: 'db.container',
+          unit: 'db.service',
+          image: 'privada.example.com/app:latest',
+          source_kind: 'registry',
+          source_id: 'registry:privada.example.com/app:latest',
+          source_image: 'privada.example.com/app:latest',
+          running: false,
+          state: 'stopped',
+          blocker: {
+            code: 'auth_file_not_inherited',
+            message:
+              'db.container declara AuthFile= y el pull no hereda esa credencial: declara un .image',
+            file_name: 'db.container',
+          },
+        },
+      ],
+      sources: [
+        {
+          id: 'registry:docker.io/library/nginx:latest',
+          kind: 'registry',
+          image: 'nginx',
+          shared: true,
+          shared_with: ['otra'],
+          affected_cards: [
+            { id: 'label:atareao', name: 'atareao' },
+            { id: 'label:otra', name: 'otra' },
+          ],
+          affected_services: ['web.container'],
+        },
+      ],
+      warnings: [],
+      blockers: [],
+      executable: true,
+      requires_reauth: false,
+    }
+    vi.mocked(planUpdate).mockResolvedValue(plan)
+    const trabajo = {
+      id: 'job-11',
+      kind: 'update',
+      actor: 'sin-sesion',
+      target_type: 'card',
+      target_id: 'label:atareao',
+      card_ids: ['label:atareao', 'label:otra'],
+      state: 'running' as const,
+      elements: [],
+      output: [],
+      output_truncated: false,
+      created_at_ms: 1,
+    }
+    vi.mocked(ejecutarUpdate).mockResolvedValue(trabajo)
+    const { onUpdateTerminado } = montar()
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Update de la tarjeta atareao' }),
+    )
+
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText('Update de la tarjeta atareao'),
+    ).toBeInTheDocument()
+    const servicios = within(dialogo).getByRole('list', {
+      name: 'Servicios del plan de Update',
+    })
+    expect(servicios).toHaveTextContent('web.container (web.service)')
+    expect(servicios).toHaveTextContent('en marcha: se reinicia solo si la imagen cambió')
+    expect(servicios).toHaveTextContent('parado: se queda parado')
+    expect(servicios).toHaveTextContent('declara un .image')
+    expect(
+      within(dialogo).getByRole('list', { name: 'Fuentes del plan de Update' }),
+    ).toHaveTextContent('compartido con otra')
+    expect(
+      within(dialogo).getByText(/solo lo que corría y cambió de digest/),
+    ).toBeInTheDocument()
+    expect(planUpdate).toHaveBeenCalledWith('tarjeta', 'label:atareao')
+    expect(ejecutarUpdate).not.toHaveBeenCalled()
+
+    await usuario.click(
+      within(dialogo).getByRole('button', { name: 'Sí, actualizar' }),
+    )
+    expect(ejecutarUpdate).toHaveBeenCalledWith('tarjeta', 'label:atareao', plan)
+    expect(onUpdateTerminado).toHaveBeenCalledWith(trabajo, 'atareao')
+  })
+
+  it('con bloqueos del plan entero, Update no se ofrece ejecutar', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(planUpdate).mockResolvedValue({
+      target_type: 'card',
+      target_id: 'label:atareao',
+      target_name: 'atareao',
+      services: [],
+      sources: [],
+      warnings: [],
+      blockers: [
+        {
+          code: 'broken_reference',
+          message: 'web.container referencia missing.image y no existe',
+          file_name: 'web.container',
+        },
+      ],
+      executable: false,
+      requires_reauth: false,
+    })
+    montar()
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Update de la tarjeta atareao' }),
+    )
+
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText('web.container referencia missing.image y no existe'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByRole('button', { name: 'Sí, actualizar' }),
+    ).toBeDisabled()
+    expect(ejecutarUpdate).not.toHaveBeenCalled()
+  })
+
+  it('la ficha del .image descarga por la misma vía sin reiniciar', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(planUpdate).mockResolvedValue({
+      target_type: 'entity',
+      target_id: 'app.image',
+      target_name: 'app',
+      services: [
+        {
+          service_id: 'web.container',
+          unit: 'web.service',
+          image: 'app.image',
+          source_kind: 'image',
+          source_id: 'app.image',
+          source_image: 'docker.io/library/app:latest',
+          running: true,
+          state: 'running',
+        },
+      ],
+      sources: [
+        {
+          id: 'app.image',
+          kind: 'image',
+          image: 'docker.io/library/app:latest',
+          unit: 'app-image.service',
+          shared: false,
+          shared_with: [],
+          affected_cards: [{ id: 'label:atareao', name: 'atareao' }],
+          affected_services: ['web.container'],
+        },
+      ],
+      warnings: [],
+      blockers: [],
+      executable: true,
+      requires_reauth: false,
+    })
+    montar()
+
+    const recurso = screen.getByRole('listitem', { name: 'Recurso app.image' })
+    await usuario.click(
+      within(recurso).getByRole('button', { name: 'Descargar app.image' }),
+    )
+
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText('Descargar app.image'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByText(/Descargar no reinicia ningún servicio/),
+    ).toBeInTheDocument()
+    expect(planUpdate).toHaveBeenCalledWith('entidad', 'app.image')
   })
 })

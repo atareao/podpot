@@ -4,10 +4,11 @@
 //! contenedor o el recurso existe la dice Podman. Este módulo lista
 //! contenedores, volúmenes, redes e imágenes por la API compat, por el
 //! mismo socket que ya usan los registros. El inventario es de solo
-//! lectura y el borrado de objeto real vive en un puerto separado
-//! —[`BorradorPodman`]— para no convertir la foto en un cliente que
-//! todo lo puede. Consumo, terminal y limpieza son fases posteriores
-//! y no nacen aquí.
+//! lectura, el borrado de objeto real vive en un puerto separado
+//! —[`BorradorPodman`]— y la descarga de imágenes de registro en
+//! otro —[`DescargadorPodman`]—, para no convertir la foto en un
+//! cliente que todo lo puede. Consumo, terminal y limpieza son
+//! fases posteriores y no nacen aquí.
 //!
 //! La capa es degradable por contrato: si el socket no responde, el
 //! error viaja como dato para que el modelo se sirva con la capa
@@ -115,7 +116,8 @@ pub enum PodmanError {
         #[source]
         causa: Box<dyn std::error::Error + Send + Sync>,
     },
-    /// Podman se negó a borrar el objeto: algo lo usa todavía.
+    /// Podman rechazó la operación: borrar lo que algo usa, o
+    /// descargar lo que el registro niega.
     ///
     /// El mensaje es el de Podman recortado, publicable: nombra el
     /// objeto y quién lo retiene, que es justo lo que el parcial por
@@ -172,6 +174,24 @@ pub trait BorradorPodman: Send + Sync + fmt::Debug {
         clase: ClaseObjeto,
         nombre_o_id: &str,
     ) -> Result<ObjetoBorrado, PodmanError>;
+}
+
+/// El puerto de descarga de imágenes de registro, separado del
+/// inventario y del borrador.
+///
+/// Solo sabe descargar la imagen declarada que Update le pide, por
+/// la API de Podman y sin credenciales del Quadlet: un `AuthFile=`
+/// declarado no viaja por aquí y Update lo bloquea antes con su
+/// motivo. El progreso viaja como líneas acotadas por el canal, para
+/// que el trabajo lo mezcle en su salida sin retener el flujo entero.
+#[async_trait]
+pub trait DescargadorPodman: Send + Sync + fmt::Debug {
+    /// Descarga la imagen, contando el progreso por el canal.
+    async fn descargar(
+        &self,
+        imagen: &str,
+        salida: tokio::sync::mpsc::Sender<String>,
+    ) -> Result<(), PodmanError>;
 }
 
 /// El puerto del inventario: lo único que el modelo conoce de Podman.

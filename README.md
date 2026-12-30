@@ -87,9 +87,20 @@ What podpot is today:
   shows the button disabled with the reason. The `.build` record
   builds through the same path. See
   [`docs/build-separado.md`](docs/build-separado.md) (Spanish).
+  Update per card pulls registry images, downloads referenced
+  `.image` files and builds referenced `.build` files
+  —deduplicated, shared ones warning which other cards they
+  affect—, then restarts only what was running and changed
+  digest; a stopped card stays stopped, a failed pull names
+  its service without restarting it half-updated, and the old
+  image stays on disk as an orphan for cleanup. A registry
+  service declaring `AuthFile=` is blocked with the way out
+  named, because the API pull does not inherit that
+  credential. The `.image` record downloads through the same
+  path without restarting anything. See
+  [`docs/update-manual.md`](docs/update-manual.md) (Spanish).
 
-What podpot is **not** yet, each with its phase: Update per
-card (rest of phase 3), usage graphs,
+What podpot is **not** yet, each with its phase: usage graphs,
 terminal and reference-safe cleanup —externals have no exit until
 then— (phase 4), governed native auto-update and settings
 (`AutoUpdate=` is shown, not governed) (phase 5), and the full

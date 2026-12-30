@@ -15,6 +15,7 @@ import { DialogoEtiqueta } from './DialogoEtiqueta'
 import { DialogoBorrado } from './DialogoBorrado'
 import { DialogoDown } from './DialogoDown'
 import { DialogoBuild } from './DialogoBuild'
+import { DialogoUpdate } from './DialogoUpdate'
 import type { ResultadoBorrado, ResultadoEtiqueta } from '../../types/editor'
 import type { TrabajosEnCurso } from '../../hooks/useTrabajosEnVivo'
 import type { AccionDeUnidad, QuadletUnit } from '../../types/api'
@@ -78,6 +79,12 @@ export interface PanelDelModeloProps {
    * prop no se ofrece Build ni construir en la ficha.
    */
   onBuildTerminado?: (trabajo: TrabajoDeAccion, nombre: string) => void
+  /**
+   * Update aceptado como trabajo desde el diálogo del panel: la
+   * página espera su desenlace y avisa por elemento. Sin esta
+   * prop no se ofrece Update ni descargar en la ficha.
+   */
+  onUpdateTerminado?: (trabajo: TrabajoDeAccion, nombre: string) => void
   /** Inspección de la definición tipada, cuando el tipo la admite. */
   onInspeccionar?: (unidad: QuadletUnit) => void
   /**
@@ -241,6 +248,8 @@ interface AccionesProps {
   onBorrarEntidad?: (unidad: QuadletUnit) => void
   /** Abre el diálogo de Build de esta entidad, si es un `.build`. */
   onConstruirEntidad?: (unidad: QuadletUnit) => void
+  /** Abre el diálogo de descarga de esta entidad, si es un `.image`. */
+  onDescargarEntidad?: (unidad: QuadletUnit) => void
 }
 
 /**
@@ -264,6 +273,7 @@ function AccionesDeEntidad({
   onVerRegistros,
   onBorrarEntidad,
   onConstruirEntidad,
+  onDescargarEntidad,
 }: AccionesProps) {
   const identidad = unidad.file_name
   const kinds = progresoPorUnidad[unidad.name] ?? []
@@ -447,6 +457,23 @@ function AccionesDeEntidad({
             </Button>
           </Tooltip>
         )}
+        {kind === 'image' && onDescargarEntidad !== undefined && (
+          <Tooltip
+            title={
+              motivoBloqueo ??
+              'Descarga la imagen sin reiniciar ningún servicio'
+            }
+          >
+            <Button
+              size="small"
+              aria-label={`Descargar ${identidad}`}
+              disabled={operando || motivoBloqueo !== null}
+              onClick={() => onDescargarEntidad(unidad)}
+            >
+              Descargar
+            </Button>
+          </Tooltip>
+        )}
         {onBorrarEntidad !== undefined && (
           <Tooltip
             title={
@@ -610,6 +637,8 @@ interface AccionesDeTarjetaProps {
   onDown?: () => void
   /** Build de los `.build` referenciados, si se ofrece. */
   onBuild?: () => void
+  /** Update manual de la tarjeta, si se ofrece. */
+  onUpdate?: () => void
   /** Abrir el visor de logs de la tarjeta, si se ofrece. */
   onVerRegistrosTarjeta?: () => void
 }
@@ -635,6 +664,7 @@ function AccionesDeTarjeta({
   onBorrarTarjeta,
   onDown,
   onBuild,
+  onUpdate,
   onVerRegistrosTarjeta,
 }: AccionesDeTarjetaProps) {
   const operando = enCurso === tarjeta.id
@@ -786,6 +816,24 @@ function AccionesDeTarjeta({
           )}
         </>
       )}
+      {onUpdate !== undefined && (
+        <Tooltip
+          title={
+            tarjeta.protected
+              ? 'Actualiza la tarjeta de podpot: si la imagen cambió, el panel se cortará unos segundos y pedirá reautenticación reciente'
+              : 'Descarga y construye las imágenes y reinicia solo lo que corría y cambió, con lista exacta'
+          }
+        >
+          <Button
+            size="small"
+            aria-label={`Update de la tarjeta ${tarjeta.name}`}
+            disabled={operando}
+            onClick={onUpdate}
+          >
+            Update
+          </Button>
+        </Tooltip>
+      )}
       {tarjeta.protected ? (
         <Popconfirm
           title={`¿Reiniciar la tarjeta de podpot «${tarjeta.name}»?`}
@@ -891,11 +939,12 @@ interface FichaProps {
   onBorrarTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onDownTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onBuildTarjeta?: (tarjeta: TarjetaDelModelo) => void
+  onUpdateTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onVerRegistrosTarjeta?: PanelDelModeloProps['onVerRegistrosTarjeta']
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onBuildTarjeta, onVerRegistrosTarjeta }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onBuildTarjeta, onUpdateTarjeta, onVerRegistrosTarjeta }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -943,6 +992,11 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
           onBuild={
             onBuildTarjeta !== undefined
               ? () => onBuildTarjeta(tarjeta)
+              : undefined
+          }
+          onUpdate={
+            onUpdateTarjeta !== undefined
+              ? () => onUpdateTarjeta(tarjeta)
               : undefined
           }
           onVerRegistrosTarjeta={
@@ -1181,6 +1235,7 @@ export function PanelDelModelo({
   onBorradoTerminado,
   onDownTerminado,
   onBuildTerminado,
+  onUpdateTerminado,
   onInspeccionar,
   busquedaInicial = '',
   enCurso = null,
@@ -1202,6 +1257,11 @@ export function PanelDelModelo({
     nombre: string
   } | null>(null)
   const [dialogoBuild, setDialogoBuild] = useState<{
+    destino: 'tarjeta' | 'entidad'
+    id: string
+    nombre: string
+  } | null>(null)
+  const [dialogoUpdate, setDialogoUpdate] = useState<{
     destino: 'tarjeta' | 'entidad'
     id: string
     nombre: string
@@ -1268,6 +1328,15 @@ export function PanelDelModelo({
       onBuildTerminado !== undefined
         ? (unidad: QuadletUnit) =>
             setDialogoBuild({
+              destino: 'entidad',
+              id: unidad.file_name,
+              nombre: unidad.file_name,
+            })
+        : undefined,
+    onDescargarEntidad:
+      onUpdateTerminado !== undefined
+        ? (unidad: QuadletUnit) =>
+            setDialogoUpdate({
               destino: 'entidad',
               id: unidad.file_name,
               nombre: unidad.file_name,
@@ -1421,6 +1490,16 @@ export function PanelDelModelo({
                           onBuildTerminado !== undefined
                             ? () =>
                                 setDialogoBuild({
+                                  destino: 'tarjeta',
+                                  id: tarjeta.id,
+                                  nombre: tarjeta.name,
+                                })
+                            : undefined
+                        }
+                        onUpdate={
+                          onUpdateTerminado !== undefined
+                            ? () =>
+                                setDialogoUpdate({
                                   destino: 'tarjeta',
                                   id: tarjeta.id,
                                   nombre: tarjeta.name,
@@ -1736,6 +1815,16 @@ export function PanelDelModelo({
                 })
             : undefined
         }
+        onUpdateTarjeta={
+          onUpdateTerminado !== undefined
+            ? (tarjeta) =>
+                setDialogoUpdate({
+                  destino: 'tarjeta',
+                  id: tarjeta.id,
+                  nombre: tarjeta.name,
+                })
+            : undefined
+        }
         onBorrarTarjeta={
           onBorradoTerminado !== undefined
             ? (tarjeta) =>
@@ -1804,6 +1893,24 @@ export function PanelDelModelo({
           alTerminar={(trabajo, nombre) => {
             setDialogoBuild(null)
             onBuildTerminado(trabajo, nombre)
+          }}
+        />
+      )}
+
+      {dialogoUpdate !== null && onUpdateTerminado !== undefined && (
+        <DialogoUpdate
+          key={`${dialogoUpdate.destino}-${dialogoUpdate.id}`}
+          destino={dialogoUpdate.destino}
+          id={dialogoUpdate.id}
+          nombre={dialogoUpdate.nombre}
+          alCerrar={() => setDialogoUpdate(null)}
+          alTerminar={(trabajo, nombre) => {
+            setDialogoUpdate(null)
+            onUpdateTerminado(trabajo, nombre)
+          }}
+          alReautenticar={() => {
+            setDialogoUpdate(null)
+            onReautenticar?.()
           }}
         />
       )}

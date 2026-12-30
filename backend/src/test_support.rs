@@ -18,8 +18,8 @@ use tower::ServiceExt;
 use crate::config::Config;
 use crate::editor::generador::ValidadorQuadlet;
 use crate::editor::generador::fake::FakeGenerador;
-use crate::podman::fake::{FakeBorrado, FakeInventario};
-use crate::podman::{BorradorPodman, FuenteInventario};
+use crate::podman::fake::{FakeBorrado, FakeDescarga, FakeInventario};
+use crate::podman::{BorradorPodman, DescargadorPodman, FuenteInventario};
 use crate::registros::HubDeRegistros;
 use crate::registros::fake::FakeJournal;
 use crate::secret::SecretString;
@@ -224,6 +224,56 @@ pub async fn entorno_oidc_con_borrado(
         inventario,
         Arc::new(FakeGenerador::valida()),
         borrado,
+    )
+    .await
+}
+
+/// Un entorno para Update: systemd, inventario y descargador
+/// inyectados, con variables extra para la identidad propia.
+pub async fn entorno_con_descarga(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<FakeInventario>,
+    descarga: Arc<FakeDescarga>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    montar_con_descarga(
+        systemd,
+        None,
+        extra,
+        Arc::new(FakeJournal::new()),
+        inventario,
+        Arc::new(FakeGenerador::valida()),
+        Arc::new(FakeBorrado::new()),
+        descarga,
+    )
+    .await
+}
+
+/// Un entorno en modo `oidc` para Update: la puerta de la
+/// reautenticación de la tarjeta propia en marcha.
+pub async fn entorno_oidc_con_descarga(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<FakeInventario>,
+    descarga: Arc<FakeDescarga>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    let mut vars: Vec<(&str, &str)> = extra.to_vec();
+    vars.extend([
+        ("PODPOT_OIDC_ISSUER_URL", EMISOR_CAIDO),
+        ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+        ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+        ("PODPOT_SECRET", SECRETO),
+        ("PODPOT_ALLOWED_USERS", SUB),
+    ]);
+    montar_con_descarga(
+        systemd,
+        None,
+        &vars,
+        Arc::new(FakeJournal::new()),
+        inventario,
+        Arc::new(FakeGenerador::valida()),
+        Arc::new(FakeBorrado::new()),
+        descarga,
     )
     .await
 }
@@ -468,6 +518,33 @@ async fn montar_con_borrado(
     generador: Arc<dyn ValidadorQuadlet>,
     borrado_podman: Arc<dyn BorradorPodman>,
 ) -> Entorno {
+    montar_con_descarga(
+        systemd,
+        panel,
+        extra,
+        registros,
+        inventario,
+        generador,
+        borrado_podman,
+        Arc::new(FakeDescarga::new()),
+    )
+    .await
+}
+
+/// Compone el entorno con el descargador inyectado: la puerta de
+/// Update, que programa fallos de pull y cambios de inventario al
+/// descargar y afirma la lista exacta de imágenes pedidas.
+#[allow(clippy::too_many_arguments)]
+async fn montar_con_descarga(
+    systemd: Arc<dyn SystemdClient>,
+    panel: Option<&std::path::Path>,
+    extra: &[(&str, &str)],
+    registros: Arc<FakeJournal>,
+    inventario: Arc<dyn FuenteInventario>,
+    generador: Arc<dyn ValidadorQuadlet>,
+    borrado_podman: Arc<dyn BorradorPodman>,
+    descarga_podman: Arc<dyn DescargadorPodman>,
+) -> Entorno {
     // El directorio de quadlets es temporal: la creación **escribe** en
     // él, así que no puede apuntar al del usuario que compila.
     let quadlets = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
@@ -491,6 +568,7 @@ async fn montar_con_borrado(
             Arc::new(HubDeRegistros::new(registros.clone())),
             inventario,
             borrado_podman,
+            descarga_podman,
             generador,
             avisos_modelo,
             apagado,

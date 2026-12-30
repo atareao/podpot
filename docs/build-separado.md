@@ -3,8 +3,8 @@
 Build construye las imágenes de los `.build` referenciados por
 una tarjeta, como en dockrs, y no reinicia ningún contenedor.
 La imagen nueva espera a su próximo reinicio: quien quiera
-aplicarla usa Update —cuando llegue, en el PR 5 de la fase 3—
-o Restart si ya sabe que cambió. La ficha de un `.build`
+aplicarla usa Update o Restart si ya sabe que cambió; ver
+[`update-manual.md`](update-manual.md). La ficha de un `.build`
 construye por la misma vía, con un solo elemento.
 
 ## Plan y confirmación
