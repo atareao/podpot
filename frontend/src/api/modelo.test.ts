@@ -4,11 +4,13 @@ import {
   accionDeTarjeta,
   cancelarTrabajo,
   ejecutarBuild,
+  ejecutarUpdate,
   obtenerModelo,
   obtenerTrabajo,
   planBuild,
+  planUpdate,
 } from './modelo'
-import type { PlanDeBuild } from '../types/modelo'
+import type { PlanDeBuild, PlanDeUpdate } from '../types/modelo'
 
 describe('cliente del modelo', () => {
   afterEach(() => {
@@ -126,6 +128,81 @@ describe('cliente del modelo', () => {
     await planBuild('entidad', 'app.build')
     expect(String(fetch.mock.calls[2]?.[0])).toBe(
       '/api/v1/model/entities/app.build/build/plan',
+    )
+  })
+  it('planUpdate y ejecutarUpdate hablan con tarjeta y ficha', async () => {
+    const plan: PlanDeUpdate = {
+      target_type: 'card',
+      target_id: 'label:atareao',
+      target_name: 'atareao',
+      services: [
+        {
+          service_id: 'web.container',
+          unit: 'web.service',
+          image: 'nginx',
+          source_kind: 'registry',
+          source_id: 'registry:docker.io/library/nginx:latest',
+          source_image: 'nginx',
+          running: true,
+          state: 'running',
+        },
+      ],
+      sources: [
+        {
+          id: 'registry:docker.io/library/nginx:latest',
+          kind: 'registry',
+          image: 'nginx',
+          shared: false,
+          shared_with: [],
+          affected_cards: [{ id: 'label:atareao', name: 'atareao' }],
+          affected_services: ['web.container'],
+        },
+      ],
+      warnings: [],
+      blockers: [],
+      executable: true,
+      requires_reauth: false,
+    }
+    const trabajo = trabajoDeAccion({
+      kind: 'update',
+      target_id: 'label:atareao',
+      state: 'queued',
+    })
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        text: async () => JSON.stringify({ data: plan }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        status: 202,
+        ok: true,
+        text: async () => JSON.stringify({ data: trabajo }),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        text: async () => JSON.stringify({ data: plan }),
+      } as unknown as Response)
+    vi.stubGlobal('fetch', fetch)
+
+    await expect(planUpdate('tarjeta', 'label:atareao')).resolves.toEqual(plan)
+    expect(String(fetch.mock.calls[0]?.[0])).toBe(
+      '/api/v1/model/cards/label%3Aatareao/update/plan',
+    )
+
+    await expect(
+      ejecutarUpdate('tarjeta', 'label:atareao', plan),
+    ).resolves.toEqual(trabajo)
+    expect(String(fetch.mock.calls[1]?.[0])).toBe(
+      '/api/v1/model/cards/label%3Aatareao/update',
+    )
+    expect(fetch.mock.calls[1]?.[1]).toMatchObject({ method: 'POST' })
+
+    await planUpdate('entidad', 'app.image')
+    expect(String(fetch.mock.calls[2]?.[0])).toBe(
+      '/api/v1/model/entities/app.image/update/plan',
     )
   })
 })

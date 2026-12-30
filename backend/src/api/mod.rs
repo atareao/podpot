@@ -20,6 +20,7 @@ pub mod modelo;
 pub mod quadlets;
 pub mod response;
 pub mod security;
+pub mod update;
 
 use std::path::Path;
 
@@ -152,6 +153,22 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/model/entities/{file}/build",
             post(build::ejecutar_build_entidad),
+        )
+        .route(
+            "/model/cards/{id}/update/plan",
+            post(update::plan_update_tarjeta),
+        )
+        .route(
+            "/model/cards/{id}/update",
+            post(update::ejecutar_update_tarjeta),
+        )
+        .route(
+            "/model/entities/{file}/update/plan",
+            post(update::plan_update_entidad),
+        )
+        .route(
+            "/model/entities/{file}/update",
+            post(update::ejecutar_update_entidad),
         )
         .route(
             "/model/entities/{file}/{action}",

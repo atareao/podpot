@@ -86,10 +86,21 @@ Lo que podpot es hoy:
   se aplica en el próximo reinicio, y una tarjeta sin `.build`
   enseña el botón desactivado con el motivo. La ficha del
   `.build` construye por la misma vía. Ver
-  [`docs/build-separado.md`](docs/build-separado.md).
+  [`docs/build-separado.md`](docs/build-separado.md). Update de
+  tarjeta descarga las imágenes de registro, los `.image`
+  referenciados y construye los `.build` referenciados
+  —deduplicados, con aviso de compartido y tarjetas
+  afectadas— y reinicia solo lo que corría y cambió de
+  digest; una tarjeta parada se queda parada, un pull fallido
+  nombra su servicio sin reiniciarlo a medias y la imagen
+  vieja queda en disco como huérfana para la limpieza. Un
+  servicio de registro con `AuthFile=` entra bloqueado con la
+  salida dicha, porque el pull por API no hereda esa
+  credencial. La ficha del `.image` descarga por la misma vía
+  sin reiniciar nada. Ver
+  [`docs/update-manual.md`](docs/update-manual.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase: Update
-de tarjeta (resto de la fase 3), gráficas de
+Lo que podpot **todavía no es**, cada cosa con su fase: gráficas de
 consumo, terminal y limpieza protegida por referencias —los
 externos no tienen salida hasta entonces— (fase 4), auto-update
 nativo gobernado y ajustes —`AutoUpdate=` se enseña, no se

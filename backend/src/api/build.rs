@@ -131,6 +131,11 @@ fn cuerpo(bytes: &[u8]) -> Result<ConfirmarBuild, AppError> {
 /// builds incompleta: construir a medias en silencio sería
 /// peor que bloquear diciendo qué servicio la rompe.
 fn bloqueo_de_servicio(servicio: &Servicio) -> Option<BloqueoDelPlan> {
+    bloqueo_de_servicio_para(servicio, "la lista de builds")
+}
+
+/// El mismo bloqueo, nombrando la lista que deja de ser fiable.
+pub(crate) fn bloqueo_de_servicio_para(servicio: &Servicio, lista: &str) -> Option<BloqueoDelPlan> {
     let marca = servicio
         .discrepancies
         .iter()
@@ -148,7 +153,7 @@ fn bloqueo_de_servicio(servicio: &Servicio) -> Option<BloqueoDelPlan> {
         None => BloqueoDelPlan {
             code: "invalid_file".to_owned(),
             message: format!(
-                "{} no parsea sin errores: la lista de builds no es fiable",
+                "{} no parsea sin errores: {lista} no es fiable",
                 servicio.id
             ),
             file_name: Some(servicio.id.clone()),

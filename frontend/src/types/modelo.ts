@@ -374,3 +374,56 @@ export interface PlanDeBuild {
   blockers: BloqueoDeDown[]
   executable: boolean
 }
+
+/** Un servicio dentro del plan de Update, con su vía y bloqueo. */
+export interface ServicioDelPlanDeUpdate {
+  service_id: string
+  unit: string
+  /** Imagen declarada en `Image=`, si la hay. */
+  image?: string
+  /** Vía: `registry`, `image`, `build` o `local`. */
+  source_kind: string
+  source_id: string
+  /** Imagen que la fuente produce o descarga, si se conoce. */
+  source_image?: string
+  running: boolean
+  state: string
+  /** Identificador de la imagen que usa su contenedor. */
+  current_image_id?: string
+  /** Identificador que resuelve su imagen declarada. */
+  resolved_image_id?: string
+  /** Bloqueo de este servicio: no detiene al resto. */
+  blocker?: BloqueoDeDown
+}
+
+/** Una fuente de Update deduplicada dentro del plan. */
+export interface FuenteDelPlanDeUpdate {
+  id: string
+  /** `registry`, `image`, `build` o `local`. */
+  kind: string
+  image?: string
+  unit?: string
+  shared: boolean
+  shared_with: string[]
+  affected_cards: TarjetaAfectadaPorBuild[]
+  affected_services: string[]
+  blocker?: BloqueoDeDown
+}
+
+/**
+ * El plan de un Update manual: servicios con su vía, fuentes
+ * deduplicadas con compartido y afectadas, avisos, bloqueos y
+ * si la propia en marcha pide reautenticación. Ejecutar
+ * devuelve las listas y el servidor bloquea si cambiaron.
+ */
+export interface PlanDeUpdate {
+  target_type: string
+  target_id: string
+  target_name: string
+  services: ServicioDelPlanDeUpdate[]
+  sources: FuenteDelPlanDeUpdate[]
+  warnings: string[]
+  blockers: BloqueoDeDown[]
+  executable: boolean
+  requires_reauth: boolean
+}

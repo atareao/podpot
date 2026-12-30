@@ -601,13 +601,12 @@ pub(crate) fn bloqueo_de_recurso(recurso: &Recurso) -> Option<(String, String)> 
 /// Las unidades de una tarjeta para su hub, con el criterio del
 /// flujo de logs: fuera la unidad cargada desde otra ruta.
 ///
-/// Entran los servicios y los `.build` que la tarjeta
-/// referencia: la salida del journal de una construcción se lee
-/// en el flujo de la tarjeta, y la membresía es una sola lista
-/// para suscripción y publicación, para que publicar nunca
-/// sustituya el hub que un visor abierto está leyendo. La
-/// descarga de un `.image` es de Update y ampliará la lista
-/// con el mismo gesto.
+/// Entran los servicios y los `.build` y `.image` que la
+/// tarjeta referencia: la salida del journal de una construcción
+/// o una descarga se lee en el flujo de la tarjeta, y la
+/// membresía es una sola lista para suscripción y publicación,
+/// para que publicar nunca sustituya el hub que un visor abierto
+/// está leyendo.
 pub(crate) fn unidades_de_tarjeta(
     foto: &InstantaneaModelo,
     tarjeta: &str,
@@ -627,7 +626,7 @@ pub(crate) fn unidades_de_tarjeta(
             .resource_ids
             .iter()
             .filter_map(|id| foto.resources.iter().find(|r| &r.id == id))
-            .filter(|recurso| recurso.kind == "build")
+            .filter(|recurso| recurso.kind == "build" || recurso.kind == "image")
             .filter(|recurso| recurso.systemd.origin_matches != Some(false))
         {
             unidades.push(crate::registros::UnidadDeTarjeta {

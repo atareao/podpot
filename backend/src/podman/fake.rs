@@ -6,31 +6,47 @@
 
 use async_trait::async_trait;
 
-use super::{FuenteInventario, Inventario, PodmanError};
+use super::{DescargadorPodman, FuenteInventario, Inventario, PodmanError};
 
 /// Una fuente de inventario que contesta lo que se le dio, o falla.
+///
+/// La foto puede sustituirse a mitad de prueba: es lo que permite
+/// medir que una descarga cambia el identificador resuelto entre el
+/// antes y el después de Update sin un Podman en pie.
 #[derive(Debug)]
 pub struct FakeInventario {
     /// La foto a entregar, o `None` para fingir la capa caída.
-    foto: Option<Inventario>,
+    foto: std::sync::Mutex<Option<Inventario>>,
 }
 
 impl FakeInventario {
     /// Un doble con el inventario vacío: Podman responde y no hay nada.
     pub fn new() -> Self {
         Self {
-            foto: Some(Inventario::default()),
+            foto: std::sync::Mutex::new(Some(Inventario::default())),
         }
     }
 
     /// Un doble con la foto que se le dé.
     pub fn con(foto: Inventario) -> Self {
-        Self { foto: Some(foto) }
+        Self {
+            foto: std::sync::Mutex::new(Some(foto)),
+        }
     }
 
     /// Un doble que finge el socket caído: la capa degradada.
     pub fn caido() -> Self {
-        Self { foto: None }
+        Self {
+            foto: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Sustituye la foto: el mundo cambió entre dos lecturas.
+    pub fn reemplazar(&self, foto: Inventario) {
+        *self
+            .foto
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner()) = Some(foto);
     }
 }
 
@@ -43,7 +59,11 @@ impl Default for FakeInventario {
 #[async_trait]
 impl FuenteInventario for FakeInventario {
     async fn inventario(&self) -> Result<Inventario, PodmanError> {
-        match &self.foto {
+        let foto = self
+            .foto
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner());
+        match &*foto {
             Some(foto) => Ok(foto.clone()),
             None => Err(PodmanError::Socket {
                 socket: "/run/podpot-de-prueba/podman.sock".to_owned(),
@@ -134,5 +154,99 @@ impl super::BorradorPodman for FakeBorrado {
             return Ok(super::ObjetoBorrado::YaAusente);
         }
         Ok(super::ObjetoBorrado::Borrado)
+    }
+}
+
+/// El doble del descargador: registra, puede fallar y puede cambiar
+/// el inventario al descargar.
+///
+/// Solo existe en pruebas. Lo registrado es la lista exacta de
+/// imágenes pedidas, en orden: es lo que permite medir que la
+/// fuente compartida se descarga una sola vez y que el servicio con
+/// `AuthFile=` no llega ni a pedirse. El efecto sobre el inventario
+/// finge que el registro trajo una imagen nueva.
+#[derive(Debug, Default)]
+pub struct FakeDescarga {
+    /// Imágenes pedidas, en orden.
+    pedidos: std::sync::Mutex<Vec<String>>,
+    /// Imágenes cuya descarga debe fallar como un pull rechazado.
+    fallos: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// Foto que el inventario pasa a enseñar tras descargar cada
+    /// imagen programada.
+    efectos: std::sync::Mutex<Vec<(String, std::sync::Arc<FakeInventario>, Inventario)>>,
+}
+
+impl FakeDescarga {
+    /// Un doble que descarga todo lo que se le pida.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Hace que descargar esta imagen falle como un pull rechazado.
+    pub fn fallar(&self, imagen: &str) {
+        self.fallos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .insert(imagen.to_owned());
+    }
+
+    /// Al descargar esta imagen, el inventario pasa a enseñar la
+    /// foto dada: el registro trajo una imagen nueva.
+    pub fn al_descargar(
+        &self,
+        imagen: &str,
+        inventario: std::sync::Arc<FakeInventario>,
+        foto: Inventario,
+    ) {
+        self.efectos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .push((imagen.to_owned(), inventario, foto));
+    }
+
+    /// Las imágenes pedidas hasta ahora, en orden.
+    pub fn pedidos(&self) -> Vec<String> {
+        self.pedidos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
+    }
+}
+
+#[async_trait]
+impl DescargadorPodman for FakeDescarga {
+    async fn descargar(
+        &self,
+        imagen: &str,
+        salida: tokio::sync::mpsc::Sender<String>,
+    ) -> Result<(), PodmanError> {
+        self.pedidos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .push(imagen.to_owned());
+
+        if self
+            .fallos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .contains(imagen)
+        {
+            return Err(PodmanError::Rechazado {
+                mensaje: format!("el registro rechazó descargar {imagen}"),
+            });
+        }
+        let efectos: Vec<_> = self
+            .efectos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .iter()
+            .filter(|(programada, _, _)| programada == imagen)
+            .map(|(_, inventario, foto)| (inventario.clone(), foto.clone()))
+            .collect();
+        for (inventario, foto) in efectos {
+            inventario.reemplazar(foto);
+        }
+        let _ = salida.send(format!("descargada {imagen}")).await;
+        Ok(())
     }
 }

@@ -4,6 +4,7 @@ import type {
   InstantaneaDelModelo,
   PlanDeBuild,
   PlanDeDown,
+  PlanDeUpdate,
   RespuestaDeAccion,
   TrabajoDeAccion,
 } from '../types/modelo'
@@ -130,5 +131,51 @@ export function ejecutarBuild(
   return peticion<TrabajoDeAccion>(rutaDeBuild(destino, id), {
     method: 'POST',
     cuerpo: { builds: plan.builds.map((build) => build.id) },
+  })
+}
+
+/** Desde dónde se pide Update: la tarjeta o la ficha del `.image`. */
+export type DestinoDeUpdate = 'tarjeta' | 'entidad'
+
+function rutaDeUpdate(destino: DestinoDeUpdate, id: string): string {
+  return destino === 'tarjeta'
+    ? `/model/cards/${encodeURIComponent(id)}/update`
+    : `/model/entities/${encodeURIComponent(id)}/update`
+}
+
+/**
+ * `POST /api/v1/model/cards/{id}/update/plan` o
+ * `POST /api/v1/model/entities/{file}/update/plan`: el plan de
+ * Update sin tocar nada, con vías, fuentes deduplicadas,
+ * compartidos y bloqueos por servicio. La propia en marcha
+ * pide reautenticación reciente ya en el plan.
+ */
+export function planUpdate(
+  destino: DestinoDeUpdate,
+  id: string,
+): Promise<PlanDeUpdate> {
+  return peticion<PlanDeUpdate>(`${rutaDeUpdate(destino, id)}/plan`, {
+    method: 'POST',
+    cuerpo: {},
+  })
+}
+
+/**
+ * Ejecuta las listas confirmadas del plan de Update como
+ * trabajo; si la membresía cambió desde el plan, el servidor
+ * bloquea sin descargar. Solo se reinicia lo que corría y
+ * cambió de digest; lo parado se queda parado.
+ */
+export function ejecutarUpdate(
+  destino: DestinoDeUpdate,
+  id: string,
+  plan: PlanDeUpdate,
+): Promise<TrabajoDeAccion> {
+  return peticion<TrabajoDeAccion>(rutaDeUpdate(destino, id), {
+    method: 'POST',
+    cuerpo: {
+      services: plan.services.map((servicio) => servicio.service_id),
+      sources: plan.sources.map((fuente) => fuente.id),
+    },
   })
 }
