@@ -143,6 +143,22 @@ class ObservadorFalso {
   }
 }
 
+/**
+ * La salida binaria tal como la entrega el navegador: un
+ * `ArrayBuffer` del realm de la página, que es el que el puente
+ * reconoce con `instanceof`. En este entorno `TextEncoder` y
+ * `ArrayBuffer` viven en realms distintos —Node frente a jsdom— y
+ * el buffer de `encode` no pasa ese `instanceof`: se copia a un
+ * buffer de este realm, como haría el navegador al entregar el
+ * mensaje, o el puente lo descarta en silencio y no se prueba nada.
+ */
+function salidaBinaria(texto: string): ArrayBuffer {
+  const bytes = new TextEncoder().encode(texto)
+  const buffer = new ArrayBuffer(bytes.byteLength)
+  new Uint8Array(buffer).set(bytes)
+  return buffer
+}
+
 beforeEach(() => {
   doble.instancias.length = 0
   doble.ajustes.length = 0
@@ -192,10 +208,11 @@ describe('diálogo de terminal', () => {
     ).toBeInTheDocument()
     expect(terminal.enfocada).toBe(true)
 
+    const salida = salidaBinaria('salida')
     act(() => {
-      socket.emitir('message', new TextEncoder().encode('salida').buffer)
+      socket.emitir('message', salida)
     })
-    expect(terminal.escrita).toEqual([new TextEncoder().encode('salida')])
+    expect(terminal.escrita).toEqual([new Uint8Array(salida)])
 
     act(() => {
       terminal.alTeclear?.('ls\n')
