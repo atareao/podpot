@@ -147,19 +147,24 @@ solo por esta página. Ver
 [`docs/limpieza-protegida.md`](docs/limpieza-protegida.md).
 
 Lo que podpot **todavía no es**, cada cosa con su fase:
-auto-update nativo gobernado y ajustes
+auto-update nativo gobernado, comprobación de actualizaciones,
+vuelta atrás y ajustes
 —`AutoUpdate=` se enseña, no se gobierna; la URL del webhook
 se muda a ajustes ahí— (fase 5), y el despliegue especificado
 completo con el HOME entero montado e interfaz bilingüe
 (fase 6). Las fases 0 (seguridad y publicación), 1 (el modelo
-nuevo), 2 (editor seguro y ciclo de vida por capas) y 3
-(acciones completas y logs de journald) están cerradas en
+nuevo), 2 (editor seguro y ciclo de vida por capas), 3
+(acciones completas y logs de journald) y 4 (consumo,
+terminal y limpieza protegida) están cerradas en
 `development`; ver `plans/PLAN-033-ARCHIVED.md`,
-`plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md` y la
+`plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
+`plans/PLAN-036-ARCHIVED.md` y la
 guía del editor [`docs/editor-seguro.md`](docs/editor-seguro.md).
 Nada de esto autoriza release: el ejemplo Quadlet aún tiene que
 probarse en una máquina real —generador montado y journal
-montado y leído de verdad incluidos—, la ligereza medirse allí
+montado y leído de verdad, consumo y terminal contra Podman
+real y limpieza sin tocar lo referenciado en casa incluidos—,
+la ligereza medirse allí en reposo y mirando
 y la release aprobarse expresamente.
 
 ¿Vienes de la agrupación por prefijo o de `groups.toml`? La guía de

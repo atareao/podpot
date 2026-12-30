@@ -147,21 +147,25 @@ only through this page. See
 (Spanish).
 
 What podpot is **not** yet, each with its phase:
-governed native auto-update and settings
-(`AutoUpdate=` is shown, not governed; the webhook URL moves to
-settings there) (phase 5), and the full
+governed native auto-update, update checking, rollback and
+settings (`AutoUpdate=` is shown, not governed; the webhook URL
+moves to settings there) (phase 5), and the full
 specified deployment with the whole HOME mounted plus bilingual
 interface (phase 6). Phases 0 (security and publishing), 1 (the
-new model), 2 (safe editor and layered lifecycle) and 3
-(complete actions and journald logs) are closed in
+new model), 2 (safe editor and layered lifecycle), 3
+(complete actions and journald logs) and 4 (usage, terminal
+and protected cleanup) are closed in
 `development`; see `plans/PLAN-033-ARCHIVED.md`,
-`plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md` and
+`plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
+`plans/PLAN-036-ARCHIVED.md` and
 the editor guide
 [`docs/editor-seguro.md`](docs/editor-seguro.md) (Spanish). None of
 this authorises a release: the example Quadlet still has to be
 proven on a real machine —mounted generator and mounted journal
-read for real included—, lightness
-measured there, and a release approved expressly.
+read for real, usage and terminal against real Podman, and
+cleanup without touching anything referenced at home
+included—, lightness measured there at rest and while
+watching, and a release approved expressly.
 
 Coming from prefix grouping or `groups.toml`? The migration guide is
 [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md) (Spanish): label

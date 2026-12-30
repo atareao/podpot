@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Comprobación de la línea base de publicación (fases 0, 1, 2 y 3).
+# Comprobación de la línea base de publicación (fases 0 a 4).
 #
 # Falla si el escaparate público vuelve a ser falso o inseguro: licencia
 # ausente o sin titular, manifiestos sin MIT, versiones desalineadas, ejemplo
@@ -13,7 +13,10 @@
 # plan de la fase 2 sin archivar) o acciones incompletas de vuelta
 # como estado (webhook vendido como no hecho, guía del webhook
 # ausente o sin enlazar, plan de la fase 3 sin archivar, vigilante
-# interno de jobs reaparecido).
+# interno de jobs reaparecido) o consumo, terminal o limpieza
+# vendidos como no hechos, guías de la fase 4 ausentes o sin
+# enlazar, plan de la fase 4 sin archivar o fase 5 vendida como
+# hecha.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -215,8 +218,56 @@ if grep -rq 'ProgresoDeTrabajos' backend/src; then
     fail "el vigilante interno de jobs ha reaparecido en backend/src"
 fi
 
+# Fase 4: consumo, terminal y limpieza protegida son el estado.
+# Frases concretas de estado, no la palabra suelta: la historia
+# puede nombrar la fase sin venderla como pendiente.
+if grep -qiE 'usage \(phase 4|terminal \(phase 4|cleanup \(phase 4' README.md; then
+    fail "README.md vende consumo, terminal o limpieza como no hechos"
+fi
+if grep -qiE 'consumo \(fase 4|terminal \(fase 4|limpieza \(fase 4' README.es.md; then
+    fail "README.es.md vende consumo, terminal o limpieza como no hechos"
+fi
+if grep -qE 'fase 4 en curso|hecho en local' AGENTS.md; then
+    fail "AGENTS.md vende la fase 4 como en curso o en local"
+fi
+if grep -qiE 'governed auto-update is in|settings page is in|rollback is in' README.md; then
+    fail "README.md vende la fase 5 como hecha"
+fi
+if grep -qiE 'auto-update gobernado ya está|ajustes ya están|vuelta atrás ya está' README.es.md; then
+    fail "README.es.md vende la fase 5 como hecha"
+fi
+for guia in consumo-colector terminal-backend limpieza-protegida; do
+    if [ ! -f "docs/${guia}.md" ]; then
+        fail "falta la guía de la fase 4 docs/${guia}.md"
+    else
+        grep -q "docs/${guia}\\.md" README.md \
+            || fail "README.md no enlaza la guía docs/${guia}.md"
+        grep -q "docs/${guia}\\.md" README.es.md \
+            || fail "README.es.md no enlaza la guía docs/${guia}.md"
+    fi
+done
+grep -q 'colector duerme' docs/consumo-colector.md \
+    || fail "la guía de consumo no dice que muestrea solo si se mira"
+grep -q 'terminal_no_shell' docs/terminal-backend.md \
+    || fail "la guía de terminal no dice qué pasa sin shell"
+grep -q 'estimado' docs/limpieza-protegida.md \
+    || fail "la guía de limpieza no dice que el espacio es estimado"
+if [ -e plans/PLAN-036.md ]; then
+    fail "plans/PLAN-036.md sigue sin archivar tras cerrar la fase 4"
+fi
+if [ ! -f plans/PLAN-036-ARCHIVED.md ]; then
+    fail "falta plans/PLAN-036-ARCHIVED.md con la fase 4 cerrada"
+else
+    grep -q 'plans/PLAN-036-ARCHIVED\.md' README.md \
+        || fail "README.md no enlaza el plan archivado de la fase 4"
+    grep -q 'plans/PLAN-036-ARCHIVED\.md' README.es.md \
+        || fail "README.es.md no enlaza el plan archivado de la fase 4"
+    grep -q 'Puerta de release' plans/PLAN-036-ARCHIVED.md \
+        || fail "el plan archivado de la fase 4 no anota la puerta de release"
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2 y acciones completas con webhook de la fase 3 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3 y consumo, terminal y limpieza protegida de la fase 4 como estado."

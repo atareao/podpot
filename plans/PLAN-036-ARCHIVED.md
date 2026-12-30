@@ -29,8 +29,8 @@ plan de fase 4 entregado a Lorenzo el 2026-12-30.
 | 2 | Consumo en el panel | `feature/usage-panel` | fusionado en el PR #105: suscripción de la pantalla que despierta y suelta el colector, cifras por tarjeta, servicio y externo, gráfica SVG propia de 2 minutos en tarjeta y ficha con huecos y resumen, parciales y ausencias enseñados y recuentos titulados como recuentos |
 | 3 | Terminal en backend | `feature/terminal-backend` | fusionado en el PR #106: puerto de exec con shell probada en orden fijo antes de abrir, WebSocket tras la cerradura con reautenticación antes de aceptar, protocolo binario/control con topes, una sesión por servicio y cuatro en total con reserva, muerte al cerrar con retirada forzada, cierre dicho si el contenedor se para a mitad y registro de apertura y rechazos sin tecleo |
 | 4 | Terminal en el panel | `feature/terminal-panel` | fusionado en el PR #107: botón por servicio en tarjeta y ficha con motivos escritos, xterm.js diferido en chunk propio con presupuesto guardado y medido en CI, diagnóstico legible de rechazos sin abrir sesión, redimensionado y cierre que mata la sesión |
-| 5 | Limpieza protegida | `feature/protected-cleanup` | hecho en local, sin subir: elegibilidad contra referencias con bloqueo entero ante foto incompleta, espacio estimado o desconocido bajo demanda sin recorrer volúmenes, caché sin etiqueta una a una sin prune, página diferida con lista exacta y selección por elemento, volúmenes con nombre escrito, reauth en plan y ejecución, trabajo sin tarjeta dueña con re-resolución y parcial sin forzar, registro sin contenido |
-| 6 | Cierre de la fase 4 | por fijar | pendiente: guías, estado hecho, guardas de publicación con prueba negativa y este plan archivado con la puerta abierta |
+| 5 | Limpieza protegida | `feature/protected-cleanup` | fusionado en el PR #109: elegibilidad contra referencias con bloqueo entero ante foto incompleta, espacio estimado o desconocido bajo demanda sin recorrer volúmenes, caché sin etiqueta una a una sin prune, página diferida con lista exacta y selección por elemento, volúmenes con nombre escrito, reauth en plan y ejecución, trabajo sin tarjeta dueña con re-resolución y parcial sin forzar, registro sin contenido |
+| 6 | Cierre de la fase 4 | `chore/phase4-closeout` | este PR: guías en estado hecho, README EN/ES y `AGENTS.md` con lo que falta nombrado por fase, guardas de publicación con prueba negativa y este plan archivado con la puerta abierta; sin subida de versión, sigue 0.3.1 |
 
 ## Decisiones que aplica la fase
 
@@ -101,3 +101,51 @@ plan de fase 4 entregado a Lorenzo el 2026-12-30.
   limpieza sin tocar lo referenciado en su casa y
   aprobación expresa antes de `main` o release. Cerrar la
   fase no cierra la puerta.
+
+## Comprobación al cerrar
+
+- [x] Consumo solo si se mira: colector dormido sin
+  suscriptores y canal SSE en el #104, cifras y gráfica
+  propia de 2 minutos en el #105, guía
+  `docs/consumo-colector.md`. Parado o fallido es ausencia
+  sin cero y el agregado parcial se dice con conteo.
+- [x] Terminal solo dentro del contenedor: backend tras
+  la cerradura con reauth, shell probada en orden fijo,
+  límites y registro sin tecleo en el #106; botón con
+  motivos y xterm.js diferido en el #107, guía
+  `docs/terminal-backend.md`. Propia bloqueada con motivo
+  y externos sin ruta ni botón.
+- [x] Limpieza protegida: elegibilidad contra referencias
+  con bloqueo entero ante la duda, lista exacta por
+  categoría, espacio estimado o desconocido, volúmenes
+  con nombre escrito y parcial sin forzar en el #109,
+  guía `docs/limpieza-protegida.md`. Sin botón genérico
+  ni prune; externos solo salen por esta página.
+- [x] Cerradura intacta sobre las superficies nuevas:
+  gate, Host, Origin, CSRF y reauth delicada también en
+  el WebSocket de terminal y en plan y ejecución de
+  limpieza, según los PR #106 y #109 y sus tests.
+- [x] Primera carga sin xterm.js ni librería de gráficas:
+  gráfica SVG propia en el #105 y chunk `vendor-terminal`
+  diferido con presupuesto guardado y cifra de CI en el
+  #107 —327,40 kB de JS, 81,08 kB en gzip—.
+- [x] README EN/ES y `AGENTS.md` en estado hecho en este
+  cierre, con fase 5 —gobierno del auto-update,
+  comprobación, vuelta atrás y Ajustes— y fase 6
+  —despliegue especificado completo y bilingüismo—
+  nombradas como lo que falta, y guardas de publicación
+  de la fase con prueba negativa.
+- [x] CI en verde en cada PR de la fase: #104, #105,
+  #106 y #107 a la primera o tras arreglo dicho, #109
+  tras el arreglo de lint; el CI de este cierre queda
+  para su pasada.
+- [ ] Puerta de release: **abierta, sin excepción**. No
+  `main`, no release, hasta probar el ejemplo en la
+  máquina de Lorenzo —`%h`/`%t`, generador montado contra
+  su Podman real, journal montado leído de verdad,
+  consumo y terminal contra su Podman real, limpieza sin
+  tocar lo referenciado en su casa—, medir ligereza en
+  reposo y mirando con el colector despierto, rellenar
+  `docs/ligereza.md` y su aprobación expresa. Sin subida
+  de versión en la fase: sigue 0.3.1 y la minor por las
+  rupturas va con la release aprobada.
