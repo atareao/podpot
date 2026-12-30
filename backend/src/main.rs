@@ -12,7 +12,7 @@ use tokio::sync::{broadcast, watch};
 
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
 use podpot::editor::generador::GeneradorQuadlet;
-use podpot::podman::cliente::{PodmanBorrado, PodmanDescarga, PodmanInventario};
+use podpot::podman::cliente::{PodmanBorrado, PodmanDescarga, PodmanInventario, PodmanMedicion};
 use podpot::registros::HubDeRegistros;
 use podpot::registros::journal::Journalctl;
 use podpot::state::{AppState, CAPACIDAD_DE_EVENTOS};
@@ -88,6 +88,10 @@ async fn main() -> ExitCode {
     // el inventario ni con el borrador: Update descarga por aquí,
     // sin heredar el AuthFile= del Quadlet.
     let descarga_podman = Arc::new(PodmanDescarga::new(config.podman_socket.clone()));
+    // El medidor de consumo comparte socket pero no puerto: el
+    // colector lo despierta solo si alguien mira el canal y
+    // duerme sin suscriptores, sin peticiones que nadie verá.
+    let medidor_podman = Arc::new(PodmanMedicion::new(config.podman_socket.clone()));
     // El generador que valida al guardar: la ruta declarada o la
     // búsqueda de rutas conocidas. Sin generador alcanzable no hay
     // rama de error de arranque —abrir y leer sigue funcionando—:
@@ -113,6 +117,7 @@ async fn main() -> ExitCode {
         inventario,
         borrado_podman,
         descarga_podman,
+        medidor_podman,
         generador,
         avisos_modelo,
         apagado,

@@ -1,4 +1,5 @@
-//! Los dobles de Podman: la foto del inventario y el borrador.
+//! Los dobles de Podman: inventario, borrador, descargador y
+//! medidor de consumo.
 //!
 //! Solo existe en pruebas. Permite construir el modelo entero —
 //! externos, discrepancias, capas caídas— sin un Podman en pie en la
@@ -6,7 +7,9 @@
 
 use async_trait::async_trait;
 
-use super::{DescargadorPodman, FuenteInventario, Inventario, PodmanError};
+use super::{
+    DescargadorPodman, FuenteInventario, Inventario, MedidorPodman, MuestraCruda, PodmanError,
+};
 
 /// Una fuente de inventario que contesta lo que se le dio, o falla.
 ///
@@ -248,5 +251,174 @@ impl DescargadorPodman for FakeDescarga {
         }
         let _ = salida.send(format!("descargada {imagen}")).await;
         Ok(())
+    }
+}
+
+/// El doble del medidor: muestras fabricadas por contenedor,
+/// fallos programados y concurrencia contada.
+///
+/// Solo existe en pruebas. Lo registrado es la lista exacta de
+/// contenedores pedidos, en orden: es lo que permite medir que
+/// sin suscriptores no sale ninguna petición y que lo parado no
+/// se mide. La puerta opcional retiene cada medición hasta que
+/// la prueba la abre, para afirmar el tope de concurrencia por
+/// condición y no por reloj.
+#[derive(Debug, Default)]
+pub struct FakeMedicion {
+    /// Muestras por contenedor: se entrega la primera y se
+    /// avanza hasta quedarse en la última, que se repite.
+    muestras: std::sync::Mutex<
+        std::collections::BTreeMap<String, std::collections::VecDeque<MuestraCruda>>,
+    >,
+    /// Contenedores cuya medición debe fallar.
+    fallos: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    /// Si todo falla, como el socket caído.
+    caido: std::sync::Mutex<bool>,
+    /// Contenedores pedidos hasta ahora, en orden.
+    pedidos: std::sync::Mutex<Vec<String>>,
+    /// Mediciones en curso ahora mismo.
+    en_curso: std::sync::Mutex<usize>,
+    /// El máximo de mediciones a la vez que se ha visto.
+    max_en_curso: std::sync::Mutex<usize>,
+    /// Puerta que retiene las mediciones hasta abrirla.
+    puerta: Option<std::sync::Arc<tokio::sync::Semaphore>>,
+}
+
+impl FakeMedicion {
+    /// Un doble sin muestras: medir lo no programado falla dicho.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Un doble que retiene cada medición hasta que la prueba
+    /// abra la puerta con [`FakeMedicion::abrir_puerta`].
+    pub fn con_puerta() -> Self {
+        Self {
+            puerta: Some(std::sync::Arc::new(tokio::sync::Semaphore::new(0))),
+            ..Self::default()
+        }
+    }
+
+    /// Abre la puerta para tantas mediciones como se diga.
+    pub fn abrir_puerta(&self, cuantas: usize) {
+        if let Some(puerta) = &self.puerta {
+            puerta.add_permits(cuantas);
+        }
+    }
+
+    /// Programa las muestras de un contenedor, en orden de ciclo.
+    pub fn poner(&self, contenedor: &str, muestras: Vec<MuestraCruda>) {
+        self.muestras
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .insert(contenedor.to_owned(), muestras.into());
+    }
+
+    /// Hace que medir este contenedor falle.
+    pub fn fallar(&self, contenedor: &str) {
+        self.fallos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .insert(contenedor.to_owned());
+    }
+
+    /// Hace que toda medición falle, como el socket caído.
+    pub fn caer(&self) {
+        *self
+            .caido
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner()) = true;
+    }
+
+    /// Los contenedores pedidos hasta ahora, en orden.
+    pub fn pedidos(&self) -> Vec<String> {
+        self.pedidos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
+    }
+
+    /// Cuántas mediciones hay en curso ahora mismo.
+    pub fn en_curso(&self) -> usize {
+        *self
+            .en_curso
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+    }
+
+    /// El máximo de mediciones a la vez que se ha visto.
+    pub fn max_en_curso(&self) -> usize {
+        *self
+            .max_en_curso
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+    }
+}
+
+#[async_trait]
+impl MedidorPodman for FakeMedicion {
+    async fn medir(&self, contenedor: &str) -> Result<MuestraCruda, PodmanError> {
+        self.pedidos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .push(contenedor.to_owned());
+        {
+            let mut en_curso = self
+                .en_curso
+                .lock()
+                .unwrap_or_else(|envenenado| envenenado.into_inner());
+            *en_curso += 1;
+            let mut maximo = self
+                .max_en_curso
+                .lock()
+                .unwrap_or_else(|envenenado| envenenado.into_inner());
+            *maximo = (*maximo).max(*en_curso);
+        }
+
+        let resultado = async {
+            if let Some(puerta) = &self.puerta {
+                // La puerta retiene sin reloj: la prueba abre
+                // cuando ha afirmado lo que quería afirmar.
+                let _permiso = puerta.acquire().await;
+            }
+            if *self
+                .caido
+                .lock()
+                .unwrap_or_else(|envenenado| envenenado.into_inner())
+                || self
+                    .fallos
+                    .lock()
+                    .unwrap_or_else(|envenenado| envenenado.into_inner())
+                    .contains(contenedor)
+            {
+                return Err(PodmanError::Socket {
+                    socket: "/run/podpot-de-prueba/podman.sock".to_owned(),
+                    causa: Box::new(std::io::Error::new(
+                        std::io::ErrorKind::ConnectionRefused,
+                        "el doble finge que no se puede medir",
+                    )),
+                });
+            }
+            let mut muestras = self
+                .muestras
+                .lock()
+                .unwrap_or_else(|envenenado| envenenado.into_inner());
+            match muestras.get_mut(contenedor) {
+                Some(cola) if cola.len() > 1 => Ok(cola.pop_front().expect("hay muestra")),
+                Some(cola) => cola.front().copied().ok_or_else(|| PodmanError::Rechazado {
+                    mensaje: format!("sin muestra fabricada para {contenedor}"),
+                }),
+                None => Err(PodmanError::Rechazado {
+                    mensaje: format!("sin muestra fabricada para {contenedor}"),
+                }),
+            }
+        }
+        .await;
+
+        *self
+            .en_curso
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner()) -= 1;
+        resultado
     }
 }

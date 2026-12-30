@@ -24,7 +24,7 @@ use serde::Deserialize;
 
 use super::{
     BorradorPodman, ClaseObjeto, ContenedorReal, DescargadorPodman, FuenteInventario, ImagenReal,
-    Inventario, ObjetoBorrado, PodmanError, RedReal, VolumenReal,
+    Inventario, MedidorPodman, MuestraCruda, ObjetoBorrado, PodmanError, RedReal, VolumenReal,
 };
 
 /// La versión de la API compat con la que se habla, la misma que usa
@@ -60,6 +60,20 @@ const PLAZO_DE_DESCARGA: Duration = Duration::from_secs(60 * 60);
 /// nuevo hasta este tope y el resto se consume en silencio: el
 /// desenlace se dice igual al terminar.
 const LINEAS_DE_PROGRESO: usize = 200;
+
+/// El plazo de una medición de consumo.
+///
+/// El ciclo del colector es de 2 segundos: un Podman que no
+/// contesta en este plazo es un contenedor sin muestra ese
+/// ciclo, no un colector colgado esperando.
+const PLAZO_DE_MEDICION: Duration = Duration::from_millis(1_500);
+
+/// El cuerpo máximo de una muestra de estadísticas.
+///
+/// Una muestra es un objeto corto; el límite es la valla contra
+/// una respuesta que creciera sin fin en el camino más
+/// frecuente del panel cuando se mira.
+const CUERPO_MAXIMO_DE_MEDICION: usize = 1024 * 1024;
 
 /// El nombre del cliente sobre el socket.
 type ClienteUnix = Client<UnixConnector, Full<Bytes>>;
@@ -407,6 +421,262 @@ impl PodmanDescarga {
                 self.plazo
             ),
         }
+    }
+}
+
+/// El medidor de consumo: cliente propio sobre el mismo socket.
+///
+/// Separado del inventario, del borrador y del descargador por
+/// contrato —medir no lista, no borra y no descarga— aunque
+/// comparta socket y versión de API. Una petición acotada por
+/// muestra, sin flujo continuo por contenedor: el ritmo lo pone
+/// el colector y solo si alguien mira.
+pub struct PodmanMedicion {
+    /// La ruta del socket de la API.
+    socket: PathBuf,
+    /// Cuánto se espera una muestra antes de darla por perdida.
+    plazo: Duration,
+    /// El cliente HTTP sobre el socket.
+    cliente: ClienteUnix,
+}
+
+impl fmt::Debug for PodmanMedicion {
+    fn fmt(&self, formateador: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formateador
+            .debug_struct("PodmanMedicion")
+            .field("socket", &self.socket)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PodmanMedicion {
+    /// Un medidor que habla con el socket indicado.
+    pub fn new(socket: PathBuf) -> Self {
+        Self::construir(socket, PLAZO_DE_MEDICION)
+    }
+
+    /// El constructor con el plazo explícito, para las pruebas.
+    #[cfg(test)]
+    fn con_plazo(socket: PathBuf, plazo: Duration) -> Self {
+        Self::construir(socket, plazo)
+    }
+
+    /// El constructor de verdad.
+    fn construir(socket: PathBuf, plazo: Duration) -> Self {
+        Self {
+            socket,
+            plazo,
+            cliente: Client::builder(TokioExecutor::new()).build(UnixConnector),
+        }
+    }
+
+    /// La ruta del socket con el que habla.
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// Un fallo de transporte, con el socket que se intentó.
+    fn fallo_de_socket(
+        &self,
+        causa: impl std::error::Error + Send + Sync + 'static,
+    ) -> PodmanError {
+        PodmanError::Socket {
+            socket: self.socket.display().to_string(),
+            causa: Box::new(causa),
+        }
+    }
+}
+
+/// Las estadísticas compat de un contenedor, recortadas a lo que
+/// el colector usa.
+///
+/// Todo con defecto: la forma exacta varía entre versiones y un
+/// campo ausente degrada ese contenedor, no el ciclo entero. La
+/// muestra previa viaja cuando la respuesta la trae; con
+/// `one-shot` puede venir a cero y entonces no es utilizable.
+#[derive(Debug, Default, Deserialize)]
+struct Estadisticas {
+    /// CPU actual.
+    #[serde(default)]
+    cpu_stats: CpuEstadisticas,
+    /// CPU de la muestra anterior, si la respuesta la trae.
+    #[serde(default)]
+    precpu_stats: CpuEstadisticas,
+    /// Memoria actual.
+    #[serde(default)]
+    memory_stats: MemoriaEstadisticas,
+}
+
+/// La parte de CPU de unas estadísticas compat.
+#[derive(Debug, Default, Deserialize)]
+struct CpuEstadisticas {
+    /// Uso acumulado del contenedor.
+    #[serde(default)]
+    cpu_usage: UsoCpu,
+    /// CPU total del sistema en nanosegundos.
+    #[serde(default)]
+    system_cpu_usage: Option<u64>,
+    /// Núcleos en línea; Podman puede contestar cero.
+    #[serde(default)]
+    online_cpus: Option<u32>,
+}
+
+/// El uso acumulado de CPU del contenedor.
+#[derive(Debug, Default, Deserialize)]
+struct UsoCpu {
+    /// Total en nanosegundos.
+    #[serde(default)]
+    total_usage: u64,
+    /// Uso por núcleo: su longitud es el respaldo de núcleos
+    /// cuando `online_cpus` viene a cero o no viene.
+    #[serde(default)]
+    percpu_usage: Option<Vec<u64>>,
+}
+
+/// La parte de memoria de unas estadísticas compat.
+#[derive(Debug, Default, Deserialize)]
+struct MemoriaEstadisticas {
+    /// Uso en bytes, caché incluida.
+    #[serde(default)]
+    usage: Option<u64>,
+    /// Límite en bytes.
+    #[serde(default)]
+    limit: Option<u64>,
+    /// Detalle de cgroups: de aquí sale la caché inactiva.
+    #[serde(default)]
+    stats: Option<BTreeMap<String, u64>>,
+}
+
+impl Estadisticas {
+    /// Traduce la respuesta a la muestra cruda del puerto.
+    fn a_muestra(self) -> MuestraCruda {
+        let nucleos = self
+            .cpu_stats
+            .online_cpus
+            .filter(|nucleos| *nucleos > 0)
+            .or_else(|| {
+                self.cpu_stats
+                    .cpu_usage
+                    .percpu_usage
+                    .as_ref()
+                    .map(|por_nucleo| por_nucleo.len() as u32)
+                    .filter(|nucleos| *nucleos > 0)
+            });
+        // La previa solo es utilizable si trae contadores de
+        // verdad: a cero es el relleno de la API, no una muestra.
+        let previa = (self.precpu_stats.cpu_usage.total_usage > 0)
+            .then_some(self.precpu_stats.cpu_usage.total_usage);
+        let sistema_previa = previa.and(self.precpu_stats.system_cpu_usage);
+        MuestraCruda {
+            cpu_total_ns: self.cpu_stats.cpu_usage.total_usage,
+            cpu_sistema_ns: self.cpu_stats.system_cpu_usage.filter(|total| *total > 0),
+            nucleos,
+            cpu_previa_ns: previa,
+            cpu_sistema_previa_ns: sistema_previa.filter(|total| *total > 0),
+            memoria_bytes: memoria_en_uso(&self.memory_stats),
+            memoria_limite_bytes: self.memory_stats.limit.filter(|limite| *limite > 0),
+        }
+    }
+}
+
+/// La memoria en uso sin la caché inactiva, cuando la respuesta
+/// la trae.
+///
+/// El uso crudo incluye caché de páginas que el contenedor no
+/// está usando de verdad; la herramienta de referencia resta la
+/// inactiva —`inactive_file` en cgroups v2,
+/// `total_inactive_file` o `cache` en v1—. Sin ese dato, o si
+/// restarlo diera negativo, el uso tal cual: no se inventa.
+fn memoria_en_uso(memoria: &MemoriaEstadisticas) -> Option<u64> {
+    let uso = memoria.usage?;
+    let inactiva = memoria.stats.as_ref().and_then(|detalle| {
+        detalle
+            .get("inactive_file")
+            .or_else(|| detalle.get("total_inactive_file"))
+            .or_else(|| detalle.get("cache"))
+            .copied()
+    });
+    match inactiva {
+        Some(inactiva) if inactiva < uso => Some(uso - inactiva),
+        _ => Some(uso),
+    }
+}
+
+#[async_trait]
+impl MedidorPodman for PodmanMedicion {
+    async fn medir(&self, contenedor: &str) -> Result<MuestraCruda, PodmanError> {
+        // Una sola muestra y desconexión: el flujo continuo por
+        // contenedor multiplicaría conexiones que nadie pidió y
+        // el ritmo ya lo pone el colector.
+        let ruta = format!(
+            "{VERSION}/containers/{}/stats?stream=false&one-shot=true",
+            segmento_escapado(contenedor)
+        );
+        let uri = Uri::new(&self.socket, &ruta);
+        let peticion = Request::get(uri)
+            .body(Full::new(Bytes::new()))
+            .map_err(|causa| self.fallo_de_socket(causa))?;
+
+        let respuesta = tokio::time::timeout(self.plazo, self.cliente.request(peticion))
+            .await
+            .map_err(|_| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "la API de Podman no contestó a `{ruta}` en {:?}",
+                        self.plazo
+                    ),
+                )),
+            })?
+            .map_err(|causa| self.fallo_de_socket(causa))?;
+
+        let estado = respuesta.status();
+        let mut cuerpo = respuesta.into_body();
+        let mut bytes = Vec::new();
+        loop {
+            let cuadro = tokio::time::timeout(self.plazo, cuerpo.frame())
+                .await
+                .map_err(|_| PodmanError::Socket {
+                    socket: self.socket.display().to_string(),
+                    causa: Box::new(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        format!("la API de Podman no terminó de contestar a `{ruta}`"),
+                    )),
+                })?;
+            let Some(cuadro) = cuadro else {
+                break;
+            };
+            let cuadro = cuadro.map_err(|causa| PodmanError::Respuesta {
+                causa: Box::new(causa),
+            })?;
+            if let Some(datos) = cuadro.data_ref() {
+                if bytes.len() + datos.len() > CUERPO_MAXIMO_DE_MEDICION {
+                    return Err(PodmanError::Respuesta {
+                        causa: Box::new(std::io::Error::other(
+                            "la muestra de estadísticas supera el cuerpo máximo aceptado",
+                        )),
+                    });
+                }
+                bytes.extend_from_slice(datos);
+            }
+        }
+
+        if !estado.is_success() {
+            // El contenedor pudo pararse entre la foto y la
+            // medición: es un fallo de este elemento con el motivo
+            // de Podman recortado, no un 500 del panel. Quien lo
+            // enseña lo traduce a motivo llano sin publicar esto.
+            return Err(PodmanError::Rechazado {
+                mensaje: mensaje_de_rechazo(estado, &bytes),
+            });
+        }
+
+        let estadisticas: Estadisticas =
+            serde_json::from_slice(&bytes).map_err(|causa| PodmanError::Respuesta {
+                causa: Box::new(causa),
+            })?;
+        Ok(estadisticas.a_muestra())
     }
 }
 
@@ -775,11 +1045,12 @@ mod tests {
     use tokio::net::UnixListener;
 
     use super::super::{
-        BorradorPodman, ClaseObjeto, DescargadorPodman, FuenteInventario, ObjetoBorrado,
-        PodmanError,
+        BorradorPodman, ClaseObjeto, DescargadorPodman, FuenteInventario, MedidorPodman,
+        ObjetoBorrado, PodmanError,
     };
     use super::{
-        PodmanBorrado, PodmanDescarga, PodmanInventario, partir_referencia, segmento_escapado,
+        PodmanBorrado, PodmanDescarga, PodmanInventario, PodmanMedicion, partir_referencia,
+        segmento_escapado,
     };
 
     /// Un Podman de mentira sobre socket efímero que contesta por ruta.
@@ -1070,6 +1341,64 @@ mod tests {
             "{error}"
         );
         assert!(!error.to_string().contains("borrar"), "{error}");
+    }
+
+    /// La muestra se pide acotada y se traduce a contadores
+    /// crudos: memoria sin caché inactiva, límite, núcleos por
+    /// respaldo y previa utilizable cuando la respuesta la trae.
+    #[tokio::test]
+    async fn la_muestra_se_pide_acotada_y_se_traduce() {
+        let cuerpo = r#"{"cpu_stats":{"cpu_usage":{"total_usage":3000000000,"percpu_usage":[1,2,3,4]},"system_cpu_usage":40000000000,"online_cpus":0},"precpu_stats":{"cpu_usage":{"total_usage":1000000000},"system_cpu_usage":20000000000},"memory_stats":{"usage":104857600,"limit":536870912,"stats":{"inactive_file":10485760}}}"#;
+        let (_dir, socket, pedida) = servidor_de_borrado("200 OK", cuerpo).await;
+        let medidor = PodmanMedicion::new(socket);
+
+        let muestra = medidor.medir("abc123").await.expect("la muestra se lee");
+
+        let linea = pedida.lock().expect("candado").clone();
+        assert!(
+            linea.starts_with("GET /v1.40/containers/abc123/stats?stream=false&one-shot=true "),
+            "{linea}"
+        );
+        assert_eq!(muestra.cpu_total_ns, 3_000_000_000);
+        assert_eq!(muestra.cpu_sistema_ns, Some(40_000_000_000));
+        assert_eq!(muestra.nucleos, Some(4));
+        assert_eq!(muestra.cpu_previa_ns, Some(1_000_000_000));
+        assert_eq!(muestra.cpu_sistema_previa_ns, Some(20_000_000_000));
+        assert_eq!(muestra.memoria_bytes, Some(94_371_840));
+        assert_eq!(muestra.memoria_limite_bytes, Some(536_870_912));
+    }
+
+    /// La previa a cero es relleno de la API, no una muestra: no
+    /// viaja como utilizable y la primera CPU quedará pendiente.
+    #[tokio::test]
+    async fn la_previa_a_cero_no_es_utilizable() {
+        let cuerpo = r#"{"cpu_stats":{"cpu_usage":{"total_usage":500},"system_cpu_usage":1000,"online_cpus":2},"precpu_stats":{"cpu_usage":{"total_usage":0},"system_cpu_usage":0},"memory_stats":{"usage":2048,"limit":0}}"#;
+        let (_dir, socket, _pedida) = servidor_de_borrado("200 OK", cuerpo).await;
+        let medidor = PodmanMedicion::con_plazo(socket, Duration::from_secs(2));
+
+        let muestra = medidor.medir("web").await.expect("la muestra se lee");
+
+        assert_eq!(muestra.cpu_previa_ns, None);
+        assert_eq!(muestra.cpu_sistema_previa_ns, None);
+        assert_eq!(muestra.nucleos, Some(2));
+        assert_eq!(muestra.memoria_bytes, Some(2048));
+        assert_eq!(muestra.memoria_limite_bytes, None);
+    }
+
+    /// Un contenedor que se paró entre la foto y la medición
+    /// falla como elemento, con el motivo de Podman recortado.
+    #[tokio::test]
+    async fn medir_un_contenedor_ausente_falla_dicho() {
+        let (_dir, socket, _pedida) =
+            servidor_de_borrado("404 Not Found", r#"{"message":"no such container"}"#).await;
+        let medidor = PodmanMedicion::new(socket);
+
+        let error = medidor.medir("web").await.expect_err("falla");
+
+        assert!(
+            matches!(error, PodmanError::Rechazado { ref mensaje } if mensaje.contains("no such container")),
+            "{error}"
+        );
     }
 
     /// Una respuesta que no es JSON degrada la capa, no la inventa.

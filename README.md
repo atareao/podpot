@@ -116,7 +116,10 @@ What podpot is today:
   calls nobody. See [`docs/webhook.md`](docs/webhook.md)
   (Spanish).
 
-What podpot is **not** yet, each with its phase: usage graphs,
+What podpot is **not** yet, each with its phase: usage graphs in
+the panel —the backend collector already samples only while
+someone watches, see
+[`docs/consumo-colector.md`](docs/consumo-colector.md) (Spanish)—
 terminal and reference-safe cleanup —externals have no exit until
 then— (phase 4), governed native auto-update and settings
 (`AutoUpdate=` is shown, not governed; the webhook URL moves to

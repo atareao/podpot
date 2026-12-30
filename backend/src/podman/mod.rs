@@ -7,8 +7,9 @@
 //! lectura, el borrado de objeto real vive en un puerto separado
 //! —[`BorradorPodman`]— y la descarga de imágenes de registro en
 //! otro —[`DescargadorPodman`]—, para no convertir la foto en un
-//! cliente que todo lo puede. Consumo, terminal y limpieza son
-//! fases posteriores y no nacen aquí.
+//! cliente que todo lo puede. El consumo vive en otro puerto
+//! —[`MedidorPodman`]— y terminal y limpieza son fases
+//! posteriores y no nacen aquí.
 //!
 //! La capa es degradable por contrato: si el socket no responde, el
 //! error viaja como dato para que el modelo se sirva con la capa
@@ -192,6 +193,50 @@ pub trait DescargadorPodman: Send + Sync + fmt::Debug {
         imagen: &str,
         salida: tokio::sync::mpsc::Sender<String>,
     ) -> Result<(), PodmanError>;
+}
+
+/// Una muestra cruda de consumo de un contenedor.
+///
+/// Contadores y no porcentaje: el porcentaje es delta entre
+/// muestras y quien guarda la anterior es el colector. La
+/// muestra previa que la respuesta puede traer viaja también,
+/// para que la primera cifra salga entera cuando la API la da
+/// utilizable; si no, la primera CPU queda pendiente y se dice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MuestraCruda {
+    /// CPU total del contenedor, en nanosegundos acumulados.
+    pub cpu_total_ns: u64,
+    /// CPU total del sistema, en nanosegundos, si la API la da.
+    pub cpu_sistema_ns: Option<u64>,
+    /// Núcleos en línea, si la API los da y no son cero.
+    pub nucleos: Option<u32>,
+    /// CPU total del contenedor en la muestra previa de la
+    /// respuesta, si vino utilizable.
+    pub cpu_previa_ns: Option<u64>,
+    /// CPU del sistema en la muestra previa de la respuesta.
+    pub cpu_sistema_previa_ns: Option<u64>,
+    /// Memoria en uso en bytes, sin caché inactiva cuando la
+    /// respuesta la trae.
+    pub memoria_bytes: Option<u64>,
+    /// Límite de memoria en bytes, si la API lo da y es mayor
+    /// que cero.
+    pub memoria_limite_bytes: Option<u64>,
+}
+
+/// El puerto de medición de consumo, separado del inventario,
+/// del borrador y del descargador.
+///
+/// Solo sabe pedir las estadísticas de un contenedor en marcha
+/// por la API compat, una petición acotada por muestra y sin
+/// flujo continuo: el ritmo, la ventana y el dormir cuando
+/// nadie mira viven en el colector, no aquí. El socket no se
+/// expone fuera de la máquina y el error no publica su ruta al
+/// cliente.
+#[async_trait]
+pub trait MedidorPodman: Send + Sync + fmt::Debug {
+    /// La muestra cruda del contenedor, o por qué no se pudo
+    /// medir ese contenedor en este ciclo.
+    async fn medir(&self, contenedor: &str) -> Result<MuestraCruda, PodmanError>;
 }
 
 /// El puerto del inventario: lo único que el modelo conoce de Podman.
