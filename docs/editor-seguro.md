@@ -194,7 +194,9 @@ parar— no se ejecuta nada y se dice qué y por qué.
   se retira a mano. Sin directorio de copias utilizable no se
   borra.
 - Down no es esto: el borrado usa el Stop como paso interno y no
-  retira redes. La limpieza de huérfanos es fase 4.
+  retira redes. La limpieza de huérfanos vive en su página
+  protegida por referencias, ver
+  [`limpieza-protegida.md`](limpieza-protegida.md).
 - Rutas: `POST /api/v1/editor/cards/{id}/delete/plan` y
   `POST /api/v1/editor/cards/{id}/delete` para la tarjeta;
   `POST /api/v1/editor/entities/{file}/delete/plan` y

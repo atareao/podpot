@@ -12,12 +12,12 @@ Quadlets, tarjetas por etiqueta `podpot.stack`, recursos sin dueña, tres
 verdades con discrepancias visibles, OIDC obligatorio fuera de loopback y
 despliegue como contenedor con su propio Quadlet.
 
-**Estado: fases 0, 1, 2 y 3 cerradas en `development` y fase 4
-en curso —PR 1, colector de consumo, fusionado en el #104,
-PR 2, consumo en el panel, fusionado en el #105, PR 3,
-terminal en backend, fusionado en el #106, PR 4, terminal
-en el panel, fusionado en el #107 y PR 5, limpieza
-protegida, hecho en local—; sin release.**
+**Estado: fases 0, 1, 2, 3 y 4 cerradas en `development`
+—la 4 con consumo en los #104 y #105, terminal en los
+#106 y #107, limpieza protegida en el #109 y este cierre—;
+sin release. Lo que falta, con su fase: gobierno del
+auto-update, comprobación, vuelta atrás y Ajustes fase 5;
+despliegue especificado completo y bilingüismo fase 6.**
 Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
 archivada en `plans/PLAN-032-ARCHIVED.md` y la fase 1 (modelo nuevo:
 descubrimiento, tres verdades, tarjetas y recursos, acciones adaptadas
@@ -29,13 +29,19 @@ retirada de la vía tipada) en `plans/PLAN-034-ARCHIVED.md` y la
 fase 3 (acciones completas y logs de journald: hub por tarjeta,
 trabajos de acción, Down, Build, Update, últimas acciones y
 webhook de fallida y recuperación, con el vigilante interno de
-jobs retirado) en `plans/PLAN-035-ARCHIVED.md`. La
-puerta de release sigue abierta: ejemplo Quadlet probado en la
-máquina de Lorenzo —incluido que `%h` y `%t` expanden, que el
-generador montado valida contra su Podman real y que el journal
-montado se lee de verdad con sus permisos—, ligereza medida
-allí y aprobación expresa antes de
-`main` o release. No presentes el objetivo como si ya existiera, ni el
+jobs retirado) en `plans/PLAN-035-ARCHIVED.md` y la
+fase 4 (consumo que solo muestrea si se mira, terminal solo
+dentro del contenedor y limpieza protegida por referencias)
+en `plans/PLAN-036-ARCHIVED.md`. La
+puerta de release sigue abierta, sin excepción: ejemplo
+Quadlet probado en la máquina de Lorenzo —incluido que `%h`
+y `%t` expanden, que el generador montado valida contra su
+Podman real, que el journal montado se lee de verdad con sus
+permisos, consumo y terminal contra su Podman real y
+limpieza sin tocar lo referenciado en su casa—, ligereza
+medida allí en reposo y mirando con el colector despierto,
+tabla de `docs/ligereza.md` rellenada y aprobación expresa
+antes de `main` o release. No presentes el objetivo como si ya existiera, ni el
 estado actual como si fuera el objetivo.
 
 ## Estado actual frente a objetivo
