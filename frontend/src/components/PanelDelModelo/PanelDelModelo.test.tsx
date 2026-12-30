@@ -17,7 +17,12 @@ import {
   planRenombrarTarjeta,
   renombrarTarjeta,
 } from '../../api/editor'
-import { ejecutarDownTarjeta, planDownTarjeta } from '../../api/modelo'
+import {
+  ejecutarBuild,
+  ejecutarDownTarjeta,
+  planBuild,
+  planDownTarjeta,
+} from '../../api/modelo'
 import { PanelDelModelo } from './PanelDelModelo'
 
 // Las copias previas de la ficha hablan con la API del editor.
@@ -45,6 +50,8 @@ vi.mock('../../api/editor', () => ({
 vi.mock('../../api/modelo', () => ({
   planDownTarjeta: vi.fn(),
   ejecutarDownTarjeta: vi.fn(),
+  planBuild: vi.fn(),
+  ejecutarBuild: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -163,6 +170,7 @@ function montar(
   const onEtiquetaTerminada = vi.fn()
   const onVerRegistrosTarjeta = vi.fn()
   const onDownTerminado = vi.fn()
+  const onBuildTerminado = vi.fn()
   // La ficha lista las copias previas con React Query: sin proveedor
   // la consulta no tiene cliente y la ficha no se puede abrir.
   const cliente = new QueryClient({
@@ -182,6 +190,7 @@ function montar(
             onVerRegistrosTarjeta={onVerRegistrosTarjeta}
             onBorradoTerminado={vi.fn()}
             onDownTerminado={onDownTerminado}
+            onBuildTerminado={onBuildTerminado}
             onEtiquetaTerminada={conEtiqueta ? onEtiquetaTerminada : undefined}
             onReautenticar={vi.fn()}
             enCurso={null}
@@ -191,7 +200,7 @@ function montar(
       </AppDeAntd>
     </QueryClientProvider>,
   )
-  return { onAccion, onAccionTarjeta, onEtiquetaTerminada, onVerRegistrosTarjeta, onDownTerminado, ...vista }
+  return { onAccion, onAccionTarjeta, onEtiquetaTerminada, onVerRegistrosTarjeta, onDownTerminado, onBuildTerminado, ...vista }
 }
 
 describe('panel del modelo', () => {
@@ -757,4 +766,156 @@ describe('panel del modelo', () => {
     expect(boton).toBeDisabled()
   })
 
+  it('sin .build referenciado, Build nace desactivado con el motivo', () => {
+    montar()
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    const boton = within(atareao).getByRole('button', {
+      name: 'Build de la tarjeta atareao: no disponible, no referencia ningún .build',
+    })
+    expect(boton).toBeDisabled()
+    expect(
+      within(atareao).getByText('Sin .build referenciado'),
+    ).toBeInTheDocument()
+  })
+
+  it('Build confirma con aviso de compartido y ejecuta el plan enseñado', async () => {
+    const usuario = userEvent.setup()
+    const plan = {
+      target_type: 'card',
+      target_id: 'label:atareao',
+      target_name: 'atareao',
+      builds: [
+        {
+          id: 'app.build',
+          unit: 'app-build.service',
+          image: 'localhost/app:latest',
+          shared: true,
+          shared_with: ['otra'],
+          affected_cards: [
+            { id: 'label:atareao', name: 'atareao' },
+            { id: 'label:otra', name: 'otra' },
+          ],
+          affected_services: ['web.container'],
+        },
+      ],
+      warnings: [],
+      blockers: [],
+      executable: true,
+    }
+    vi.mocked(planBuild).mockResolvedValue(plan)
+    const trabajo = {
+      id: 'job-10',
+      kind: 'build',
+      actor: 'sin-sesion',
+      target_type: 'card',
+      target_id: 'label:atareao',
+      card_ids: ['label:atareao', 'label:otra'],
+      state: 'running' as const,
+      elements: [],
+      output: [],
+      output_truncated: false,
+      created_at_ms: 1,
+    }
+    vi.mocked(ejecutarBuild).mockResolvedValue(trabajo)
+    const modelo = modeloDelPanel({
+      services: [
+        servicioDelModelo({
+          id: 'web.container',
+          card_id: 'label:atareao',
+          card_name: 'atareao',
+          image: 'app.build',
+          references: [
+            {
+              key: 'Image',
+              value: 'app.build',
+              kind: 'resource',
+              resolution: 'file',
+              target_id: 'app.build',
+              by_name: false,
+              editable: false,
+            },
+          ],
+        }),
+      ],
+      resources: [
+        recursoDelModelo({
+          id: 'app.build',
+          kind: 'build',
+          name: 'app',
+          shared: true,
+          shared_with: ['atareao', 'otra'],
+          used_by: [
+            {
+              service_id: 'web.container',
+              card_id: 'label:atareao',
+              card_name: 'atareao',
+            },
+          ],
+        }),
+      ],
+    })
+    const { onBuildTerminado } = montar(modelo)
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Build de la tarjeta atareao' }),
+    )
+
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText('Build de la tarjeta atareao'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByRole('list', { name: 'Builds que se construyen' }),
+    ).toHaveTextContent('app.build (app-build.service)')
+    expect(
+      within(dialogo).getByRole('list', { name: 'Builds que se construyen' }),
+    ).toHaveTextContent('compartido con otra')
+    expect(
+      within(dialogo).getByText(/Construir no reinicia ningún contenedor/),
+    ).toBeInTheDocument()
+    expect(planBuild).toHaveBeenCalledWith('tarjeta', 'label:atareao')
+    expect(ejecutarBuild).not.toHaveBeenCalled()
+
+    await usuario.click(
+      within(dialogo).getByRole('button', { name: 'Sí, construir' }),
+    )
+    expect(ejecutarBuild).toHaveBeenCalledWith('tarjeta', 'label:atareao', plan)
+    expect(onBuildTerminado).toHaveBeenCalledWith(trabajo, 'atareao')
+  })
+
+  it('la ficha del .build construye por la misma vía', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(planBuild).mockResolvedValue({
+      target_type: 'entity',
+      target_id: 'app.build',
+      target_name: 'app',
+      builds: [
+        {
+          id: 'app.build',
+          unit: 'app-build.service',
+          shared: false,
+          shared_with: [],
+          affected_cards: [{ id: 'label:atareao', name: 'atareao' }],
+          affected_services: ['web.container'],
+        },
+      ],
+      warnings: [],
+      blockers: [],
+      executable: true,
+    })
+    montar()
+
+    const recurso = screen.getByRole('listitem', { name: 'Recurso app.build' })
+    await usuario.click(
+      within(recurso).getByRole('button', { name: 'Construir app.build' }),
+    )
+
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText('Construir app.build'),
+    ).toBeInTheDocument()
+    expect(planBuild).toHaveBeenCalledWith('entidad', 'app.build')
+  })
 })

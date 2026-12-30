@@ -180,6 +180,14 @@ const CODE_DOWN_BLOCKED: &str = "down_blocked";
 /// confirmado: se confirma de nuevo o no se ejecuta.
 const CODE_DOWN_PLAN_CHANGED: &str = "down_plan_changed";
 
+/// El código de un Build bloqueado por su preflight entero, sin
+/// construir nada.
+const CODE_BUILD_BLOCKED: &str = "build_blocked";
+
+/// El código de un Build cuya membresía cambió desde el plan
+/// confirmado: se confirma de nuevo o no se ejecuta.
+const CODE_BUILD_PLAN_CHANGED: &str = "build_plan_changed";
+
 /// El código de un borrado parcial por capas; el detalle trae lo
 /// borrado, lo que queda y las copias previas.
 const CODE_PARTIAL_DELETE: &str = "partial_delete";
@@ -296,6 +304,14 @@ pub enum AppError {
     #[error("{0}")]
     DownPlanChanged(String),
 
+    /// El preflight de Build bloqueó la ejecución sin construir nada.
+    #[error("{0}")]
+    BuildBlocked(String),
+
+    /// La membresía cambió entre el plan de Build y su ejecución.
+    #[error("{0}")]
+    BuildPlanChanged(String),
+
     /// La capa de systemd falló. Cada variante suya tiene su propia traducción.
     #[error(transparent)]
     Systemd(#[from] SystemdError),
@@ -407,6 +423,10 @@ impl IntoResponse for AppError {
             }
             Self::DownBlocked(motivo) => (StatusCode::CONFLICT, CODE_DOWN_BLOCKED, motivo),
             Self::DownPlanChanged(motivo) => (StatusCode::CONFLICT, CODE_DOWN_PLAN_CHANGED, motivo),
+            Self::BuildBlocked(motivo) => (StatusCode::CONFLICT, CODE_BUILD_BLOCKED, motivo),
+            Self::BuildPlanChanged(motivo) => {
+                (StatusCode::CONFLICT, CODE_BUILD_PLAN_CHANGED, motivo)
+            }
             Self::Systemd(causa) => traducir_systemd(causa),
             Self::Quadlet(causa) => traducir_quadlet(causa),
             Self::Config(causa) => {

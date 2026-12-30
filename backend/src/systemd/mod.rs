@@ -6,6 +6,7 @@
 //! pruebas viven en los submódulos.
 
 use std::fmt;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Serialize, Serializer};
@@ -664,6 +665,24 @@ pub trait SystemdClient: Send + Sync + fmt::Debug {
     /// el job terminó, no que se haya pedido.
     async fn action(&self, unit: &UnitName, action: UnitAction)
     -> Result<UnitStatus, SystemdError>;
+
+    /// Como [`Self::action`], con el plazo de espera del job
+    /// explícito.
+    ///
+    /// Construir una imagen puede tardar mucho más que arrancar
+    /// un contenedor: quien acciona una unidad `.build` pide su
+    /// plazo largo en vez de heredar el ordinario y dar por
+    /// fallida una construcción que sigue viva en systemd. La
+    /// implementación por defecto ignora el plazo y delega en
+    /// [`Self::action`]; el cliente D-Bus lo respeta.
+    async fn action_con_espera(
+        &self,
+        unit: &UnitName,
+        action: UnitAction,
+        _espera: Duration,
+    ) -> Result<UnitStatus, SystemdError> {
+        self.action(unit, action).await
+    }
 
     /// Pide al gestor una recarga de su configuración (`daemon-reload`).
     ///

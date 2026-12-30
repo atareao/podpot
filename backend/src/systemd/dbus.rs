@@ -513,6 +513,15 @@ impl SystemdClient for DbusSystemdClient {
         unit: &UnitName,
         action: UnitAction,
     ) -> Result<UnitStatus, SystemdError> {
+        self.action_con_espera(unit, action, ESPERA_DEL_JOB).await
+    }
+
+    async fn action_con_espera(
+        &self,
+        unit: &UnitName,
+        action: UnitAction,
+        espera: Duration,
+    ) -> Result<UnitStatus, SystemdError> {
         // Solo Quadlets reconocidas: se lee el estado —que trae el
         // `UnitFileState` y el fichero de origen— y, si la unidad no salió
         // de una Quadlet, se contesta como no encontrada **sin** llamar a
@@ -536,7 +545,7 @@ impl SystemdClient for DbusSystemdClient {
             .await
             .map_err(|error| traducir(unit, error))?;
 
-        let resultado = esperar_al_job(&mut senales, &job, unit).await?;
+        let resultado = esperar_al_job(&mut senales, &job, unit, espera).await?;
 
         // El job terminó, pero «terminar» no es «salir bien»: `done` es el único
         // resultado que significa que la unidad llegó al estado pedido.
@@ -1118,6 +1127,7 @@ async fn esperar_al_job(
     senales: &mut SignalStream<'_>,
     job: &OwnedObjectPath,
     unit: &UnitName,
+    espera_maxima: Duration,
 ) -> Result<String, SystemdError> {
     let espera = async {
         while let Some(mensaje) = senales.next().await {
@@ -1138,7 +1148,7 @@ async fn esperar_al_job(
         })
     };
 
-    match tokio::time::timeout(ESPERA_DEL_JOB, espera).await {
+    match tokio::time::timeout(espera_maxima, espera).await {
         Ok(resultado) => resultado,
         Err(_) => Err(SystemdError::TimedOut {
             unit: unit.as_str().to_owned(),

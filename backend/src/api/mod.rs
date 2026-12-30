@@ -10,6 +10,7 @@
 
 pub mod auth;
 pub mod borrado;
+pub mod build;
 pub mod down;
 pub mod editor;
 pub mod health;
@@ -135,7 +136,23 @@ pub fn router(state: AppState) -> Router {
         .route("/jobs/{id}/cancel", post(jobs::cancelar))
         .route("/model/cards/{id}/down/plan", post(down::plan_down))
         .route("/model/cards/{id}/down", post(down::ejecutar_down))
+        .route(
+            "/model/cards/{id}/build/plan",
+            post(build::plan_build_tarjeta),
+        )
+        .route(
+            "/model/cards/{id}/build",
+            post(build::ejecutar_build_tarjeta),
+        )
         .route("/model/cards/{id}/{action}", post(modelo::accionar_tarjeta))
+        .route(
+            "/model/entities/{file}/build/plan",
+            post(build::plan_build_entidad),
+        )
+        .route(
+            "/model/entities/{file}/build",
+            post(build::ejecutar_build_entidad),
+        )
         .route(
             "/model/entities/{file}/{action}",
             post(modelo::accionar_entidad),
