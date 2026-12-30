@@ -93,6 +93,12 @@ Environment=PODPOT_BACKUP_DIR=%h/.local/state/podpot/backups
 # lee de otro sitio.
 # Environment=PODPOT_JOURNALCTL=/usr/bin/journalctl
 # Environment=PODPOT_JOURNAL_DIRS=/run/log/journal:/var/log/journal
+# Webhook de fallida y recuperación: descomenta con tu URL para
+# recibir un POST JSON cuando un servicio gobernado pase a
+# fallida o se recupere. Sin declarar, podpot no llama a nadie.
+# Cuando existan Ajustes (fase 5) se mudará allí. Ver
+# docs/webhook.md.
+# Environment=PODPOT_WEBHOOK_URL=https://avisos.example.test/podpot
 
 # OIDC genérico completo. Sustituye los valores de ejemplo por los de tu
 # proveedor (PocketID o cualquier otro) y registra en él el redirect

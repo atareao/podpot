@@ -20,6 +20,7 @@ use crate::podman::{BorradorPodman, DescargadorPodman, FuenteInventario};
 use crate::registros::HubDeRegistros;
 use crate::systemd::SystemdClient;
 use crate::trabajos::RegistroTrabajos;
+use crate::webhook::{AvisadorWebhook, WebhookHttp};
 
 /// Cuántos avisos caben en el canal del modelo antes de perder el más viejo.
 ///
@@ -95,6 +96,13 @@ pub struct AppState {
     /// mano sabe que hay autenticación sin consultar la configuración. Lo deriva
     /// [`AppState::new`] de la configuración ya resuelta.
     pub auth: Option<AuthState>,
+    /// El avisador del webhook de fallida y recuperación.
+    ///
+    /// Es `Some` **sólo** con URL configurada, como la
+    /// autenticación se deriva de la configuración en
+    /// [`AppState::new`]: sin URL no hay avisador que
+    /// llamar y el fan-out ni compara instantáneas.
+    pub webhook: Option<Arc<dyn AvisadorWebhook>>,
 }
 
 impl AppState {
@@ -129,6 +137,10 @@ impl AppState {
         apagado: watch::Receiver<bool>,
     ) -> Self {
         let auth = AuthState::from_config(&config);
+        let webhook = config
+            .webhook_url
+            .clone()
+            .map(|url| Arc::new(WebhookHttp::new(url)) as Arc<dyn AvisadorWebhook>);
 
         Self {
             config: Arc::new(config),
@@ -142,6 +154,7 @@ impl AppState {
             avisos_modelo,
             apagado,
             auth,
+            webhook,
         }
     }
 

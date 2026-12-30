@@ -108,21 +108,30 @@ What podpot is today:
   it shows only since startup and says so with the missing
   mount. See
   [`docs/ultimas-acciones.md`](docs/ultimas-acciones.md)
+  (Spanish). An optional generic webhook
+  (`PODPOT_WEBHOOK_URL`) posts JSON when a governed service
+  fails and when it recovers —once per transition, never for
+  the initial state or routine restarts, with one retry at
+  most and the outcome in last actions—; without a URL podpot
+  calls nobody. See [`docs/webhook.md`](docs/webhook.md)
   (Spanish).
 
-What podpot is **not** yet, each with its phase: the failure
-webhook (phase 3, last PR), usage graphs,
+What podpot is **not** yet, each with its phase: usage graphs,
 terminal and reference-safe cleanup —externals have no exit until
 then— (phase 4), governed native auto-update and settings
-(`AutoUpdate=` is shown, not governed) (phase 5), and the full
+(`AutoUpdate=` is shown, not governed; the webhook URL moves to
+settings there) (phase 5), and the full
 specified deployment with the whole HOME mounted plus bilingual
 interface (phase 6). Phases 0 (security and publishing), 1 (the
-new model) and 2 (safe editor and layered lifecycle) are closed in
+new model), 2 (safe editor and layered lifecycle) and 3
+(complete actions and journald logs) are closed in
 `development`; see `plans/PLAN-033-ARCHIVED.md`,
-`plans/PLAN-034-ARCHIVED.md` and the editor guide
+`plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md` and
+the editor guide
 [`docs/editor-seguro.md`](docs/editor-seguro.md) (Spanish). None of
 this authorises a release: the example Quadlet still has to be
-proven on a real machine —mounted generator included—, lightness
+proven on a real machine —mounted generator and mounted journal
+read for real included—, lightness
 measured there, and a release approved expressly.
 
 Coming from prefix grouping or `groups.toml`? The migration guide is

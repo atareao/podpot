@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Comprobación de la línea base de publicación (fases 0, 1 y 2).
+# Comprobación de la línea base de publicación (fases 0, 1, 2 y 3).
 #
 # Falla si el escaparate público vuelve a ser falso o inseguro: licencia
 # ausente o sin titular, manifiestos sin MIT, versiones desalineadas, ejemplo
@@ -10,7 +10,10 @@
 # etiquetas ausente o sin enlazar, módulos retirados reaparecidos) o
 # editor inseguro de vuelta como vigente (formulario provisional o
 # guarda canónica prometidos, guía del editor ausente o sin enlazar,
-# plan de la fase 2 sin archivar).
+# plan de la fase 2 sin archivar) o acciones incompletas de vuelta
+# como estado (webhook vendido como no hecho, guía del webhook
+# ausente o sin enlazar, plan de la fase 3 sin archivar, vigilante
+# interno de jobs reaparecido).
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -173,8 +176,47 @@ else
         || fail "README.es.md no enlaza el plan archivado de la fase 2"
 fi
 
+# Fase 3: las acciones completas y el webhook son el estado. Frases
+# concretas de estado, no la palabra suelta: la historia puede nombrar
+# lo retirado sin prometerlo.
+if grep -qiE 'failure webhook \(phase 3' README.md; then
+    fail "README.md vende el webhook como no hecho"
+fi
+if grep -qiE 'webhook de fallos \(fase 3' README.es.md; then
+    fail "README.es.md vende el webhook como no hecho"
+fi
+if grep -q 'webhook en PR 7' AGENTS.md; then
+    fail "AGENTS.md vende el webhook como pendiente del PR 7"
+fi
+if [ ! -f docs/webhook.md ]; then
+    fail "falta la guía del webhook"
+else
+    grep -q 'docs/webhook\.md' README.md \
+        || fail "README.md no enlaza la guía del webhook"
+    grep -q 'docs/webhook\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía del webhook"
+    grep -q 'PODPOT_WEBHOOK_URL' docs/webhook.md \
+        || fail "la guía del webhook no nombra su variable"
+fi
+grep -q 'PODPOT_WEBHOOK_URL' examples/podpot.container \
+    || fail "el ejemplo Quadlet no nombra el webhook comentado"
+if [ -e plans/PLAN-035.md ]; then
+    fail "plans/PLAN-035.md sigue sin archivar tras cerrar la fase 3"
+fi
+if [ ! -f plans/PLAN-035-ARCHIVED.md ]; then
+    fail "falta plans/PLAN-035-ARCHIVED.md con la fase 3 cerrada"
+else
+    grep -q 'plans/PLAN-035-ARCHIVED\.md' README.md \
+        || fail "README.md no enlaza el plan archivado de la fase 3"
+    grep -q 'plans/PLAN-035-ARCHIVED\.md' README.es.md \
+        || fail "README.es.md no enlaza el plan archivado de la fase 3"
+fi
+if grep -rq 'ProgresoDeTrabajos' backend/src; then
+    fail "el vigilante interno de jobs ha reaparecido en backend/src"
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1 y editor seguro de la fase 2 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2 y acciones completas con webhook de la fase 3 como estado."

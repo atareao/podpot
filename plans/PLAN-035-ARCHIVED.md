@@ -26,8 +26,8 @@ fase 3 entregado a Lorenzo el 2026-12-29.
 | 3 | Down con lista exacta | `feature/down-exact-plan` | hecho y fusionado en el PR #99: plan y confirmación en dos llamadas con listas que vuelven y bloqueo si la membresía cambió, reautenticación siempre también en el plan, ejecución como trabajo en orden fijo —parar con resultado por servicio y retirar solo la red no compartida sin forzado—, redes compartidas, externas y de sistema respetadas con motivo, parcial por capas y propia protegida con motivo en el botón |
 | 4 | Build separado | `feature/build-separado` | hecho y fusionado en el PR #100: plan ligero confirmado en dos llamadas, `.build` referenciados deduplicados con aviso de compartido y tarjetas afectadas, ejecución como trabajo reiniciando cada unidad con plazo largo y fallo que no detiene los demás, ningún contenedor reiniciado, botón desactivado con motivo sin `.build`, ficha del `.build` por la misma vía y unidad del build en el hub de logs |
 | 5 | Update manual por tarjeta | `feature/update-manual` | hecho y fusionado en el PR #101: plan exacto confirmado en dos llamadas, pull de registro por API con `AuthFile=` bloqueado por servicio, `.image` y `.build` deduplicados por D-Bus con plazo largo, digest como identificador resuelto antes y después, reinicio solo de lo que corría y cambió, parada que se queda parada, no comprobable dicho, propia en marcha con aviso de corte y reauth, ficha del `.image` que descarga sin reiniciar y hub ampliado a `.image` |
-| 6 | Últimas acciones | `feature/ultimas-acciones` | hecho en local, sin subir: registro con marca y payload estructurado en el journal propio —incluidos inicio/cierre de sesión y denegaciones por lista, nunca contenido ni secretos—, ventana en memoria de 100, lectura de la cola del journal propio con escaneo acotado y fusión sin duplicar, y vista en el panel con fuente y degradado dichos |
-| 7 | Webhook y cierre de la fase 3 | por crear | pendiente: transiciones a fallida y recuperación, documentación en estado hecho y este plan archivado |
+| 6 | Últimas acciones | `feature/ultimas-acciones` | hecho y fusionado en el PR #102: registro con marca y payload estructurado en el journal propio —incluidos inicio/cierre de sesión y denegaciones por lista, nunca contenido ni secretos—, ventana en memoria de 100, lectura de la cola del journal propio con escaneo acotado y fusión sin duplicar, y vista en el panel con fuente y degradado dichos |
+| 7 | Webhook y cierre de la fase 3 | `feature/webhook-cierre-fase3` | hecho en local, sin subir: webhook genérico opcional por `PODPOT_WEBHOOK_URL` —sin URL cero llamadas y sin comparar, foto inicial sembrada sin avisar, una vez por transición a fallida y de recuperación en servicios gobernados, estado desconocido que no fabrica transiciones, payload de claves exactas, plazo y un reintento con desenlace en últimas acciones—, vigilante interno de jobs retirado entero, documentación en estado hecho y este plan archivado |
 
 ## Decisiones que aplica la fase
 
@@ -64,6 +64,10 @@ fase 3 entregado a Lorenzo el 2026-12-29.
 
 ## Criterios de salida de la fase
 
+Comprobados al cerrar, PR a PR contra `development` con CI en
+verde en cada fusión —el PR 7, en local con la verificación
+de la casa y CI pendiente de su subida—:
+
 - Logs de tarjeta desde journald mezclados con acciones,
   con cola, vivo, reanudación sin duplicar, filtro,
   búsqueda, descarga, anillo acotado y lectores que
@@ -79,7 +83,14 @@ fase 3 entregado a Lorenzo el 2026-12-29.
   URL cero llamadas.
 - README y `AGENTS.md` en estado hecho con limitaciones y
   fases nombradas; CI en verde en cada PR.
-- Puerta de release abierta al cerrar: ejemplo probado en la
-  máquina de Lorenzo con el journal montado y leído de
-  verdad, ligereza medida, notas con la ruptura y
-  aprobación expresa antes de `main` o release.
+- Puerta de release abierta al cerrar —y sigue abierta—:
+  ejemplo probado en la máquina de Lorenzo con el generador
+  montado contra su Podman real y el journal montado y leído
+  de verdad con sus permisos, expansión de `%h`/`%t`
+  comprobada, ligereza medida allí y tabla de
+  `docs/ligereza.md` rellenada, notas con la ruptura de la
+  API de accionar —`202` con trabajo— y aprobación expresa
+  antes de `main` o release. La fase rompe esa API y pedirá
+  subida de minor al publicar mientras la mayor sea 0; la
+  versión sigue 0.3.1 hasta la release que Lorenzo apruebe.
+  El cierre de esta fase no cierra la puerta.

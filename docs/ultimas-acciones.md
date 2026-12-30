@@ -1,7 +1,9 @@
 # Últimas acciones
 
-Estado: hecho en el PR 6 de la fase 3. El webhook de fallos es
-el PR 7 y todavía no existe.
+Estado: hecho en el PR 6 de la fase 3. El desenlace de cada
+aviso del webhook de fallida y recuperación —PR 7— también
+queda registrado aquí, con actor `podpot` y acción `webhook`;
+ver `docs/webhook.md`.
 
 Cada acción de podpot queda registrada en el journal de su
 propia unidad, y el panel enseña las últimas 100 en su zona de
