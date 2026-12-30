@@ -18,8 +18,8 @@ use tower::ServiceExt;
 use crate::config::Config;
 use crate::editor::generador::ValidadorQuadlet;
 use crate::editor::generador::fake::FakeGenerador;
-use crate::podman::fake::{FakeBorrado, FakeDescarga, FakeInventario};
-use crate::podman::{BorradorPodman, DescargadorPodman, FuenteInventario};
+use crate::podman::fake::{FakeBorrado, FakeDescarga, FakeInventario, FakeMedicion};
+use crate::podman::{BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman};
 use crate::registros::HubDeRegistros;
 use crate::registros::fake::FakeJournal;
 use crate::secret::SecretString;
@@ -274,6 +274,29 @@ pub async fn entorno_oidc_con_descarga(
         Arc::new(FakeGenerador::valida()),
         Arc::new(FakeBorrado::new()),
         descarga,
+    )
+    .await
+}
+
+/// Un entorno para el consumo: systemd, inventario y medidor
+/// inyectados, con variables extra. Es la puerta del canal de
+/// consumo: el doble cuenta los pedidos y programa las muestras.
+pub async fn entorno_con_consumo(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<dyn FuenteInventario>,
+    medidor: Arc<FakeMedicion>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    montar_con_medicion(
+        systemd,
+        None,
+        extra,
+        Arc::new(FakeJournal::new()),
+        inventario,
+        Arc::new(FakeGenerador::valida()),
+        Arc::new(FakeBorrado::new()),
+        Arc::new(FakeDescarga::new()),
+        medidor,
     )
     .await
 }
@@ -564,6 +587,34 @@ async fn montar_con_descarga(
     borrado_podman: Arc<dyn BorradorPodman>,
     descarga_podman: Arc<dyn DescargadorPodman>,
 ) -> Entorno {
+    montar_con_medicion(
+        systemd,
+        panel,
+        extra,
+        registros,
+        inventario,
+        generador,
+        borrado_podman,
+        descarga_podman,
+        Arc::new(FakeMedicion::new()),
+    )
+    .await
+}
+
+/// Compone el entorno con el medidor de consumo inyectado: la
+/// puerta del colector, que programa muestras y cuenta pedidos.
+#[allow(clippy::too_many_arguments)]
+async fn montar_con_medicion(
+    systemd: Arc<dyn SystemdClient>,
+    panel: Option<&std::path::Path>,
+    extra: &[(&str, &str)],
+    registros: Arc<FakeJournal>,
+    inventario: Arc<dyn FuenteInventario>,
+    generador: Arc<dyn ValidadorQuadlet>,
+    borrado_podman: Arc<dyn BorradorPodman>,
+    descarga_podman: Arc<dyn DescargadorPodman>,
+    medidor_podman: Arc<dyn MedidorPodman>,
+) -> Entorno {
     // El directorio de quadlets es temporal: la creación **escribe** en
     // él, así que no puede apuntar al del usuario que compila.
     let quadlets = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
@@ -588,6 +639,7 @@ async fn montar_con_descarga(
             inventario,
             borrado_podman,
             descarga_podman,
+            medidor_podman,
             generador,
             avisos_modelo,
             apagado,

@@ -15,8 +15,9 @@ use tokio::sync::{broadcast, watch};
 
 use crate::auth::AuthState;
 use crate::config::Config;
+use crate::consumo::{ColectorConsumo, ObjetivosDelModelo};
 use crate::editor::generador::ValidadorQuadlet;
-use crate::podman::{BorradorPodman, DescargadorPodman, FuenteInventario};
+use crate::podman::{BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman};
 use crate::registros::HubDeRegistros;
 use crate::systemd::SystemdClient;
 use crate::trabajos::RegistroTrabajos;
@@ -96,6 +97,13 @@ pub struct AppState {
     /// mano sabe que hay autenticación sin consultar la configuración. Lo deriva
     /// [`AppState::new`] de la configuración ya resuelta.
     pub auth: Option<AuthState>,
+    /// El colector de consumo que duerme si nadie mira.
+    ///
+    /// Concreto y compartido: suscribirse a su canal es lo que
+    /// despierta el muestreo y soltar la suscripción lo que,
+    /// tras la gracia, lo duerme y suelta la ventana. Nace
+    /// dormido en cada arranque, sin ventana que enseñar.
+    pub consumo: Arc<ColectorConsumo>,
     /// El avisador del webhook de fallida y recuperación.
     ///
     /// Es `Some` **sólo** con URL configurada, como la
@@ -132,10 +140,24 @@ impl AppState {
         inventario: Arc<dyn FuenteInventario>,
         borrado_podman: Arc<dyn BorradorPodman>,
         descarga_podman: Arc<dyn DescargadorPodman>,
+        medidor_podman: Arc<dyn MedidorPodman>,
         generador: Arc<dyn ValidadorQuadlet>,
         avisos_modelo: broadcast::Sender<()>,
         apagado: watch::Receiver<bool>,
     ) -> Self {
+        let config = Arc::new(config);
+        // El colector deriva sus objetivos de la misma
+        // instantánea que enseña el panel, con las piezas del
+        // estado: no nace un segundo modelo para medir.
+        let consumo = Arc::new(ColectorConsumo::new(
+            medidor_podman,
+            Arc::new(ObjetivosDelModelo::new(
+                config.clone(),
+                systemd.clone(),
+                inventario.clone(),
+            )),
+            apagado.clone(),
+        ));
         let auth = AuthState::from_config(&config);
         let webhook = config
             .webhook_url
@@ -143,7 +165,7 @@ impl AppState {
             .map(|url| Arc::new(WebhookHttp::new(url)) as Arc<dyn AvisadorWebhook>);
 
         Self {
-            config: Arc::new(config),
+            config,
             systemd,
             trabajos,
             registros,
@@ -154,6 +176,7 @@ impl AppState {
             avisos_modelo,
             apagado,
             auth,
+            consumo,
             webhook,
         }
     }

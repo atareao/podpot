@@ -118,9 +118,11 @@ Lo que podpot es hoy:
   [`docs/webhook.md`](docs/webhook.md).
 
 Lo que podpot **todavía no es**, cada cosa con su fase:
-gráficas de consumo, terminal y limpieza protegida por
-referencias —los externos no tienen salida hasta entonces—
-(fase 4), auto-update nativo gobernado y ajustes
+gráficas de consumo en el panel —el colector de backend ya
+muestrea solo si se mira, ver
+[`docs/consumo-colector.md`](docs/consumo-colector.md)—,
+terminal y limpieza protegida por referencias —los externos no
+tienen salida hasta entonces— (fase 4), auto-update nativo gobernado y ajustes
 —`AutoUpdate=` se enseña, no se gobierna; la URL del webhook
 se muda a ajustes ahí— (fase 5), y el despliegue especificado
 completo con el HOME entero montado e interfaz bilingüe

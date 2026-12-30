@@ -12,6 +12,7 @@ pub mod acciones;
 pub mod auth;
 pub mod borrado;
 pub mod build;
+pub mod consumo;
 pub mod down;
 pub mod editor;
 pub mod health;
@@ -123,13 +124,14 @@ pub fn router(state: AppState) -> Router {
             get(editor::copias_referenciado),
         );
 
-    // Los canales en vivo: el del modelo, el de trabajos y el de logs
-    // por tarjeta. El SSE queda protegido por el mismo *gate* que el
+    // Los canales en vivo: el del modelo, el de trabajos, el de
+    // logs por tarjeta y el de consumo. El SSE queda protegido por el mismo *gate* que el
     // resto: no hay ninguna excepción en el router.
     let canales = Router::new()
         .route("/model/stream", get(modelo::stream))
         .route("/jobs/stream", get(jobs::stream))
         .route("/model/cards/{id}/logs/stream", get(logs::stream))
+        .route("/usage/stream", get(consumo::stream))
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             security::mutacion_o_sse,

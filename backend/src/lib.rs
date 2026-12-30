@@ -8,6 +8,7 @@
 //!
 //! Los módulos públicos fijan el contrato de la aplicación:
 //!
+//! * [`consumo`] — el colector de consumo que duerme si nadie mira.
 //! * [`config`] — la configuración leída del entorno y sus reglas de arranque.
 //! * [`error`] — el error tipado de la aplicación y su traducción a HTTP.
 //! * [`acciones`] — el registro de acciones con marca y su ventana.
@@ -29,6 +30,7 @@ pub mod acciones;
 pub mod api;
 pub mod auth;
 pub mod config;
+pub mod consumo;
 pub mod editor;
 pub mod error;
 pub mod fanout;
