@@ -56,7 +56,9 @@ describe('últimas acciones', () => {
     })
 
     const zona = await screen.findByRole('region', { name: 'Últimas acciones' })
-    expect(within(zona).getByText('Desde el journal de podpot.')).toBeTruthy()
+    expect(
+      await within(zona).findByText('Desde el journal de podpot.'),
+    ).toBeTruthy()
     const elementos = within(zona).getAllByRole('listitem')
     expect(elementos).toHaveLength(2)
     expect(within(elementos[0]).getByText('Inicio de sesión')).toBeTruthy()
@@ -82,7 +84,7 @@ describe('últimas acciones', () => {
 
     const zona = await screen.findByRole('region', { name: 'Últimas acciones' })
     expect(
-      within(zona).getByText(
+      await within(zona).findByText(
         'Solo desde el arranque de podpot: el journal no se alcanza.',
       ),
     ).toBeTruthy()

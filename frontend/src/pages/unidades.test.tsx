@@ -210,10 +210,14 @@ describe('pantalla de quadlets', () => {
 
     montar()
 
-    expect(await screen.findByText('No se pudieron cargar las quadlets')).toBeInTheDocument()
+    const aviso = await screen.findByText('No se pudieron cargar las quadlets')
     expect(screen.getByText('no se pudo hablar con systemd')).toBeInTheDocument()
 
-    await usuario.click(screen.getByRole('button', { name: 'Reintentar' }))
+    await usuario.click(
+      within(aviso.closest('.ant-alert') as HTMLElement).getByRole('button', {
+        name: 'Reintentar',
+      }),
+    )
 
     expect(await screen.findByText('web.service')).toBeInTheDocument()
   })
