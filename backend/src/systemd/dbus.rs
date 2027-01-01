@@ -27,8 +27,9 @@ use zbus::zvariant::OwnedObjectPath;
 use zbus::{Connection, MatchRule, MessageStream, Proxy};
 
 use super::{
-    ActiveState, SystemdClient, SystemdError, UnidadCargada, UnitAction, UnitFileState, UnitName,
-    UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
+    ActiveState, CalendarioNativo, EstadoTemporizador, SERVICIO_AUTOUPDATE, SystemdClient,
+    SystemdError, TEMPORIZADOR_AUTOUPDATE, UnidadCargada, UnidadNativa, UnitAction, UnitFileState,
+    UnitName, UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
 };
 
 /// El servicio del gestor de systemd.
@@ -46,6 +47,9 @@ const IFACE_UNIT: &str = "org.freedesktop.systemd1.Unit";
 /// La interfaz de servicio de una unidad: ahí vive cuándo arrancó su
 /// proceso principal.
 const IFACE_SERVICE: &str = "org.freedesktop.systemd1.Service";
+
+/// La interfaz de temporizador: calendario y disparos.
+const IFACE_TIMER: &str = "org.freedesktop.systemd1.Timer";
 
 /// La interfaz estándar por la que cualquier objeto de D-Bus publica sus cambios
 /// de propiedades.
@@ -317,8 +321,84 @@ impl DbusSystemdClient {
         let microsegundos: u64 = proxy.get_property("ActiveEnterTimestamp").await.ok()?;
         (microsegundos > 0).then_some(microsegundos / 1_000_000)
     }
-}
 
+    /// Una unidad nativa leída sin guarda de Quadlets: la
+    /// existencia se pregunta con `GetUnitFileState` y la
+    /// ausencia es un estado enseñable, no un error. Las
+    /// propiedades que systemd no dé quedan desconocidas
+    /// sin tumbar la lectura entera.
+    async fn unidad_nativa(&self, nombre: &str) -> Result<UnidadNativa, SystemdError> {
+        let manager = self.manager().await?;
+        let unit_file_state: String = match manager.call("GetUnitFileState", &(nombre,)).await {
+            Ok(estado) => estado,
+            Err(error) if es_ausencia(&error) => {
+                return Ok(UnidadNativa::ausente(nombre));
+            }
+            Err(error) => return Err(transporte(error)),
+        };
+        // Cargar la unidad para que sus propiedades sean las
+        // de verdad y no las de una ruta sin cargar. Si el
+        // gestor se niega —enmascarada, por ejemplo— se
+        // enseña lo que sí se sabe: existe y su estado de
+        // archivo manda en el degradado.
+        let _ = manager
+            .call::<_, _, OwnedObjectPath>("LoadUnit", &(nombre,))
+            .await;
+        let unidad = UnitName::sin_validar(nombre);
+        let proxy = self.unidad(&unidad).await?;
+        let load_state: Option<String> = proxy.get_property("LoadState").await.ok();
+        let active_state: Option<String> = proxy.get_property("ActiveState").await.ok();
+        let sub_state: Option<String> = proxy.get_property("SubState").await.ok();
+        let fragment_path: Option<String> = proxy
+            .get_property("FragmentPath")
+            .await
+            .ok()
+            .filter(|ruta: &String| !ruta.is_empty());
+        let drop_in_paths: Vec<String> =
+            proxy.get_property("DropInPaths").await.unwrap_or_default();
+        Ok(UnidadNativa {
+            name: nombre.to_owned(),
+            exists: true,
+            load_state,
+            active_state: active_state.map(|estado| ActiveState::from_dbus(&estado)),
+            sub_state,
+            unit_file_state: Some(UnitFileState::from_dbus(&unit_file_state)),
+            fragment_path,
+            drop_in_paths,
+        })
+    }
+
+    /// Pide una operación sobre una unidad nativa y espera
+    /// su job, sin guarda de Quadlets: el nombre es fijo en
+    /// el código y nunca llega del cliente.
+    async fn operar_nativa(
+        &self,
+        metodo: &str,
+        nombre: &str,
+        accion: &'static str,
+        espera: Duration,
+    ) -> Result<(), SystemdError> {
+        let manager = self.manager().await?;
+        let mut senales = manager
+            .receive_signal("JobRemoved")
+            .await
+            .map_err(transporte)?;
+        let unidad = UnitName::sin_validar(nombre);
+        let job: OwnedObjectPath = manager
+            .call(metodo, &(nombre, MODO))
+            .await
+            .map_err(|error| traducir(&unidad, error))?;
+        let resultado = esperar_al_job(&mut senales, &job, &unidad, espera).await?;
+        if resultado != "done" {
+            return Err(SystemdError::OperationFailed {
+                unit: nombre.to_owned(),
+                action: accion,
+                result: resultado,
+            });
+        }
+        Ok(())
+    }
+}
 #[async_trait]
 impl SystemdClient for DbusSystemdClient {
     async fn unidades_para_modelo(
@@ -467,6 +547,145 @@ impl SystemdClient for DbusSystemdClient {
         }
 
         self.status(unit).await
+    }
+
+    async fn temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        let timer = self.unidad_nativa(TEMPORIZADOR_AUTOUPDATE).await?;
+        let service = self.unidad_nativa(SERVICIO_AUTOUPDATE).await?;
+        let mut calendars = Vec::new();
+        let mut next_elapse_at_ms = None;
+        let mut last_trigger_at_ms = None;
+        if timer.exists {
+            let unidad = UnitName::sin_validar(TEMPORIZADOR_AUTOUPDATE);
+            if let Ok(proxy) =
+                Proxy::new(&self.conexion, DESTINO, unidad.object_path(), IFACE_TIMER).await
+            {
+                if let Ok(entradas) = proxy
+                    .get_property::<Vec<(String, String, u64)>>("TimersCalendar")
+                    .await
+                {
+                    calendars = entradas
+                        .into_iter()
+                        .map(|(base, spec, proximo)| CalendarioNativo {
+                            base,
+                            spec,
+                            next_elapse_at_ms: microsegundos_a_ms(proximo),
+                        })
+                        .collect();
+                }
+                if let Ok(proximo) = proxy.get_property::<u64>("NextElapseUSecRealtime").await {
+                    next_elapse_at_ms = microsegundos_a_ms(proximo);
+                }
+                if let Ok(ultimo) = proxy.get_property::<u64>("LastTriggerUSec").await {
+                    last_trigger_at_ms = microsegundos_a_ms(ultimo);
+                }
+            }
+        }
+        let service_command = if service.exists {
+            self.comando_del_servicio().await
+        } else {
+            None
+        };
+        Ok(EstadoTemporizador {
+            timer,
+            service,
+            calendars,
+            next_elapse_at_ms,
+            last_trigger_at_ms,
+            service_command,
+        })
+    }
+
+    async fn activar_temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        let estado = self.temporizador().await?;
+        if let Some(degradado) = estado.timer.degradado_temporizador() {
+            return Err(SystemdError::UnitRejected {
+                unit: TEMPORIZADOR_AUTOUPDATE.to_owned(),
+                causa: degradado.message.into(),
+            });
+        }
+        let manager = self.manager().await?;
+        let unidad = UnitName::sin_validar(TEMPORIZADOR_AUTOUPDATE);
+        // Habilitar persistente, sin forzar y sin runtime:
+        // es el `systemctl --user enable` de toda la vida.
+        manager
+            .call::<_, _, (bool, Vec<(String, String, String)>)>(
+                "EnableUnitFiles",
+                &(vec![TEMPORIZADOR_AUTOUPDATE], false, false),
+            )
+            .await
+            .map_err(|error| traducir(&unidad, error))?;
+        self.reload().await?;
+        self.operar_nativa(
+            "StartUnit",
+            TEMPORIZADOR_AUTOUPDATE,
+            "timer-enable",
+            ESPERA_DEL_JOB,
+        )
+        .await?;
+        self.temporizador().await
+    }
+
+    async fn parar_temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        let estado = self.temporizador().await?;
+        if let Some(degradado) = estado.timer.degradado_temporizador() {
+            return Err(SystemdError::UnitRejected {
+                unit: TEMPORIZADOR_AUTOUPDATE.to_owned(),
+                causa: degradado.message.into(),
+            });
+        }
+        self.operar_nativa(
+            "StopUnit",
+            TEMPORIZADOR_AUTOUPDATE,
+            "timer-disable",
+            ESPERA_DEL_JOB,
+        )
+        .await?;
+        let manager = self.manager().await?;
+        let unidad = UnitName::sin_validar(TEMPORIZADOR_AUTOUPDATE);
+        manager
+            .call::<_, _, Vec<(String, String, String)>>(
+                "DisableUnitFiles",
+                &(vec![TEMPORIZADOR_AUTOUPDATE], false),
+            )
+            .await
+            .map_err(|error| traducir(&unidad, error))?;
+        self.reload().await?;
+        self.temporizador().await
+    }
+
+    async fn reiniciar_temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        let estado = self.temporizador().await?;
+        if let Some(degradado) = estado.timer.degradado_temporizador() {
+            return Err(SystemdError::UnitRejected {
+                unit: TEMPORIZADOR_AUTOUPDATE.to_owned(),
+                causa: degradado.message.into(),
+            });
+        }
+        self.operar_nativa(
+            "RestartUnit",
+            TEMPORIZADOR_AUTOUPDATE,
+            "timer-restart",
+            ESPERA_DEL_JOB,
+        )
+        .await?;
+        self.temporizador().await
+    }
+
+    async fn lanzar_autoactualizacion(
+        &self,
+        espera: Duration,
+    ) -> Result<EstadoTemporizador, SystemdError> {
+        let estado = self.temporizador().await?;
+        if let Some(degradado) = estado.service.degradado_servicio() {
+            return Err(SystemdError::UnitRejected {
+                unit: SERVICIO_AUTOUPDATE.to_owned(),
+                causa: degradado.message.into(),
+            });
+        }
+        self.operar_nativa("StartUnit", SERVICIO_AUTOUPDATE, "auto-update-run", espera)
+            .await?;
+        self.temporizador().await
     }
 
     async fn reload(&self) -> Result<(), SystemdError> {
@@ -748,6 +967,68 @@ async fn esperar_la_calma(entrantes: &mut mpsc::Receiver<()>) {
     while let Ok(Some(())) = tokio::time::timeout(DEBOUNCE, entrantes.recv()).await {
         // Sigue la ráfaga: se espera el silencio entero otra vez.
     }
+}
+
+impl DbusSystemdClient {
+    /// El comando del servicio nativo si D-Bus lo da.
+    ///
+    /// `ExecStart` se lee como valor genérico y se extraen
+    /// los argumentos de cada estructura: la firma exacta
+    /// ha cambiado entre versiones de systemd y atarse a
+    /// una dejaría la poda desconocida en las demás. Si la
+    /// forma no casa, desconocido, sin inventar.
+    async fn comando_del_servicio(&self) -> Option<Vec<Vec<String>>> {
+        let unidad = UnitName::sin_validar(SERVICIO_AUTOUPDATE);
+        let proxy = Proxy::new(&self.conexion, DESTINO, unidad.object_path(), IFACE_SERVICE)
+            .await
+            .ok()?;
+        let valor = proxy
+            .get_property::<zbus::zvariant::OwnedValue>("ExecStart")
+            .await
+            .ok()?;
+        comando_desde_valor(&valor)
+    }
+}
+
+/// Microsegundos de systemd a milisegundos de la época:
+/// cero y el infinito de systemd son ausencia.
+fn microsegundos_a_ms(microsegundos: u64) -> Option<i64> {
+    if microsegundos == 0 || microsegundos == u64::MAX {
+        return None;
+    }
+    i64::try_from(microsegundos / 1_000).ok()
+}
+
+/// Extrae los argumentos de un `ExecStart` genérico: una
+/// lista de estructuras cuyo segundo campo es la lista de
+/// argumentos. Cualquier otra forma es desconocida.
+fn comando_desde_valor(valor: &zbus::zvariant::Value<'_>) -> Option<Vec<Vec<String>>> {
+    use zbus::zvariant::Value;
+    let Value::Array(entradas) = valor else {
+        return None;
+    };
+    let mut comando = Vec::new();
+    for entrada in entradas.iter() {
+        let Value::Structure(estructura) = entrada else {
+            return None;
+        };
+        let campos = estructura.fields();
+        let Some(Value::Array(argumentos)) = campos.get(1) else {
+            return None;
+        };
+        let mut argv = Vec::new();
+        for argumento in argumentos.iter() {
+            let Value::Str(texto) = argumento else {
+                return None;
+            };
+            argv.push(texto.as_str().to_owned());
+        }
+        if argv.is_empty() {
+            return None;
+        }
+        comando.push(argv);
+    }
+    (!comando.is_empty()).then_some(comando)
 }
 
 /// Espera a que terminen el job indicado y devuelve su resultado.

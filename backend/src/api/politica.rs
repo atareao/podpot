@@ -412,10 +412,18 @@ async fn componer_plan(
         });
     }
     if destino != PoliticaDefecto::None && hay_cambios {
-        warnings.push(
-            "el temporizador de autoactualización aún no se gobierna desde el panel: la política queda declarada y pendiente hasta recrear cada contenedor"
-                .to_owned(),
-        );
+        // El aviso sale del estado real del temporizador:
+        // activo no avisa de mentira y parado o degradado
+        // dice que la política no se aplicará sola.
+        let aviso = match state.systemd.temporizador().await {
+            Ok(estado) => estado.aviso_para_politica(),
+            Err(_) => Some(crate::modelo::AVISO_TEMPORIZADOR_DESCONOCIDO.to_owned()),
+        };
+        if let Some(aviso) = aviso {
+            warnings.push(format!(
+                "{aviso}; la política queda declarada y pendiente hasta recrear cada contenedor"
+            ));
+        }
     }
     if destino == PoliticaDefecto::None
         && hay_cambios

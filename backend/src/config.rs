@@ -587,6 +587,10 @@ pub struct Config {
     pub update_state_path: Option<PathBuf>,
     /// Avisos al resolver rutas de ajustes y estado.
     pub settings_path_warnings: Vec<String>,
+    /// Directorio de drop-ins del temporizador nativo,
+    /// si se pudo resolver: sin él la hora se enseña en
+    /// solo lectura con el montaje exacto.
+    pub timer_drop_in_dir: Option<PathBuf>,
     /// El modo de autenticación efectivo.
     ///
     /// Es `Disabled` salvo que estén las tres variables del proveedor: es lo que
@@ -670,6 +674,8 @@ impl Config {
             "settings.toml",
             &mut settings_path_warnings,
         );
+        let timer_drop_in_dir =
+            directorio_drop_ins(&leer, home_dir.as_deref(), &mut settings_path_warnings);
         let update_state_path = ruta_en_casa(
             &leer,
             XDG_STATE_HOME_VAR,
@@ -700,6 +706,7 @@ impl Config {
             settings_path,
             update_state_path,
             settings_path_warnings,
+            timer_drop_in_dir,
         })
     }
 
@@ -800,7 +807,7 @@ impl Config {
 
         format!(
             "bind_address={} systemd={} log_filter={} panel={} quadlets={} podman_socket={} \
-             generador={} copias={} journalctl={} journal_dirs={} ajustes={} estado={} webhook_semilla={} auth_mode={}{cerradura}{propia}",
+             generador={} copias={} journalctl={} journal_dirs={} ajustes={} estado={} drop_ins_temporizador={} webhook_semilla={} auth_mode={}{cerradura}{propia}",
             self.bind_address,
             self.systemd_backend,
             self.log_filter,
@@ -829,6 +836,10 @@ impl Config {
                 None => "sin-resolver".to_owned(),
             },
             match &self.update_state_path {
+                Some(ruta) => ruta.display().to_string(),
+                None => "sin-resolver".to_owned(),
+            },
+            match &self.timer_drop_in_dir {
                 Some(ruta) => ruta.display().to_string(),
                 None => "sin-resolver".to_owned(),
             },
@@ -1762,6 +1773,41 @@ fn webhook_url(leer: &impl Fn(&str) -> Option<String>) -> Result<Option<String>,
 /// puede no existir todavía— y el pipeline la repite contra el disco
 /// por si un enlace lo mete dentro. Sin variable se compone desde
 /// `XDG_STATE_HOME` o desde `HOME`; sin ninguno queda sin resolver.
+/// Directorio de drop-ins del temporizador nativo:
+/// `XDG_CONFIG_HOME` absoluto o `~/.config`, hasta
+/// `systemd/user/podman-auto-update.timer.d`. Sin
+/// variable nueva: es la ruta que systemd ya lee.
+fn directorio_drop_ins(
+    leer: &impl Fn(&str) -> Option<String>,
+    home_dir: Option<&Path>,
+    avisos: &mut Vec<String>,
+) -> Option<PathBuf> {
+    let cola = ["systemd", "user", "podman-auto-update.timer.d"];
+    if let Some(valor) = opcional(leer, XDG_CONFIG_HOME_VAR) {
+        let base = PathBuf::from(&valor);
+        if base.is_absolute() {
+            let mut ruta = base;
+            for parte in cola {
+                ruta.push(parte);
+            }
+            return Some(ruta);
+        }
+        avisos.push(format!(
+            "{XDG_CONFIG_HOME_VAR} es relativo y se ignora para el temporizador"
+        ));
+    }
+    match home_dir {
+        Some(home) if home.is_absolute() => {
+            let mut ruta = home.join(".config");
+            for parte in cola {
+                ruta.push(parte);
+            }
+            Some(ruta)
+        }
+        _ => None,
+    }
+}
+
 /// Ruta de un archivo de podpot en casa, XDG absoluto o HOME.
 ///
 /// XDG relativo se ignora y se dice; HOME relativo no

@@ -52,9 +52,32 @@ Podpot NO SHALL activarse política a sí mismo desde el panel. Si su Quadlet la
 - **WHEN** el Quadlet propio declara `AutoUpdate=registry`
 - **THEN** SHALL enseñarse con aviso de corte y el interruptor NO SHALL ofrecer activarla
 
-### Requirement: Temporizador aún no gobernado dicho
-Mientras el temporizador nativo no se gobierne desde el panel, una política declarada activa SHALL llevar el aviso de que el temporizador aún no se gobierna desde el panel, sin venderlo como hecho.
 
-#### Scenario: Política activa sin gobierno del temporizador
-- **WHEN** un servicio declara política activa en este PR
-- **THEN** SHALL avisarse de que el temporizador aún no se gobierna desde el panel
+### Requirement: Temporizador nativo gobernado
+La página de actualizaciones SHALL enseñar el estado de `podman-auto-update.timer` y `podman-auto-update.service` —existencia, estado de archivo, activo y subestado, calendario, próxima y último disparo, fragmento y drop-ins— y SHALL permitir activar el temporizador habilitándolo persistentemente y arrancándolo, o pararlo parándolo y deshabilitándolo, con reautenticación reciente y confirmación que dice qué se programa. Enmascarado, estático, generado, enlazado o ausente SHALL enseñarse degradado con el remedio manual exacto; podpot NO SHALL crear unidades de paquete ni desenmascarar nada.
+
+#### Scenario: Activar el temporizador
+- **WHEN** se confirma activar un temporizador deshabilitado y parado
+- **THEN** SHALL quedar habilitado y activo y la vista SHALL enseñar su próxima ejecución
+
+#### Scenario: Temporizador ausente
+- **WHEN** la distribución no trae la unidad
+- **THEN** la página SHALL decirlo con el remedio manual y el panel SHALL seguir funcionando
+
+### Requirement: Hora con drop-in propio y reset
+Cambiar la hora diaria SHALL escribir el drop-in propio `50-podpot.conf` con `OnCalendar=` vacío primero y el nuevo valor después, con copia previa, huella, escritura atómica, recarga, reinicio del temporizador si estaba activo y verificación de calendario y próximo disparo antes de decir hecho. Drop-ins ajenos o el propio tocado a mano SHALL bloquear dicho con la lista enseñada. Quitar la hora propia SHALL borrar solo ese drop-in y volver al horario de paquete. Sin montaje del directorio, la hora SHALL enseñarse en solo lectura con el montaje exacto. Ajustes NO SHALL guardar una segunda hora.
+
+#### Scenario: Cambiar la hora
+- **WHEN** se confirma la hora 04:30 sin drop-ins ajenos
+- **THEN** el drop-in SHALL llevar el reset y `OnCalendar=*-*-* 04:30:00` y systemd SHALL declarar ese calendario
+
+#### Scenario: Drop-in ajeno
+- **WHEN** existe un drop-in que no es el propio
+- **THEN** cambiar la hora SHALL bloquearse enseñando la lista y sin escribir nada
+
+### Requirement: Actualización inmediata como trabajo
+Lanzar la inmediata SHALL arrancar el servicio nativo como trabajo esperando su job, con reautenticación reciente y confirmación que dice que es pedirle a Podman lo suyo con su vuelta atrás nativa. Si el comando del servicio incluye poda de imágenes y se puede leer, SHALL enseñarse antes de confirmar; si no se puede leer, SHALL decirse desconocido. La comprobación en seco SHALL decirse pendiente del motor del PR 4, sin botón muerto.
+
+#### Scenario: Inmediata con poda
+- **WHEN** el comando del servicio incluye poda y se confirma lanzar
+- **THEN** la confirmación SHALL haber dicho la poda y el trabajo SHALL esperar el job nativo

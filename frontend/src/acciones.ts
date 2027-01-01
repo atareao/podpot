@@ -7,7 +7,7 @@ import type { AccionDeUnidad } from './types/api'
  * la notificación al accionar como el indicador de progreso (ver
  * `etiquetaDeAccionEnCurso`).
  */
-export const VERBOS: Record<AccionDeUnidad | 'down' | 'build' | 'update' | 'cleanup', string> = {
+export const VERBOS: Record<AccionDeUnidad | 'down' | 'build' | 'update' | 'cleanup' | 'auto-update-run', string> = {
   start: 'arrancada',
   stop: 'parada',
   restart: 'reiniciada',
@@ -15,6 +15,7 @@ export const VERBOS: Record<AccionDeUnidad | 'down' | 'build' | 'update' | 'clea
   build: 'construida',
   update: 'actualizada',
   cleanup: 'limpiada',
+  'auto-update-run': 'actualizada por Podman',
 }
 
 /**

@@ -24,6 +24,10 @@ use crate::quadlet::discovery::{ArchivoDescubierto, Descubrimiento, descubrir};
 use crate::quadlet::parse::{DatosParseados, TipoDescubierto};
 use crate::systemd::{ActiveState, SystemdClient, UnidadCargada, UnitName};
 
+/// Aviso cuando el estado del temporizador no se conoce.
+pub const AVISO_TEMPORIZADOR_DESCONOCIDO: &str =
+    "no se conoce el estado del temporizador de autoactualización: míralo en Actualizaciones";
+
 /// La salud de una capa en la instantánea.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SaludCapa {
@@ -666,9 +670,10 @@ pub async fn construir(
     let descubrimiento = descubrir(&config.quadlet_dir);
     let esperadas = unidades_esperadas(&descubrimiento);
 
-    let (unidades, foto) = tokio::join!(
+    let (unidades, foto, temporizador) = tokio::join!(
         systemd.unidades_para_modelo(&esperadas),
-        inventario.inventario()
+        inventario.inventario(),
+        systemd.temporizador()
     );
 
     let unidades = match unidades {
@@ -685,6 +690,16 @@ pub async fn construir(
             Err(())
         }
     };
+    // El aviso de política sale del estado real del
+    // temporizador: activo no avisa y un bus caído dice
+    // que no se conoce, sin inventar.
+    let aviso_temporizador = match temporizador {
+        Ok(estado) => estado.aviso_para_politica(),
+        Err(error) => {
+            tracing::warn!(%error, "el temporizador nativo no respondió");
+            Some(AVISO_TEMPORIZADOR_DESCONOCIDO.to_owned())
+        }
+    };
 
     construir_desde_con_home(
         descubrimiento,
@@ -695,6 +710,7 @@ pub async fn construir(
             .as_ref()
             .map(|propia| (propia.unit.as_str(), propia.quadlet.as_str())),
         config.home_dir.as_deref(),
+        aviso_temporizador.as_deref(),
     )
 }
 
@@ -767,6 +783,7 @@ pub async fn construir_para_limpieza(
             .as_ref()
             .map(|propia| (propia.unit.as_str(), propia.quadlet.as_str())),
         config.home_dir.as_deref(),
+        Some(AVISO_TEMPORIZADOR_DESCONOCIDO),
     );
     FotoParaLimpieza {
         instantanea,
@@ -911,7 +928,14 @@ pub fn construir_desde(
     inventario: Result<Inventario, ()>,
     identidad_propia: Option<(&str, &str)>,
 ) -> InstantaneaModelo {
-    construir_desde_con_home(descubrimiento, unidades, inventario, identidad_propia, None)
+    construir_desde_con_home(
+        descubrimiento,
+        unidades,
+        inventario,
+        identidad_propia,
+        None,
+        Some(AVISO_TEMPORIZADOR_DESCONOCIDO),
+    )
 }
 
 /// Como [`construir_desde`], con el HOME del despliegue para expandir
@@ -922,6 +946,7 @@ pub fn construir_desde_con_home(
     inventario: Result<Inventario, ()>,
     identidad_propia: Option<(&str, &str)>,
     home: Option<&Path>,
+    aviso_temporizador: Option<&str>,
 ) -> InstantaneaModelo {
     let raiz = descubrimiento.raiz.clone();
 
@@ -1002,6 +1027,7 @@ pub fn construir_desde_con_home(
                 podman_ok,
                 &raiz,
                 identidad_propia,
+                aviso_temporizador,
             ));
         } else {
             recursos.push(construir_recurso(
@@ -2367,6 +2393,7 @@ fn construir_servicio(
     podman_ok: bool,
     raiz: &Path,
     identidad_propia: Option<(&str, &str)>,
+    aviso_temporizador: Option<&str>,
 ) -> Servicio {
     let (card_id, card_name, _) = tarjeta_de(&preparado);
     let protegido = identidad_propia
@@ -2567,10 +2594,8 @@ fn construir_servicio(
         avisos_politica
             .push("política declarada pendiente de aplicar hasta recrear el contenedor".to_owned());
     }
-    if activa {
-        avisos_politica.push(
-            "el temporizador de autoactualización aún no se gobierna desde el panel".to_owned(),
-        );
+    if activa && let Some(aviso) = aviso_temporizador {
+        avisos_politica.push(aviso.to_owned());
     }
     if protegido && activa {
         preparado.marcar(
@@ -3677,6 +3702,7 @@ mod tests {
             Ok(Inventario::default()),
             None,
             Some(&home),
+            None,
         );
         let web = foto
             .services

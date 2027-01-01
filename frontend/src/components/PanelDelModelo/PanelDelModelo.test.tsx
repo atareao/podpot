@@ -247,7 +247,7 @@ describe('panel del modelo', () => {
         declared: 'registry',
         effective: 'none',
         pending: true,
-        warnings: ['el temporizador de autoactualización aún no se gobierna desde el panel'],
+        warnings: ['el temporizador de autoactualización está parado: la política no se aplicará sola; actívalo en Actualizaciones'],
       },
     })
     const db = servicioDelModelo({

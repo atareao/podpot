@@ -11,7 +11,8 @@
 # Guía completa: docs/migracion-fase-0.md en el repositorio. El
 # guardado seguro y sus montajes mínimos: docs/editor-seguro.md. Los
 # logs de journald y su montaje: docs/logs-journald.md. Ajustes y
-# estado en HOME: docs/ajustes.md.
+# estado en HOME: docs/ajustes.md. Temporizador nativo y
+# su montaje: docs/temporizador-autoactualizacion.md.
 #
 # Ojo, cerradura de exposición: dentro del contenedor podpot escucha en
 # 0.0.0.0:8080, así que OIDC completo es obligatorio aunque el puerto se
@@ -68,6 +69,14 @@ Volume=%h/.local/state/podpot/backups:%h/.local/state/podpot/backups
 # exacto que falta, sin fingir persistencia.
 Volume=%h/.config/podpot:%h/.config/podpot
 Volume=%h/.local/state/podpot:%h/.local/state/podpot
+# Directorio de drop-ins del temporizador nativo, en la misma
+# ruta dentro y fuera y sin HOME completo. Crea el directorio
+# en el anfitrión antes de arrancar si no existe:
+#   mkdir -p ~/.config/systemd/user/podman-auto-update.timer.d
+# Sin este montaje la hora del temporizador se enseña en solo
+# lectura con este montaje exacto; activar, parar y lanzar la
+# inmediata van por D-Bus y no lo necesitan.
+Volume=%h/.config/systemd/user/podman-auto-update.timer.d:%h/.config/systemd/user/podman-auto-update.timer.d
 # Directorios de journal del anfitrión, en solo lectura y en la misma
 # ruta: de ahí salen los logs por tarjeta, leídos con el journalctl
 # de la imagen. Descomenta los que existan en tu máquina —volátil en

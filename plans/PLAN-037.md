@@ -45,10 +45,21 @@ armada y aprobación expresa—.
    existentes con exclusiones, reautenticación y
    parcial por elemento, propia sin activarse desde el
    panel y guía
-   `docs/politica-autoactualizacion.md`. Pendiente de
-   subida, CI y fusión por orden expresa.
-3. Temporizador nativo gobernado y página de
-   actualizaciones. Pendiente.
+   `docs/politica-autoactualizacion.md`. Fusionado en
+   el #112.
+3. **Temporizador nativo gobernado y página de
+   actualizaciones.** Hecho en local en
+   `feature/autoupdate-timer`: puerto systemd acotado a
+   los dos nombres fijos con su doble, degradados con
+   remedio, hora diaria con drop-in propio con reset,
+   copia, huella, recarga y verificación, inmediata
+   como trabajo esperando el job nativo con poda leída
+   o desconocida, página diferida con políticas activas
+   sin temporizador avisadas y en seco dicha pendiente
+   del PR 4, aviso real en el modelo, montaje mínimo de
+   drop-ins en el ejemplo y guía
+   `docs/temporizador-autoactualizacion.md`. Pendiente
+   de subida, CI y fusión por orden expresa.
 4. Comprobación manual sin descargar. Pendiente.
 5. Actualizar seleccionados o todo y comprobación
    periódica. Pendiente.

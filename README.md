@@ -164,15 +164,21 @@ said mixed, pending until the container is recreated—,
 and a switch writes or removes `AutoUpdate=` with an
 exact plan, generator validation, prior copies and one
 reload, restarting and downloading nothing. Podman
-still does the updating; its timer is not governed from
-the panel yet, and the panel says so. podpot never
-enables it on itself from the panel. See
+still does the updating, and its native timer is now
+governed from the panel too: the updates page shows its
+state and calendar, enables or stops it, changes its
+daily time with podpot's own drop-in and launches the
+immediate run as a job, with degraded states said with
+their manual remedy and image pruning read from the
+service command or said unknown. podpot never enables
+the policy on itself from the panel. See
 [`docs/politica-autoactualizacion.md`](docs/politica-autoactualizacion.md)
+and
+[`docs/temporizador-autoactualizacion.md`](docs/temporizador-autoactualizacion.md)
 (Spanish).
 
 What podpot is **not** yet, each with its phase:
-the governed native timer and updates page, update
-checking and rollback (rest of phase 5),
+update checking and rollback (rest of phase 5),
 and the full specified deployment with the whole HOME
 mounted plus bilingual interface (phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe

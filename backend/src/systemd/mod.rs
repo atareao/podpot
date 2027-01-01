@@ -628,6 +628,230 @@ impl UnidadCargada {
     }
 }
 
+/// El temporizador nativo de autoactualización de Podman.
+///
+/// Nombre fijo en el código: el puerto del temporizador no
+/// acepta unidades del cliente ni pasa por la guarda de
+/// Quadlets, porque esta unidad no es una Quadlet y
+/// gobernarla es justo lo contrario de accionarla por la
+/// vía genérica.
+pub const TEMPORIZADOR_AUTOUPDATE: &str = "podman-auto-update.timer";
+
+/// El servicio nativo que el temporizador dispara.
+pub const SERVICIO_AUTOUPDATE: &str = "podman-auto-update.service";
+
+/// Una unidad nativa leída del gestor de usuario.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnidadNativa {
+    /// Nombre fijo de la unidad.
+    pub name: String,
+    /// Si el gestor conoce su archivo.
+    pub exists: bool,
+    /// `LoadState` de systemd, si se pudo leer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load_state: Option<String>,
+    /// `ActiveState` de systemd, si se pudo leer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_state: Option<ActiveState>,
+    /// `SubState` de systemd, si se pudo leer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_state: Option<String>,
+    /// `UnitFileState` de systemd, si existe.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_file_state: Option<UnitFileState>,
+    /// Ruta del fragmento principal, si systemd la da.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fragment_path: Option<String>,
+    /// Rutas de drop-ins que systemd declara.
+    pub drop_in_paths: Vec<String>,
+}
+
+impl UnidadNativa {
+    /// La unidad ausente: no es error de transporte, es un
+    /// estado enseñable con remedio manual.
+    pub fn ausente(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            exists: false,
+            load_state: None,
+            active_state: None,
+            sub_state: None,
+            unit_file_state: None,
+            fragment_path: None,
+            drop_in_paths: Vec::new(),
+        }
+    }
+
+    /// Si la unidad está activa ahora.
+    pub fn activa(&self) -> bool {
+        self.active_state == Some(ActiveState::Active)
+    }
+
+    /// El degradado que impide gobernar el temporizador,
+    /// si lo hay: código estable, mensaje y remedio manual
+    /// exacto. Solo `enabled` y `disabled` se gobiernan;
+    /// podpot no crea unidades de paquete ni desenmascara.
+    pub fn degradado_temporizador(&self) -> Option<DegradadoNativo> {
+        self.degradado(false)
+    }
+
+    /// El degradado que impide lanzar el servicio, si lo
+    /// hay. Estático es lo normal en el servicio de
+    /// paquete y no bloquea arrancarlo.
+    pub fn degradado_servicio(&self) -> Option<DegradadoNativo> {
+        self.degradado(true)
+    }
+
+    fn degradado(&self, servicio: bool) -> Option<DegradadoNativo> {
+        let nombre = &self.name;
+        if !self.exists {
+            return Some(DegradadoNativo {
+                code: "timer_missing".to_owned(),
+                message: format!(
+                    "la unidad {nombre} no existe en el gestor de usuario:                      la distribución no trae el temporizador nativo o no                      está instalado para tu usuario"
+                ),
+                remedy: "instala el paquete de Podman de tu distribución,                          que trae podman-auto-update.timer y                          podman-auto-update.service, y recarga la página"
+                    .to_owned(),
+            });
+        }
+        let (code, message, remedy) = match &self.unit_file_state {
+            Some(UnitFileState::Enabled | UnitFileState::Disabled) => return None,
+            Some(UnitFileState::Static) if servicio => return None,
+            Some(UnitFileState::Masked) => (
+                "timer_masked",
+                format!("la unidad {nombre} está enmascarada y no se puede arrancar"),
+                format!(
+                    "desenmascárala a mano con systemctl --user unmask {nombre}                      y vuelve a esta página; podpot no desenmascara nada"
+                ),
+            ),
+            Some(UnitFileState::Static) => (
+                "timer_static",
+                format!(
+                    "la unidad {nombre} es estática: no se puede habilitar                      ni deshabilitar desde el panel"
+                ),
+                format!(
+                    "arráncala o párala a mano con systemctl --user start {nombre}                      o systemctl --user stop {nombre}"
+                ),
+            ),
+            Some(UnitFileState::Generated) => (
+                "timer_generated",
+                format!(
+                    "la unidad {nombre} es generada, no la de paquete:                      podpot no gobierna unidades generadas ajenas"
+                ),
+                "retira el generador que la crea o gobierna la unidad de                  paquete a mano con systemctl --user"
+                    .to_owned(),
+            ),
+            Some(UnitFileState::Linked) => (
+                "timer_linked",
+                format!(
+                    "la unidad {nombre} está enlazada a un archivo externo                      y podpot no la gobierna"
+                ),
+                format!(
+                    "gobiérnala a mano con systemctl --user enable {nombre}                      o retira el enlace y deja la unidad de paquete"
+                ),
+            ),
+            Some(otro) => (
+                "timer_ungovernable",
+                format!(
+                    "la unidad {nombre} está en estado de archivo {} y                      podpot no la gobierna",
+                    otro.as_str()
+                ),
+                format!("gobiérnala a mano con systemctl --user status {nombre}"),
+            ),
+            None => (
+                "timer_unknown",
+                format!("no se conoce el estado de archivo de {nombre}"),
+                format!("mírala a mano con systemctl --user status {nombre}"),
+            ),
+        };
+        Some(DegradadoNativo {
+            code: code.to_owned(),
+            message,
+            remedy,
+        })
+    }
+}
+
+/// Por qué una unidad nativa no se puede gobernar y qué
+/// hacer a mano, en lenguaje llano.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DegradadoNativo {
+    /// Código estable del degradado.
+    pub code: String,
+    /// Qué pasa, en llano.
+    pub message: String,
+    /// El remedio manual exacto.
+    pub remedy: String,
+}
+
+/// Una entrada de calendario del temporizador, tal y como
+/// systemd la declara.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CalendarioNativo {
+    /// Base del calendario, normalmente `OnCalendar`.
+    pub base: String,
+    /// Especificación declarada por systemd.
+    pub spec: String,
+    /// Próximo disparo de esta entrada, en milisegundos.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_elapse_at_ms: Option<i64>,
+}
+
+/// El estado entero del temporizador y su servicio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EstadoTemporizador {
+    /// El temporizador nativo.
+    pub timer: UnidadNativa,
+    /// El servicio que dispara.
+    pub service: UnidadNativa,
+    /// Calendarios declarados por systemd.
+    pub calendars: Vec<CalendarioNativo>,
+    /// Próximo disparo del temporizador, en milisegundos.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_elapse_at_ms: Option<i64>,
+    /// Último disparo del temporizador, en milisegundos.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_trigger_at_ms: Option<i64>,
+    /// Comando del servicio si D-Bus lo dio: una lista de
+    /// argumentos por `ExecStart`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_command: Option<Vec<Vec<String>>>,
+}
+
+impl EstadoTemporizador {
+    /// Si el servicio poda imágenes tras actualizar, leído
+    /// de su comando: `Some(true)` si poda, `Some(false)`
+    /// si el comando se leyó entero y no poda, `None` si
+    /// no se pudo leer. Nunca se deduce de la distribución.
+    /// El aviso para una política activa según el estado
+    /// real del temporizador: activo no avisa, parado dice
+    /// que no se aplicará sola y degradado dice su motivo.
+    pub fn aviso_para_politica(&self) -> Option<String> {
+        if self.timer.activa() {
+            return None;
+        }
+        if let Some(degradado) = self.timer.degradado_temporizador() {
+            return Some(format!(
+                "{}: la política no se aplicará sola; míralo en Actualizaciones",
+                degradado.message
+            ));
+        }
+        Some(
+            "el temporizador de autoactualización está parado: la política              no se aplicará sola; actívalo en Actualizaciones"
+                .to_owned(),
+        )
+    }
+
+    pub fn poda_imagenes(&self) -> Option<bool> {
+        let comando = self.service_command.as_ref()?;
+        Some(comando.iter().any(|argv| {
+            argv.windows(2).any(|par| {
+                (par[0].ends_with("image") || par[0].ends_with("system")) && par[1] == "prune"
+            })
+        }))
+    }
+}
+
 /// El contrato del cliente de systemd.
 ///
 /// Es un trait y no un tipo concreto porque hay dos formas de hablar con
@@ -682,6 +906,56 @@ pub trait SystemdClient: Send + Sync + fmt::Debug {
         _espera: Duration,
     ) -> Result<UnitStatus, SystemdError> {
         self.action(unit, action).await
+    }
+
+    /// El estado del temporizador nativo y su servicio,
+    /// con los nombres fijos del código. Ausente es un
+    /// estado enseñable, no un error; un bus que no
+    /// contesta sí es error. La implementación por
+    /// defecto no implementa el puerto y lo dice como
+    /// transporte, para que un doble que falla siga
+    /// fallando también aquí.
+    async fn temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        Err(SystemdError::Transport {
+            causa: "el puerto del temporizador no está implementado".into(),
+        })
+    }
+
+    /// Habilita persistentemente el temporizador y lo
+    /// arranca esperando su job. Sin nombres del cliente
+    /// y sin guarda de Quadlets.
+    async fn activar_temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        Err(SystemdError::Transport {
+            causa: "el puerto del temporizador no está implementado".into(),
+        })
+    }
+
+    /// Para el temporizador esperando su job y lo
+    /// deshabilita persistentemente.
+    async fn parar_temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        Err(SystemdError::Transport {
+            causa: "el puerto del temporizador no está implementado".into(),
+        })
+    }
+
+    /// Reinicia el temporizador esperando su job: es lo
+    /// que aplica un calendario nuevo tras la recarga.
+    async fn reiniciar_temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        Err(SystemdError::Transport {
+            causa: "el puerto del temporizador no está implementado".into(),
+        })
+    }
+
+    /// Lanza el servicio nativo y espera su job con el
+    /// plazo dado: es pedirle a Podman lo suyo, con su
+    /// vuelta atrás nativa.
+    async fn lanzar_autoactualizacion(
+        &self,
+        _espera: Duration,
+    ) -> Result<EstadoTemporizador, SystemdError> {
+        Err(SystemdError::Transport {
+            causa: "el puerto del temporizador no está implementado".into(),
+        })
     }
 
     /// Pide al gestor una recarga de su configuración (`daemon-reload`).
