@@ -1318,3 +1318,21 @@ remedio y nada SHALL venderse como probado en máquina real.
   contradicen
 - **THEN** la zona SHALL enseñar el conflicto y que se
   protege la unión
+
+### Requirement: Sección de versión de podpot distinguida
+
+La página de actualizaciones SHALL enseñar una sección
+de versión de podpot distinguida de la comprobación de
+servicios, diciendo que no se pregunta nada hasta
+pulsar. Al pulsar SHALL enseñar versión actual, digest
+que corre, digest disponible y veredicto en llano, con
+enlace al procedimiento manual de actualización y
+vuelta atrás. NO SHALL ofrecer actualizar podpot desde
+esa sección.
+
+#### Scenario: Resultado tras pulsar
+
+- **WHEN** la comprobación contesta disponible, al día
+  o no comprobable
+- **THEN** la sección SHALL enseñarlo con su motivo y
+  salida si los hay, sin botón de actualizar podpot

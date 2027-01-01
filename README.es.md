@@ -225,16 +225,27 @@ identidad propia se reconoce también sin declararla
 declarado mandando y la unión protegida en conflicto; y
 el modo SELinux se lee y se enseña con su diagnóstico y
 salidas sin desactivarlo. Ver
-[`docs/despliegue.md`](docs/despliegue.md). Lo que podpot
-**todavía no es**, cada cosa con su fase: publicación
-preparada con botón de versión (fase 6) e interfaz y
-guías bilingües (fase 6). Las fases 0
+[`docs/despliegue.md`](docs/despliegue.md). La publicación
+preparada también está, sin publicar nada: la imagen
+vive en GHCR con etiquetas por versión exacta y
+`latest`, solo amd64, versionado semántico con minor
+por ruptura mientras la mayor sea 0 y actualización
+manual; la página de actualizaciones comprueba la
+versión de podpot solo al pulsar su botón —digest de
+`latest` y etiquetas del repositorio de su imagen
+declarada, sin descargar nada y sin aviso automático— y
+el procedimiento manual de actualización y vuelta atrás
+está escrito, con el workflow de release auditado en
+seco y los cambios que pide listados para la interfaz
+web. Ver [`docs/publicacion.md`](docs/publicacion.md).
+Lo que podpot **todavía no es**, cada cosa con su fase:
+interfaz y guías bilingües (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
 seguro y ciclo de vida por capas), 3 (acciones completas y
 logs de journald), 4 (consumo, terminal y limpieza
 protegida) y 5 (actualizaciones gobernadas y ajustes)
 están cerradas en `development`; la fase 6 está en curso
-con sus PR 1 y 2 hechos; ver
+con sus PR 1, 2 y 3 hechos; ver
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`
@@ -251,7 +262,8 @@ efectiva comprobada tras recrear, temporizador contra
 systemd real, comprobación contra registros reales,
 actualización global y vuelta atrás manual y automática
 contra Podman real y limpieza sin ofrecer la anterior
-protegida incluidos—, la ligereza medirse allí en
+protegida y botón de versión contra GHCR real
+incluidos—, la ligereza medirse allí en
 reposo, mirando, con la periódica armada, durante una
 comprobación y con vigilancia en ventana, la tabla de
 ligereza rellenarse y la release aprobarse expresamente.
@@ -335,7 +347,12 @@ completo es obligatorio aunque el ejemplo publique el puerto solo en
 `127.0.0.1` para tu proxy inverso. El proxy debe preservar el `Host`
 público declarado en `PODPOT_ALLOWED_HOSTS`; publicar en una IP de VPN es
 decisión tuya y no apaga OIDC. Fija una versión o un digest de imagen en
-producción y actualiza a mano; podpot no se autoactualiza a sí mismo. El
+producción y actualiza a mano; podpot no se autoactualiza a sí mismo.
+La imagen vive en GHCR (`ghcr.io/atareao/podpot`,
+etiquetas por versión exacta y `latest`, solo amd64) y
+hasta la primera release tras la puerta puede que aún no
+exista ahí; registro, versionado y vuelta atrás están en
+[`docs/publicacion.md`](docs/publicacion.md). El
 ejemplo monta HOME entero en escritura en la misma ruta dentro y
 fuera más el directorio de ejecución del usuario; la guía de
 despliegue es [`docs/despliegue.md`](docs/despliegue.md), con qué

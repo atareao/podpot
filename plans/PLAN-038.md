@@ -41,17 +41,19 @@ rellenada y aprobación expresa.
    migración de la fase 0 como histórico enlazado y
    guardas de publicación del ejemplo completo.
 2. **Generador gobernado, SELinux e identidad propia
-   automática.** Hecho en local en
-   `feature/generator-and-identity`: detección del
+   automática.** Fusionado como #121: detección del
    generador con versión dicha y aviso si difiere,
    SELinux leído con diagnóstico y salidas sin
    desactivarlo, identidad propia automática que falla
    hacia proteger y zona de despliegue en la principal.
-3. **Publicación preparada y botón de versión.**
-   Pendiente: GHCR y versionado semántico con minor por
-   ruptura escritos, workflow de release auditado sin
-   ejecutarlo, botón de comprobar versión de podpot al
-   pulsar sobre el cliente v2 y vuelta atrás de podpot
+3. **Publicación preparada y botón de versión.** Hecho
+   en local en `feature/release-readiness`: GHCR y
+   versionado semántico con minor por ruptura escritos,
+   workflow de release auditado sin ejecutarlo ni
+   tocarlo con los cambios para la interfaz web
+   listados en la guía, botón de comprobar versión de
+   podpot al pulsar sobre el cliente v2 —digest de
+   `latest` y etiquetas— y vuelta atrás de podpot
    documentada con digest fijado. Sin publicar nada.
 4. **Cimientos de traducción.** Pendiente: archivos por
    idioma, mecanismo propio con presupuesto medido en
@@ -78,7 +80,7 @@ rellenada y aprobación expresa.
 - [x] Generador detectado con versión dicha, SELinux
   documentado e identidad propia automática que falla
   hacia proteger.
-- [ ] Publicación preparada sin ejecutar: GHCR, semántico
+- [x] Publicación preparada sin ejecutar: GHCR, semántico
   con minor por ruptura, solo amd64, workflow auditado,
   botón de versión al pulsar y vuelta atrás de podpot
   documentada.

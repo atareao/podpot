@@ -12,6 +12,7 @@ import {
 } from '../api/temporizador'
 import {
   comprobarActualizaciones,
+  comprobarVersionPodpot,
   comprobacionEnSeco,
   ejecutarUpdateGlobal,
   planUpdateGlobal,
@@ -26,6 +27,7 @@ import type { VistaTemporizador } from '../types/temporizador'
 import type {
   ResultadoDeComprobacion,
   VistaComprobacion,
+  VistaVersionPodpot,
 } from '../types/comprobacion'
 import type { PlanDeUpdate } from '../types/modelo'
 
@@ -34,6 +36,11 @@ type Confirmacion = 'activar' | 'parar' | 'inmediata' | 'hora' | 'quitar-hora' |
 function fecha(ms: number | undefined): string {
   if (ms === undefined) return 'sin fecha conocida'
   return new Date(ms).toLocaleString('es-ES', { hour12: false })
+}
+
+function digestCorto(digest: string | undefined): string {
+  if (digest === undefined) return 'desconocido'
+  return digest.length > 19 ? `${digest.slice(0, 19)}…` : digest
 }
 
 function estadoEnLlano(vista: VistaTemporizador): string {
@@ -130,6 +137,53 @@ function ListaDeComprobacion({
         )
       })}
     </>
+  )
+}
+
+function VersionDePodpot({ vista }: { vista: VistaVersionPodpot }) {
+  const tipo =
+    vista.status === 'available'
+      ? 'warning'
+      : vista.status === 'up_to_date'
+        ? 'success'
+        : 'info'
+  const titulo =
+    vista.status === 'available'
+      ? vista.available_version !== undefined
+        ? `Versión nueva de podpot: ${vista.available_version}`
+        : 'Digest nuevo de podpot'
+      : vista.status === 'up_to_date'
+        ? `Podpot ${vista.current_version} está al día`
+        : 'Versión de podpot no comprobable'
+  return (
+    <Alert
+      type={tipo}
+      showIcon
+      message={titulo}
+      description={
+        <>
+          <div>{vista.message}</div>
+          <div>
+            Versión actual: {vista.current_version}
+            {vista.declared_image !== undefined
+              ? ` · imagen declarada: ${vista.declared_image}`
+              : ''}
+          </div>
+          <div>
+            Digest que corre:{' '}
+            <span title={vista.current_digest}>
+              {digestCorto(vista.current_digest)}
+            </span>
+            {' · '}digest de latest:{' '}
+            <span title={vista.available_digest}>
+              {digestCorto(vista.available_digest)}
+            </span>
+          </div>
+          {vista.remedy !== undefined && <div>Salida: {vista.remedy}.</div>}
+        </>
+      }
+      style={{ marginBottom: 16 }}
+    />
   )
 }
 
@@ -245,6 +299,7 @@ export default function Actualizaciones() {
     mutationFn: comprobacionEnSeco,
     onSuccess: alLanzarComprobacion,
   })
+  const versionPodpot = useMutation({ mutationFn: comprobarVersionPodpot })
   const guardarHora = useMutation({
     mutationFn: () => cambiarHora(hora, vista?.schedule.fingerprint),
     onSuccess: alTerminar,
@@ -544,6 +599,51 @@ export default function Actualizaciones() {
                   </li>
                 ))}
               </ul>
+            )}
+          </section>
+
+          <section aria-label="Versión de podpot" style={{ marginBottom: 24 }}>
+            <Typography.Title level={2}>Versión de podpot</Typography.Title>
+            <Typography.Paragraph type="secondary">
+              Esto es solo podpot, no tus servicios: al pulsar se pregunta
+              al registro de su imagen declarada por el digest de latest y
+              por las etiquetas, sin descargar nada y sin aviso
+              automático. Sin pulsar no se pregunta nada. Actualizar
+              podpot es a mano, con el procedimiento de la guía de
+              publicación, y el panel se corta al reiniciar.
+            </Typography.Paragraph>
+            <Space wrap style={{ marginBottom: 16 }}>
+              <Button
+                type="primary"
+                disabled={ocupado || versionPodpot.isPending}
+                onClick={() => versionPodpot.mutate()}
+              >
+                Comprobar versión de podpot
+              </Button>
+              <a
+                href="https://github.com/atareao/podpot/blob/development/docs/publicacion.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Procedimiento de actualización y vuelta atrás
+              </a>
+            </Space>
+            {versionPodpot.isPending && (
+              <Typography.Paragraph>
+                Preguntando al registro…
+              </Typography.Paragraph>
+            )}
+            {versionPodpot.error !== null && versionPodpot.error !== undefined && (
+              <Alert
+                type="error"
+                showIcon
+                message="No se pudo comprobar la versión de podpot"
+                description={mensajeDeError(versionPodpot.error)}
+                style={{ marginBottom: 16 }}
+              />
+            )}
+            {versionPodpot.data !== undefined && (
+              <VersionDePodpot vista={versionPodpot.data} />
             )}
           </section>
 

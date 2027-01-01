@@ -39,8 +39,12 @@ After=network-online.target
 Wants=network-online.target
 
 [Container]
-# Fija una versión o un digest en producción y actualiza a mano; latest
-# es solo el punto de partida del ejemplo.
+# La imagen vive en GHCR con etiquetas por versión y latest, solo
+# amd64. Fija una versión o un digest en producción y actualiza a
+# mano; latest es solo el punto de partida del ejemplo. Hasta la
+# primera release tras la puerta de release puede que aún no exista
+# en el registro. Registro, versionado y vuelta atrás:
+# docs/publicacion.md en el repositorio.
 Image=ghcr.io/atareao/podpot:latest
 ContainerName=podpot
 # Imprescindible: sin keep-id el bus de usuario montado existe pero no

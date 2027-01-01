@@ -1,6 +1,6 @@
 import { peticion } from './client'
 import type { PlanDeUpdate, PlanDeVueltaAtras, TrabajoDeAccion } from '../types/modelo'
-import type { VistaComprobacion } from '../types/comprobacion'
+import type { VistaComprobacion, VistaVersionPodpot } from '../types/comprobacion'
 
 /** `GET /api/v1/auto-update/check`: última comprobación anotada. */
 export function vistaComprobacion(): Promise<VistaComprobacion> {
@@ -98,4 +98,12 @@ export function ejecutarDescarteVueltaAtras(
       },
     },
   )
+}
+
+/** `POST /api/v1/auto-update/self-version`: solo al pulsar. */
+export function comprobarVersionPodpot(): Promise<VistaVersionPodpot> {
+  return peticion<VistaVersionPodpot>('/auto-update/self-version', {
+    method: 'POST',
+    cuerpo: {},
+  })
 }

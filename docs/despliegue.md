@@ -89,7 +89,12 @@ systemctl --user start podpot.service
 
 Fija una versión o un digest de la imagen en producción y
 actualiza a mano; `latest` es solo el punto de partida
-del ejemplo y podpot no se autoactualiza por defecto.
+del ejemplo y podpot no se autoactualiza por defecto. La
+imagen vive en GHCR con etiquetas por versión y
+`latest`, solo amd64; hasta la primera release tras la
+puerta puede que aún no exista en el registro. Registro,
+versionado, botón de versión y vuelta atrás están en
+[`docs/publicacion.md`](publicacion.md).
 
 ## 4. Qué monta cada línea y por qué
 
@@ -248,3 +253,18 @@ ajuste en todas partes: qué está probado por
 distribución se dice tras la prueba en máquina real de
 la puerta de release, y hasta entonces lo no probado se
 dice como tal.
+
+## 7. Actualizar y volver atrás
+
+Podpot se actualiza a mano: el botón *Comprobar versión
+de podpot* de la página de actualizaciones pregunta al
+registro solo al pulsar —sin aviso automático ni
+telemetría— y enseña versión actual, digest que corre y
+si hay versión nueva. Actualizar es descargar la imagen
+nueva, fijar su versión o digest en el Quadlet propio y
+reiniciar la unidad sabiendo que el panel se corta;
+volver atrás es fijar la versión o el digest anterior y
+reiniciar, por SSH si el panel no responde. El
+procedimiento entero, con qué anotar antes y qué no
+borrar hasta confirmar, está en
+[`docs/publicacion.md`](publicacion.md).

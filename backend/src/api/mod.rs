@@ -245,6 +245,10 @@ pub fn router(state: AppState) -> Router {
             post(temporizador::lanzar_inmediata),
         )
         .route("/auto-update/check", post(comprobacion::comprobar_manual))
+        .route(
+            "/auto-update/self-version",
+            post(comprobacion::comprobar_version),
+        )
         .route("/auto-update/update/plan", post(update::plan_update_global))
         .route("/auto-update/update", post(update::ejecutar_update_global))
         .route(

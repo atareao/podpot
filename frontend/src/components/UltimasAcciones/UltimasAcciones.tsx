@@ -55,6 +55,7 @@ const ACCIONES: Record<string, string> = {
   'update-check': 'Comprobar actualizaciones',
   'update-check-dry-run': 'Comprobación en seco',
   'update-check-periodic': 'Comprobación periódica',
+  'self-version-check': 'Comprobar versión de podpot',
   'update-global-plan': 'Plan de actualización global',
   'update-global': 'Actualización global',
   'rollback-plan': 'Plan de vuelta atrás',
@@ -77,6 +78,9 @@ const RESULTADOS: Record<string, string> = {
   partial: 'parcial',
   cancelled: 'cancelada',
   'already-absent': 'ya no estaba',
+  available: 'disponible',
+  up_to_date: 'al día',
+  not_checkable: 'no comprobable',
 }
 
 function hora(timestampMs: number): string {

@@ -212,6 +212,27 @@ pub async fn entorno_con_comprobacion(
     entorno
 }
 
+/// Como `entorno_con_comprobacion`, con variables extra
+/// para la identidad propia declarada.
+pub async fn entorno_con_comprobacion_y_vars(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<dyn FuenteInventario>,
+    comprobador: Arc<FakeComprobador>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    let mut entorno = montar_con_todo(
+        systemd,
+        None,
+        extra,
+        Arc::new(FakeJournal::new()),
+        inventario,
+        Arc::new(FakeGenerador::valida()),
+    )
+    .await;
+    entorno.state.comprobador = comprobador as Arc<dyn ComprobadorRegistro>;
+    entorno
+}
+
 /// Un entorno para el borrado por capas: systemd, inventario y
 /// borrador inyectados, con variables extra para la identidad propia.
 pub async fn entorno_con_borrado(
