@@ -355,7 +355,7 @@ export function modeloDelPanel(
       detected: [],
       protected: services
         .filter((servicio) => servicio.protected)
-        .map((servicio) => ({ unit: servicio.unit, quadlet: servicio.id })),
+        .map((servicio) => ({ unit: servicio.systemd.expected_unit, quadlet: servicio.id })),
       message: 'la unidad propia no está identificada en el fixture',
     },
     ...campos,
