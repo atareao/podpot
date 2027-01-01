@@ -6,7 +6,9 @@
 //! trabajos y la lista anotada. Sin reautenticación: no
 //! descarga, no ejecuta unidades y no reinicia nada. La
 //! en seco del temporizador es el mismo trabajo acotado
-//! a políticas efectivas, sin duplicar el motor.
+//! a políticas efectivas y la periódica el mismo trabajo
+//! con actor `podpot`, coordinada con el nativo la noche
+//! que este dispara: sin duplicar motor ni noche.
 
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
@@ -16,19 +18,44 @@ use serde::Deserialize;
 use crate::api::response::ApiResponse;
 use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::SessionIdentity;
-use crate::comprobacion::{VistaComprobacion, ahora_ms, anotar, comprobar, vista_anotada};
+use crate::comprobacion::{
+    AlcanceComprobacion, EstadoPeriodica, VistaComprobacion, ahora_ms, alcance_incluye,
+    anotaciones, anotar_con_omitidos, comprobar, marcar_digest_avisado, vista_anotada,
+};
 use crate::error::AppError;
 use crate::modelo;
+use crate::periodica::{misma_noche, proxima_debida};
 use crate::state::AppState;
 use crate::trabajos::{ElementoTrabajo, NuevoTrabajo, Trabajo};
+use crate::webhook::{EventoWebhook, enviar_con_reintento};
 
 /// `GET /api/v1/auto-update/check`
 pub async fn obtener_comprobacion(
     State(state): State<AppState>,
 ) -> Result<ApiResponse<VistaComprobacion>, AppError> {
-    Ok(ApiResponse::new(vista_anotada(
-        &state.estado_actualizaciones,
-    )))
+    let mut vista = vista_anotada(&state.estado_actualizaciones);
+    let ajustes = state.ajustes.actuales();
+    let omitidas = vista
+        .last_check
+        .as_ref()
+        .map(|ultima| ultima.skipped_services.clone())
+        .unwrap_or_default();
+    let proxima = state.periodica.proxima().or_else(|| {
+        proxima_debida(
+            &ajustes,
+            vista.last_check.as_ref().map(|ultima| ultima.checked_at_ms),
+            ahora_ms(),
+            &state.periodica.zona(),
+        )
+    });
+    vista.periodic = Some(EstadoPeriodica {
+        frequency: ajustes.check_frequency.as_str().to_owned(),
+        time: ajustes.check_time.clone(),
+        next_check_at_ms: proxima,
+        timezone: state.periodica.zona().nombre().to_owned(),
+        skipped_services: omitidas,
+    });
+    Ok(ApiResponse::new(vista))
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,6 +74,32 @@ fn cuerpo_vacio(cuerpo: &Bytes) -> Result<(), AppError> {
     Ok(())
 }
 
+/// De dónde nace una comprobación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OrigenComprobacion {
+    Manual,
+    EnSeco,
+    Periodica,
+}
+
+impl OrigenComprobacion {
+    fn como_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::EnSeco => "dry_run",
+            Self::Periodica => "periodic",
+        }
+    }
+
+    fn en_llano(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::EnSeco => "en seco",
+            Self::Periodica => "periódica",
+        }
+    }
+}
+
 /// `POST /api/v1/auto-update/check`
 pub async fn comprobar_manual(
     State(state): State<AppState>,
@@ -57,7 +110,7 @@ pub async fn comprobar_manual(
     let identidad = identidad.map(|Extension(identidad)| identidad);
     Ok((
         StatusCode::ACCEPTED,
-        ApiResponse::new(lanzar(&state, identidad, false).await),
+        ApiResponse::new(lanzar(&state, identidad, OrigenComprobacion::Manual, None).await),
     ))
 }
 
@@ -71,14 +124,25 @@ pub async fn comprobacion_en_seco(
     let identidad = identidad.map(|Extension(identidad)| identidad);
     Ok((
         StatusCode::ACCEPTED,
-        ApiResponse::new(lanzar(&state, identidad, true).await),
+        ApiResponse::new(lanzar(&state, identidad, OrigenComprobacion::EnSeco, None).await),
     ))
+}
+
+/// Lanza la periódica debida: la llama el planificador,
+/// con actor `podpot` y coordinación al ejecutar.
+pub(crate) async fn lanzar_periodica(state: &AppState, debida_ms: i64) -> Trabajo {
+    lanzar(state, None, OrigenComprobacion::Periodica, Some(debida_ms)).await
 }
 
 /// Nace el trabajo con los elementos de la foto y al
 /// ejecutar re-resuelve: lo que cambió en cola se
 /// comprueba como está, no como estaba.
-async fn lanzar(state: &AppState, identidad: Option<SessionIdentity>, en_seco: bool) -> Trabajo {
+async fn lanzar(
+    state: &AppState,
+    identidad: Option<SessionIdentity>,
+    origen: OrigenComprobacion,
+    debida_ms: Option<i64>,
+) -> Trabajo {
     let foto = modelo::construir(
         &state.config,
         state.systemd.as_ref(),
@@ -89,11 +153,8 @@ async fn lanzar(state: &AppState, identidad: Option<SessionIdentity>, en_seco: b
         .services
         .iter()
         .filter(|servicio| {
-            !en_seco
-                || matches!(
-                    servicio.auto_update_policy.effective.as_deref(),
-                    Some("registry") | Some("local")
-                )
+            origen != OrigenComprobacion::EnSeco
+                || alcance_incluye(AlcanceComprobacion::SoloEfectivas, servicio)
         })
         .map(|servicio| {
             ElementoTrabajo::pendiente(servicio.id.clone(), servicio.systemd.expected_unit.clone())
@@ -104,18 +165,21 @@ async fn lanzar(state: &AppState, identidad: Option<SessionIdentity>, en_seco: b
         .iter()
         .map(|tarjeta| tarjeta.id.clone())
         .collect();
-    let actor = identidad
-        .as_ref()
-        .map(|identidad| identidad.sub.clone())
-        .unwrap_or_else(|| "sin-sesion".to_owned());
+    let actor = match origen {
+        OrigenComprobacion::Periodica => "podpot".to_owned(),
+        _ => identidad
+            .as_ref()
+            .map(|identidad| identidad.sub.clone())
+            .unwrap_or_else(|| "sin-sesion".to_owned()),
+    };
     let nuevo = NuevoTrabajo {
         kind: "update-check".to_owned(),
         actor,
         target_type: "auto-update".to_owned(),
-        target_id: if en_seco {
-            "timer-dry-run".to_owned()
-        } else {
-            "check".to_owned()
+        target_id: match origen {
+            OrigenComprobacion::EnSeco => "timer-dry-run".to_owned(),
+            OrigenComprobacion::Periodica => "periodic".to_owned(),
+            OrigenComprobacion::Manual => "check".to_owned(),
         },
         card_ids: tarjetas,
         claves: vec!["update-check".to_owned()],
@@ -130,6 +194,33 @@ async fn lanzar(state: &AppState, identidad: Option<SessionIdentity>, en_seco: b
                 estado_app.inventario.as_ref(),
             )
             .await;
+            // Coordinación: la noche que el nativo dispara,
+            // las políticas efectivas las mira él y la
+            // periódica las anota omitidas; la manual y la
+            // en seco no se excluyen de nada.
+            let mut alcance = match origen {
+                OrigenComprobacion::EnSeco => AlcanceComprobacion::SoloEfectivas,
+                _ => AlcanceComprobacion::Todos,
+            };
+            let mut omitidos: Vec<String> = Vec::new();
+            if origen == OrigenComprobacion::Periodica
+                && let Some(debida) = debida_ms
+                && let Ok(temporizador) = estado_app.systemd.temporizador().await
+                && temporizador.timer.activa()
+                && let Some(proximo) = temporizador.next_elapse_at_ms
+                && misma_noche(debida, proximo, &estado_app.periodica.zona())
+            {
+                alcance = AlcanceComprobacion::SinEfectivas;
+                omitidos = foto
+                    .services
+                    .iter()
+                    .filter(|servicio| {
+                        alcance_incluye(AlcanceComprobacion::SoloEfectivas, servicio)
+                    })
+                    .map(|servicio| servicio.id.clone())
+                    .collect();
+            }
+            let avisados_antes = anotaciones(&estado_app.estado_actualizaciones);
             let inventario = estado_app.inventario.inventario().await.ok();
             let resultados = comprobar(
                 &foto,
@@ -137,7 +228,7 @@ async fn lanzar(state: &AppState, identidad: Option<SessionIdentity>, en_seco: b
                 estado_app.comprobador.as_ref(),
                 estado_app.config.home_dir.as_deref(),
                 estado_app.config.runtime_dir.as_deref(),
-                en_seco,
+                alcance,
                 ahora_ms(),
             )
             .await;
@@ -163,20 +254,38 @@ async fn lanzar(state: &AppState, identidad: Option<SessionIdentity>, en_seco: b
                 ));
                 control.elemento_terminado(elemento);
             }
-            let ultima = anotar(
+            for omitido in &omitidos {
+                let unidad = foto
+                    .services
+                    .iter()
+                    .find(|servicio| &servicio.id == omitido)
+                    .map(|servicio| servicio.systemd.expected_unit.clone())
+                    .unwrap_or_default();
+                let mut elemento = ElementoTrabajo::pendiente(omitido.clone(), unidad);
+                elemento.status = "skipped".to_owned();
+                elemento.code = Some("skipped_native_timer".to_owned());
+                elemento.message = Some(
+                    "omitida por temporizador nativo: su política efectiva la aplica Podman esta noche"
+                        .to_owned(),
+                );
+                control.elemento_terminado(elemento);
+            }
+            let ultima = anotar_con_omitidos(
                 &estado_app.estado_actualizaciones,
-                if en_seco { "dry_run" } else { "manual" },
+                origen.como_str(),
                 &resultados,
+                &omitidos,
                 ahora_ms(),
             );
             control.linea(
                 None,
                 &format!(
-                    "comprobación {}: {} disponibles, {} al día, {} no comprobables{}; no se descargó nada",
-                    if en_seco { "en seco" } else { "manual" },
+                    "comprobación {}: {} disponibles, {} al día, {} no comprobables, {} omitidas por temporizador nativo{}; no se descargó nada",
+                    origen.en_llano(),
                     ultima.available,
                     ultima.up_to_date,
                     ultima.not_checkable,
+                    ultima.skipped,
                     if ultima.annotated {
                         ""
                     } else {
@@ -185,20 +294,79 @@ async fn lanzar(state: &AppState, identidad: Option<SessionIdentity>, en_seco: b
                 ),
             );
             // Una línea de resumen en el registro, nunca
-            // una por servicio ni credencial alguna.
-            registrar_accion(
-                identidad.as_ref(),
-                if en_seco {
-                    "update-check-dry-run"
-                } else {
-                    "update-check"
-                },
-                &format!(
-                    "{} disponibles, {} al día, {} no comprobables",
-                    ultima.available, ultima.up_to_date, ultima.not_checkable
-                ),
-                if ultima.annotated { "ok" } else { "failed" },
+            // una por servicio ni credencial alguna. La
+            // periódica firma podpot.
+            let resumen = format!(
+                "{} disponibles, {} al día, {} no comprobables, {} omitidas por temporizador nativo",
+                ultima.available, ultima.up_to_date, ultima.not_checkable, ultima.skipped
             );
+            let desenlace = if ultima.annotated { "ok" } else { "failed" };
+            match origen {
+                OrigenComprobacion::Periodica => {
+                    crate::acciones::registrar(
+                        "podpot",
+                        "update-check-periodic",
+                        &resumen,
+                        desenlace,
+                    );
+                }
+                OrigenComprobacion::EnSeco => {
+                    registrar_accion(
+                        identidad.as_ref(),
+                        "update-check-dry-run",
+                        &resumen,
+                        desenlace,
+                    );
+                }
+                OrigenComprobacion::Manual => {
+                    registrar_accion(identidad.as_ref(), "update-check", &resumen, desenlace);
+                }
+            }
+            // Webhook de disponible: una vez por digest
+            // nuevo, solo si Ajustes lo activa, hay URL y
+            // la comprobación quedó anotada; la en seco no
+            // tiene efectos y no avisa.
+            if origen != OrigenComprobacion::EnSeco
+                && ultima.annotated
+                && estado_app.ajustes.actuales().webhook_update_available
+                && let Some(avisador) = estado_app.webhook.actual()
+            {
+                for resultado in resultados
+                    .iter()
+                    .filter(|resultado| resultado.status == "available")
+                {
+                    let Some(digest) = resultado
+                        .remote_digest
+                        .clone()
+                        .or_else(|| resultado.resolved_image_id.clone())
+                    else {
+                        continue;
+                    };
+                    let ya_avisado = avisados_antes
+                        .get(&resultado.service_id)
+                        .and_then(|anotacion| anotacion.notified_digest.as_deref())
+                        == Some(digest.as_str());
+                    if ya_avisado {
+                        continue;
+                    }
+                    let evento = EventoWebhook::disponible(
+                        resultado.card_id.clone(),
+                        resultado.card_name.clone(),
+                        resultado.service_id.clone(),
+                        resultado.unit.clone(),
+                        resultado.declared_image.clone(),
+                        digest.clone(),
+                        ahora_ms(),
+                    );
+                    if enviar_con_reintento(avisador.as_ref(), &evento).await {
+                        marcar_digest_avisado(
+                            &estado_app.estado_actualizaciones,
+                            &resultado.service_id,
+                            &digest,
+                        );
+                    }
+                }
+            }
             avisar_modelo(&estado_app);
         })
     })
@@ -261,7 +429,7 @@ mod tests {
         }
     }
 
-    async fn casa() -> (Entorno, Arc<FakeComprobador>) {
+    async fn casa() -> (Entorno, Arc<FakeComprobador>, Arc<FakeSystemd>) {
         let comprobador = Arc::new(
             FakeComprobador::new()
                 .con_digest("docker.io/library/nginx:latest", NUEVO)
@@ -307,8 +475,9 @@ mod tests {
                 ),
             ],
         };
+        let systemd = Arc::new(FakeSystemd::new());
         let entorno = entorno_con_comprobacion(
-            Arc::new(FakeSystemd::new()),
+            systemd.clone(),
             Arc::new(FakeInventario::con(inventario)),
             comprobador.clone(),
         )
@@ -358,7 +527,7 @@ mod tests {
             ),
         )
         .expect("fixture fijado");
-        (entorno, comprobador)
+        (entorno, comprobador, systemd)
     }
 
     async fn esperar_trabajo(entorno: &Entorno, id: &str) -> Value {
@@ -402,7 +571,7 @@ mod tests {
     /// descargar y con fuentes deduplicadas.
     #[tokio::test]
     async fn comprobar_lista_cada_via_sin_descargar() {
-        let (entorno, comprobador) = casa().await;
+        let (entorno, comprobador, _systemd) = casa().await;
         let trabajo = comprobar_y_esperar(&entorno, "/api/v1/auto-update/check").await;
         assert_eq!(trabajo["state"], "completed_with_failures", "{trabajo}");
 
@@ -512,7 +681,7 @@ mod tests {
     /// La en seco solo mira políticas efectivas.
     #[tokio::test]
     async fn en_seco_solo_politicas_efectivas() {
-        let (entorno, comprobador) = casa().await;
+        let (entorno, comprobador, _systemd) = casa().await;
         comprobar_y_esperar(&entorno, "/api/v1/auto-update/timer/dry-run").await;
         let (_status, cuerpo) = peticion_json(
             &entorno.app(),
@@ -532,7 +701,7 @@ mod tests {
     /// Cuerpo con campos: 400 y nada se comprueba.
     #[tokio::test]
     async fn cuerpo_con_campos_no_comprueba() {
-        let (entorno, comprobador) = casa().await;
+        let (entorno, comprobador, _systemd) = casa().await;
         let (status, _cuerpo) = peticion_json(
             &entorno.app(),
             Method::POST,
@@ -542,5 +711,100 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(comprobador.pedidos().is_empty());
+    }
+    /// La periódica la noche del nativo omite políticas
+    /// efectivas, comprueba el resto y firma podpot.
+    #[tokio::test]
+    async fn periodica_coordina_con_el_temporizador() {
+        let (entorno, _comprobador, systemd) = casa().await;
+        entorno
+            .state()
+            .periodica
+            .fijar_zona(crate::periodica::ZonaHoraria::utc());
+        let debida = 1_798_000_000_000i64; // 2026-12-23 04:26 UTC
+        let mut temporizador = systemd.temporizador_actual();
+        temporizador.timer.exists = true;
+        temporizador.timer.active_state = Some(crate::systemd::ActiveState::Active);
+        temporizador.next_elapse_at_ms = Some(debida + 3_600_000);
+        systemd.fijar_temporizador(temporizador);
+
+        let trabajo = super::lanzar_periodica(entorno.state(), debida).await;
+        assert_eq!(trabajo.actor, "podpot");
+        let terminado = esperar_trabajo(&entorno, &trabajo.id).await;
+        let omitido = terminado["elements"]
+            .as_array()
+            .expect("elementos")
+            .iter()
+            .find(|e| e["id"] == "web.container")
+            .expect("web omitida");
+        assert_eq!(omitido["status"], "skipped", "{terminado}");
+        assert_eq!(omitido["code"], "skipped_native_timer", "{terminado}");
+
+        let (_status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/auto-update/check",
+            json!({}),
+        )
+        .await;
+        let datos = &cuerpo["data"];
+        assert_eq!(datos["last_check"]["origin"], "periodic", "{datos}");
+        assert_eq!(datos["last_check"]["skipped"], 1, "{datos}");
+        assert_eq!(
+            datos["last_check"]["skipped_services"][0], "web.container",
+            "{datos}"
+        );
+        assert_eq!(datos["periodic"]["frequency"], "daily", "{datos}");
+        assert_eq!(
+            datos["periodic"]["skipped_services"][0], "web.container",
+            "{datos}"
+        );
+        // Los sin política sí se comprobaron.
+        assert_eq!(
+            por_servicio(&datos["services"], "otra.container")["status"],
+            "available",
+            "{datos}"
+        );
+        let ventana = crate::acciones::ventana();
+        assert!(
+            ventana.iter().any(|entrada| {
+                entrada.actor == "podpot" && entrada.action == "update-check-periodic"
+            }),
+            "la periódica firma podpot en el registro"
+        );
+    }
+
+    /// Webhook de disponible: una vez por digest nuevo.
+    #[tokio::test]
+    async fn webhook_de_disponible_una_vez_por_digest() {
+        let (entorno, _comprobador, _systemd) = casa().await;
+        let mut ajustes = entorno.state().ajustes.actuales();
+        ajustes.webhook_update_available = true;
+        ajustes.webhook =
+            crate::ajustes::WebhookAjuste::Url("https://example.test/hook".to_owned());
+        entorno
+            .state()
+            .ajustes
+            .guardar(ajustes, None)
+            .expect("guardar ajustes");
+        let webhook = Arc::new(crate::webhook::fake::FakeWebhook::new());
+        entorno.state().webhook.fijar(Some(webhook.clone()));
+
+        comprobar_y_esperar(&entorno, "/api/v1/auto-update/check").await;
+        let primeros = webhook.intentos().len();
+        assert!(primeros > 0, "avisa de los disponibles");
+        assert!(
+            webhook
+                .intentos()
+                .iter()
+                .all(|evento| evento.event == "update_available" && evento.remote_digest.is_some()),
+            "claves de disponible"
+        );
+        comprobar_y_esperar(&entorno, "/api/v1/auto-update/check").await;
+        assert_eq!(
+            webhook.intentos().len(),
+            primeros,
+            "mismo digest no repite aviso"
+        );
     }
 }

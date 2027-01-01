@@ -20,6 +20,7 @@ use crate::comprobacion::{ClienteRegistro, ComprobadorRegistro};
 use crate::config::Config;
 use crate::consumo::{ColectorConsumo, ObjetivosDelModelo};
 use crate::editor::generador::ValidadorQuadlet;
+use crate::periodica::Planificador;
 use crate::podman::{
     BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman, TerminalPodman,
 };
@@ -142,6 +143,10 @@ pub struct AppState {
     /// directo y en pruebas el doble, para que ninguna
     /// prueba salga a la red.
     pub comprobador: Arc<dyn ComprobadorRegistro>,
+    /// El planificador de la comprobación periódica:
+    /// próxima debida y zona; la tarea la arranca el
+    /// binario, no esta composición.
+    pub periodica: Arc<Planificador>,
 }
 
 impl AppState {
@@ -223,6 +228,7 @@ impl AppState {
             estado_actualizaciones,
             webhook,
             comprobador: Arc::new(ClienteRegistro::new()),
+            periodica: Arc::new(Planificador::new()),
         }
     }
 

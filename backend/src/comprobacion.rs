@@ -90,6 +90,10 @@ pub struct ResultadoServicio {
     pub resolved_image_id: Option<String>,
     /// Cuándo se comprobó, en milisegundos.
     pub checked_at_ms: i64,
+    /// Si hay imagen anterior guardada de una
+    /// actualización anterior por podpot.
+    #[serde(default)]
+    pub previous_image_saved: bool,
 }
 
 /// La última comprobación anotada, con su resumen.
@@ -113,6 +117,83 @@ pub struct UltimaComprobacion {
     /// Montaje exacto que falta para anotar, si falta.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing_mount: Option<String>,
+    /// Servicios omitidos por el temporizador nativo.
+    #[serde(default)]
+    pub skipped: usize,
+    /// Archivos omitidos por el temporizador nativo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_services: Vec<String>,
+}
+
+/// La imagen anterior guardada de un servicio: lo que
+/// la vuelta atrás futura usará, anotado antes de
+/// descargar. Sin botón todavía; se enseña guardada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagenAnteriorGuardada {
+    /// Archivo `.container` del servicio.
+    pub service_id: String,
+    /// Nombre visible del servicio.
+    #[serde(default)]
+    pub service_name: String,
+    /// Tarjeta del servicio.
+    #[serde(default)]
+    pub card_id: String,
+    /// Nombre de la tarjeta.
+    #[serde(default)]
+    pub card_name: String,
+    /// Unidad del servicio.
+    #[serde(default)]
+    pub unit: String,
+    /// Referencia declarada al actualizar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_image: Option<String>,
+    /// Identificador de la imagen anterior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_image_id: Option<String>,
+    /// Digest de la imagen anterior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_image_digest: Option<String>,
+    /// Digests de repositorio de la anterior.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous_repo_digests: Vec<String>,
+    /// Identificador de la candidata tras descargar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_image_id: Option<String>,
+    /// Digest de la candidata conocida.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidate_digest: Option<String>,
+    /// Cuándo se anotó la actualización.
+    #[serde(default)]
+    pub updated_at_ms: i64,
+    /// Origen: `card`, `entity`, `selected` o
+    /// `all_available`.
+    #[serde(default)]
+    pub origin: String,
+    /// Marca de revertida, para el PR de vuelta atrás.
+    #[serde(default)]
+    pub reverted: bool,
+    /// Bloqueo de reintento vigente hasta, si lo hay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_blocked_until_ms: Option<i64>,
+    /// Último digest avisado por webhook.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notified_digest: Option<String>,
+}
+
+/// El estado de la comprobación periódica para la página.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EstadoPeriodica {
+    /// Frecuencia de Ajustes.
+    pub frequency: String,
+    /// Hora diaria o semanal de Ajustes.
+    pub time: String,
+    /// Próxima comprobación debida, si está armada.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_check_at_ms: Option<i64>,
+    /// Zona horaria del sistema aplicada.
+    pub timezone: String,
+    /// Omitidas por temporizador en la última.
+    pub skipped_services: Vec<String>,
 }
 
 /// La vista de comprobación para la página.
@@ -123,6 +204,12 @@ pub struct VistaComprobacion {
     pub last_check: Option<UltimaComprobacion>,
     /// Resultado anotado por servicio, ordenado.
     pub services: Vec<ResultadoServicio>,
+    /// Imágenes anteriores guardadas, ordenadas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous_images: Vec<ImagenAnteriorGuardada>,
+    /// Estado de la periódica, si la API lo compone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub periodic: Option<EstadoPeriodica>,
 }
 
 /// Una referencia de registro ya parseada.
@@ -861,12 +948,59 @@ pub fn ahora_ms() -> i64 {
         .unwrap_or_default()
 }
 
+/// Las anotaciones de anterior guardadas en el estado.
+pub fn anteriores_guardadas(estado: &EstadoActualizaciones) -> Vec<ImagenAnteriorGuardada> {
+    let tabla = estado.tabla();
+    let mut anteriores: Vec<ImagenAnteriorGuardada> = tabla
+        .get("updates")
+        .and_then(|valor| valor.as_table())
+        .map(|actualizaciones| {
+            actualizaciones
+                .values()
+                .filter_map(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
+                .filter(|anterior| {
+                    anterior.previous_image_id.is_some() || anterior.previous_image_digest.is_some()
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    anteriores.sort_by(|a, b| a.service_id.cmp(&b.service_id));
+    anteriores
+}
+
+/// Todas las anotaciones por servicio, incluidas las que
+/// solo guardan digest avisado o bloqueo de revertida.
+pub fn anotaciones(estado: &EstadoActualizaciones) -> BTreeMap<String, ImagenAnteriorGuardada> {
+    let tabla = estado.tabla();
+    tabla
+        .get("updates")
+        .and_then(|valor| valor.as_table())
+        .map(|actualizaciones| {
+            actualizaciones
+                .iter()
+                .filter_map(|(id, valor)| {
+                    valor
+                        .clone()
+                        .try_into::<ImagenAnteriorGuardada>()
+                        .ok()
+                        .map(|anotacion| (id.clone(), anotacion))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Lee la vista anotada del estado persistente.
 pub fn vista_anotada(estado: &EstadoActualizaciones) -> VistaComprobacion {
     let tabla = estado.tabla();
     let last_check = tabla
         .get("last_check")
         .and_then(|valor| valor.clone().try_into::<UltimaComprobacion>().ok());
+    let previous_images = anteriores_guardadas(estado);
+    let con_anterior: std::collections::BTreeSet<&str> = previous_images
+        .iter()
+        .map(|anterior| anterior.service_id.as_str())
+        .collect();
     let mut services: Vec<ResultadoServicio> = tabla
         .get("services")
         .and_then(|valor| valor.as_table())
@@ -877,10 +1011,15 @@ pub fn vista_anotada(estado: &EstadoActualizaciones) -> VistaComprobacion {
                 .collect()
         })
         .unwrap_or_default();
+    for servicio in &mut services {
+        servicio.previous_image_saved = con_anterior.contains(servicio.service_id.as_str());
+    }
     services.sort_by(|a, b| a.service_id.cmp(&b.service_id));
     VistaComprobacion {
         last_check,
         services,
+        previous_images,
+        periodic: None,
     }
 }
 
@@ -890,6 +1029,19 @@ pub fn anotar(
     estado: &EstadoActualizaciones,
     origen: &str,
     resultados: &[ResultadoServicio],
+    checked_at_ms: i64,
+) -> UltimaComprobacion {
+    anotar_con_omitidos(estado, origen, resultados, &[], checked_at_ms)
+}
+
+/// Como [`anotar`], con los omitidos por el temporizador
+/// nativo dichos en la última: no se fingen comprobados
+/// y su resultado anterior queda como estaba.
+pub fn anotar_con_omitidos(
+    estado: &EstadoActualizaciones,
+    origen: &str,
+    resultados: &[ResultadoServicio],
+    omitidos: &[String],
     checked_at_ms: i64,
 ) -> UltimaComprobacion {
     let mut ultima = UltimaComprobacion {
@@ -910,23 +1062,27 @@ pub fn anotar(
         annotated: true,
         annotation_error: None,
         missing_mount: None,
+        skipped: omitidos.len(),
+        skipped_services: omitidos.to_vec(),
     };
-    let mut tabla = estado.tabla();
-    tabla.insert("schema_version".to_owned(), toml::Value::Integer(1));
-    let mut servicios = tabla
-        .get("services")
-        .and_then(|valor| valor.as_table().cloned())
-        .unwrap_or_default();
-    for resultado in resultados {
-        if let Ok(valor) = toml::Value::try_from(resultado) {
-            servicios.insert(resultado.service_id.clone(), valor);
+    let resultados: Vec<ResultadoServicio> = resultados.to_vec();
+    let ultima_para_guardar = ultima.clone();
+    let guardado = estado.mutar(|tabla| {
+        let mut servicios = tabla
+            .get("services")
+            .and_then(|valor| valor.as_table().cloned())
+            .unwrap_or_default();
+        for resultado in &resultados {
+            if let Ok(valor) = toml::Value::try_from(resultado) {
+                servicios.insert(resultado.service_id.clone(), valor);
+            }
         }
-    }
-    tabla.insert("services".to_owned(), toml::Value::Table(servicios));
-    if let Ok(valor) = toml::Value::try_from(&ultima) {
-        tabla.insert("last_check".to_owned(), valor);
-    }
-    if let Err(error) = estado.guardar_tabla(tabla, None) {
+        tabla.insert("services".to_owned(), toml::Value::Table(servicios));
+        if let Ok(valor) = toml::Value::try_from(&ultima_para_guardar) {
+            tabla.insert("last_check".to_owned(), valor);
+        }
+    });
+    if let Err(error) = guardado {
         ultima.annotated = false;
         match error {
             AjustesError::SoloLectura(degradado) => {
@@ -943,6 +1099,112 @@ pub fn anotar(
         }
     }
     ultima
+}
+
+/// Anota anterior y candidata antes de descargar o
+/// reiniciar. Sin poder anotar, quien llama no descarga.
+pub fn anotar_actualizacion(
+    estado: &EstadoActualizaciones,
+    anotaciones_nuevas: &[ImagenAnteriorGuardada],
+) -> Result<(), AjustesError> {
+    let nuevas: Vec<ImagenAnteriorGuardada> = anotaciones_nuevas.to_vec();
+    estado.mutar(|tabla| {
+        let mut actualizaciones = tabla
+            .get("updates")
+            .and_then(|valor| valor.as_table().cloned())
+            .unwrap_or_default();
+        for nueva in &nuevas {
+            // El digest avisado y el bloqueo de revertida
+            // sobreviven a una actualización nueva; la
+            // anterior y la candidata son las de ahora.
+            let mut fusionada = nueva.clone();
+            if let Some(previa) = actualizaciones
+                .get(&nueva.service_id)
+                .and_then(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
+            {
+                if fusionada.notified_digest.is_none() {
+                    fusionada.notified_digest = previa.notified_digest;
+                }
+                if fusionada.rollback_blocked_until_ms.is_none() {
+                    fusionada.rollback_blocked_until_ms = previa.rollback_blocked_until_ms;
+                    fusionada.reverted = previa.reverted;
+                }
+            }
+            if let Ok(valor) = toml::Value::try_from(&fusionada) {
+                actualizaciones.insert(nueva.service_id.clone(), valor);
+            }
+        }
+        tabla.insert("updates".to_owned(), toml::Value::Table(actualizaciones));
+    })
+}
+
+/// Completa la candidata con lo resuelto tras descargar.
+pub fn completar_candidatas(
+    estado: &EstadoActualizaciones,
+    candidatas: &[(String, Option<String>, Option<String>)],
+) {
+    let candidatas: Vec<(String, Option<String>, Option<String>)> = candidatas.to_vec();
+    let _ = estado.mutar(|tabla| {
+        let mut actualizaciones = tabla
+            .get("updates")
+            .and_then(|valor| valor.as_table().cloned())
+            .unwrap_or_default();
+        for (servicio, identificador, digest) in &candidatas {
+            if let Some(mut anotacion) = actualizaciones
+                .get(servicio)
+                .and_then(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
+            {
+                if identificador.is_some() {
+                    anotacion.candidate_image_id = identificador.clone();
+                }
+                if digest.is_some() {
+                    anotacion.candidate_digest = digest.clone();
+                }
+                if let Ok(valor) = toml::Value::try_from(&anotacion) {
+                    actualizaciones.insert(servicio.clone(), valor);
+                }
+            }
+        }
+        tabla.insert("updates".to_owned(), toml::Value::Table(actualizaciones));
+    });
+}
+
+/// Guarda el digest ya avisado por webhook de un servicio.
+pub fn marcar_digest_avisado(estado: &EstadoActualizaciones, servicio: &str, digest: &str) {
+    let servicio = servicio.to_owned();
+    let digest = digest.to_owned();
+    let _ = estado.mutar(|tabla| {
+        let mut actualizaciones = tabla
+            .get("updates")
+            .and_then(|valor| valor.as_table().cloned())
+            .unwrap_or_default();
+        let mut anotacion = actualizaciones
+            .get(&servicio)
+            .and_then(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
+            .unwrap_or(ImagenAnteriorGuardada {
+                service_id: servicio.clone(),
+                service_name: String::new(),
+                card_id: String::new(),
+                card_name: String::new(),
+                unit: String::new(),
+                declared_image: None,
+                previous_image_id: None,
+                previous_image_digest: None,
+                previous_repo_digests: Vec::new(),
+                candidate_image_id: None,
+                candidate_digest: None,
+                updated_at_ms: 0,
+                origin: String::new(),
+                reverted: false,
+                rollback_blocked_until_ms: None,
+                notified_digest: None,
+            });
+        anotacion.notified_digest = Some(digest);
+        if let Ok(valor) = toml::Value::try_from(&anotacion) {
+            actualizaciones.insert(servicio, valor);
+        }
+        tabla.insert("updates".to_owned(), toml::Value::Table(actualizaciones));
+    });
 }
 
 /// Aplica la marca de disponible vigente a la instantánea.
@@ -1004,10 +1266,36 @@ struct SalidaFuente {
     referencia: Option<ReferenciaRegistro>,
 }
 
-/// Comprueba los servicios pedidos sin descargar nada.
-///
-/// `solo_efectivas` acota a política efectiva activa: es
-/// la en seco del temporizador, con el mismo motor.
+/// A qué servicios alcanza una comprobación.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlcanceComprobacion {
+    /// Todos: manual y periódica sin coordinación.
+    Todos,
+    /// Solo política efectiva: la en seco del nativo.
+    SoloEfectivas,
+    /// Sin política efectiva: la periódica coordinada
+    /// la noche del temporizador nativo.
+    SinEfectivas,
+}
+
+fn efectiva(servicio: &Servicio) -> bool {
+    matches!(
+        servicio.auto_update_policy.effective.as_deref(),
+        Some("registry") | Some("local")
+    )
+}
+
+/// Si el alcance incluye al servicio.
+pub fn alcance_incluye(alcance: AlcanceComprobacion, servicio: &Servicio) -> bool {
+    match alcance {
+        AlcanceComprobacion::Todos => true,
+        AlcanceComprobacion::SoloEfectivas => efectiva(servicio),
+        AlcanceComprobacion::SinEfectivas => !efectiva(servicio),
+    }
+}
+
+/// Comprueba los servicios pedidos sin descargar nada,
+/// con el mismo motor para manual, en seco y periódica.
 #[allow(clippy::too_many_arguments)]
 pub async fn comprobar(
     foto: &InstantaneaModelo,
@@ -1015,19 +1303,13 @@ pub async fn comprobar(
     comprobador: &dyn ComprobadorRegistro,
     home: Option<&Path>,
     runtime: Option<&Path>,
-    solo_efectivas: bool,
+    alcance: AlcanceComprobacion,
     checked_at_ms: i64,
 ) -> Vec<ResultadoServicio> {
     let elegidos: Vec<&Servicio> = foto
         .services
         .iter()
-        .filter(|servicio| {
-            !solo_efectivas
-                || matches!(
-                    servicio.auto_update_policy.effective.as_deref(),
-                    Some("registry") | Some("local")
-                )
-        })
+        .filter(|servicio| alcance_incluye(alcance, servicio))
         .collect();
 
     // Fuentes deduplicadas como en Update.
@@ -1309,6 +1591,7 @@ fn resultado_de(
         current_image_digest: servicio.podman.image_digest.clone(),
         resolved_image_id: resolved_image_id.clone(),
         checked_at_ms,
+        previous_image_saved: false,
     };
     let no_comprobable =
         |resultado: &mut ResultadoServicio, code: &str, message: String, remedy: Option<String>| {

@@ -8,9 +8,10 @@
 //! protege o se bloquea el plan entero dicho. Sin foto
 //! completa no hay lista exacta que valga.
 //!
-//! La imagen anterior de una vuelta atrás se protege en
-//! la fase 5 sobre este cálculo; aquí manda lo
-//! referenciado y lo usado por contenedores existentes.
+//! La imagen anterior anotada y la candidata de una
+//! actualización por podpot también quedan fuera, por
+//! identificador y digest; estado ilegible bloquea las
+//! categorías de imágenes dicho, sin bloquear el resto.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -125,6 +126,22 @@ pub struct PlanLimpieza {
     pub blockers: Vec<BloqueoFoto>,
     /// Categorías en orden fijo.
     pub categories: Vec<CategoriaLimpieza>,
+    /// Bloqueos solo de imágenes: estado ilegible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_blockers: Vec<BloqueoFoto>,
+}
+
+/// Lo que el estado de actualizaciones protege: anterior
+/// y candidata por identificador y digest, y si el
+/// estado es ilegible y las imágenes se bloquean.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProteccionActualizaciones {
+    /// Identificadores de imagen protegidos.
+    pub ids: BTreeSet<String>,
+    /// Digests de repositorio protegidos.
+    pub digests: BTreeSet<String>,
+    /// Estado ilegible: imágenes bloqueadas.
+    pub ilegible: bool,
 }
 
 impl PlanLimpieza {
@@ -205,6 +222,16 @@ fn es_red_de_sistema(nombre: &str, driver: Option<&str>) -> bool {
 /// Con bloqueos, las categorías van vacías: no se ofrece
 /// una lista a medias que luego haya que desdecir.
 pub fn calcular_plan(foto: &FotoParaLimpieza) -> PlanLimpieza {
+    calcular_plan_con_proteccion(foto, &ProteccionActualizaciones::default())
+}
+
+/// Calcula el plan protegiendo además anterior y
+/// candidata anotadas; estado ilegible vacía imágenes y
+/// caché con bloqueo dicho y deja el resto ofrecible.
+pub fn calcular_plan_con_proteccion(
+    foto: &FotoParaLimpieza,
+    proteccion: &ProteccionActualizaciones,
+) -> PlanLimpieza {
     let instantanea = &foto.instantanea;
     let mut blockers = foto.bloqueos.clone();
 
@@ -477,6 +504,17 @@ pub fn calcular_plan(foto: &FotoParaLimpieza) -> PlanLimpieza {
             imagenes_protegidas.insert(imagen.id.clone());
         }
     }
+    for imagen in &inventario.imagenes {
+        if proteccion.ids.contains(&imagen.id)
+            || proteccion.digests.contains(&imagen.id)
+            || imagen
+                .digests
+                .iter()
+                .any(|digest| proteccion.digests.contains(digest))
+        {
+            imagenes_protegidas.insert(imagen.id.clone());
+        }
+    }
     for red in &inventario.redes {
         if es_red_de_sistema(&red.nombre, red.driver.as_deref()) || !red.contenedores.is_empty() {
             redes_protegidas.insert(red.nombre.clone());
@@ -514,7 +552,8 @@ pub fn calcular_plan(foto: &FotoParaLimpieza) -> PlanLimpieza {
             })
             .collect()
     };
-    let imagenes: Vec<ElementoLimpieza> = if bloqueado {
+    let imagenes_bloqueadas = bloqueado || proteccion.ilegible;
+    let imagenes: Vec<ElementoLimpieza> = if imagenes_bloqueadas {
         Vec::new()
     } else {
         inventario
@@ -542,7 +581,7 @@ pub fn calcular_plan(foto: &FotoParaLimpieza) -> PlanLimpieza {
             })
             .collect()
     };
-    let cache: Vec<ElementoLimpieza> = if bloqueado {
+    let cache: Vec<ElementoLimpieza> = if imagenes_bloqueadas {
         Vec::new()
     } else {
         inventario
@@ -658,11 +697,21 @@ pub fn calcular_plan(foto: &FotoParaLimpieza) -> PlanLimpieza {
             .is_none()
     });
 
+    let image_blockers = if proteccion.ilegible {
+        vec![bloqueo(
+            "update_state_unreadable",
+            "el estado de actualizaciones es ilegible: no se ofrecen imágenes ni caché hasta resolverlo, porque la anterior guardada podría estar entre ellas".to_owned(),
+            None,
+        )]
+    } else {
+        Vec::new()
+    };
     PlanLimpieza {
         generated_at: instantanea.generated_at,
         executable: blockers.is_empty(),
         blockers,
         categories,
+        image_blockers,
     }
 }
 
@@ -946,5 +995,45 @@ mod tests {
         let plan = calcular_plan(&foto(Vec::new(), Vec::new(), inventario));
         assert_eq!(ids(&plan, "containers"), ["c-parado"]);
         assert!(ids(&plan, "images").is_empty());
+    }
+    #[test]
+    fn anterior_y_candidata_protegidas_y_estado_ilegible_bloquea_imagenes() {
+        let mut candidata = imagen("sha256:candidata", Some("nginx:rc"));
+        candidata.digests = vec!["docker.io/library/nginx@sha256:cand".to_owned()];
+        let inventario = Inventario {
+            volumenes: vec![VolumenReal {
+                nombre: "huerfano".to_owned(),
+                ..Default::default()
+            }],
+            imagenes: vec![
+                imagen("sha256:anterior", Some("nginx:1.26")),
+                candidata,
+                imagen("sha256:libre", Some("redis:7")),
+                imagen("sha256:cache", None),
+            ],
+            ..Default::default()
+        };
+        let foto = foto(Vec::new(), Vec::new(), inventario);
+        let proteccion = ProteccionActualizaciones {
+            ids: ["sha256:anterior".to_owned()].into_iter().collect(),
+            digests: ["docker.io/library/nginx@sha256:cand".to_owned()]
+                .into_iter()
+                .collect(),
+            ilegible: false,
+        };
+        let plan = calcular_plan_con_proteccion(&foto, &proteccion);
+        assert_eq!(ids(&plan, "images"), ["sha256:libre"]);
+        assert_eq!(ids(&plan, "build_cache"), ["sha256:cache"]);
+
+        let ilegible = ProteccionActualizaciones {
+            ilegible: true,
+            ..ProteccionActualizaciones::default()
+        };
+        let plan = calcular_plan_con_proteccion(&foto, &ilegible);
+        assert!(plan.executable, "el resto sigue ofrecible");
+        assert!(ids(&plan, "images").is_empty());
+        assert!(ids(&plan, "build_cache").is_empty());
+        assert_eq!(ids(&plan, "volumes"), ["huerfano"]);
+        assert_eq!(plan.image_blockers[0].code, "update_state_unreadable");
     }
 }

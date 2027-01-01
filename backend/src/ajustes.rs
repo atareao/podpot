@@ -252,6 +252,9 @@ pub struct AjustesEnCasa {
     semilla_webhook: Option<String>,
     avisos: Vec<String>,
     interior: Mutex<InteriorAjustes>,
+    /// Generación que sube al guardar: despierta al
+    /// planificador periódico sin sondeo corto.
+    cambios: tokio::sync::watch::Sender<u64>,
 }
 
 impl fmt::Debug for AjustesEnCasa {
@@ -287,12 +290,25 @@ impl AjustesEnCasa {
                 "archivo de ajustes ilegible: valores seguros y error enseñado en Ajustes"
             );
         }
+        let (cambios, _) = tokio::sync::watch::channel(0);
         Self {
             ruta,
             semilla_webhook,
             avisos,
             interior: Mutex::new(interior),
+            cambios,
         }
+    }
+
+    /// Los valores vigentes, sin la foto entera.
+    pub fn actuales(&self) -> Ajustes {
+        self.interior.lock().expect("ajustes").ajustes.clone()
+    }
+
+    /// Suscripción a guardados, para recalcular la
+    /// próxima comprobación periódica al momento.
+    pub fn suscribir_cambios(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.cambios.subscribe()
     }
 
     /// La foto vigente para enseñar.
@@ -379,6 +395,7 @@ impl AjustesEnCasa {
         interior.corrupto = false;
         interior.huella = huella_en_disco(ruta);
         drop(interior);
+        self.cambios.send_modify(|generacion| *generacion += 1);
         Ok(self.foto())
     }
 }
@@ -894,16 +911,18 @@ pub fn degradado_escritura(ruta: Option<&Path>, que: &str) -> Option<Degradado> 
     }
 }
 
-/// Estado de actualizaciones persistente, vacío y real.
+/// Estado de actualizaciones persistente.
 ///
-/// En este PR nace la casa: esquema versionado sin
-/// servicios, lectura que no tumba el arranque y
-/// guardado serializado con huella. Quien escriba
-/// última comprobación o imagen anterior entra por
-/// aquí en los PR siguientes.
+/// Esquema versionado con última comprobación, resultado
+/// por servicio e imagen anterior y candidata anotadas
+/// antes de actualizar; lectura que no tumba el arranque
+/// y guardado serializado con huella.
 pub struct EstadoActualizaciones {
     ruta: Option<PathBuf>,
     interior: Mutex<InteriorEstado>,
+    /// Generación que sube al anotar: el planificador
+    /// recalcula desde la última comprobación persistida.
+    cambios: tokio::sync::watch::Sender<u64>,
 }
 
 struct InteriorEstado {
@@ -952,10 +971,24 @@ impl EstadoActualizaciones {
                 "archivo de estado de actualizaciones ilegible"
             );
         }
+        let (cambios, _) = tokio::sync::watch::channel(0);
         Self {
             ruta,
             interior: Mutex::new(interior),
+            cambios,
         }
+    }
+
+    /// Suscripción a anotaciones del estado.
+    pub fn suscribir_cambios(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.cambios.subscribe()
+    }
+
+    /// Si el estado es ilegible: copia previa al guardar
+    /// y limpieza bloqueando imágenes mientras tanto.
+    pub fn ilegible(&self) -> bool {
+        let interior = self.interior.lock().expect("estado");
+        interior.corrupto || interior.error_archivo.is_some()
     }
 
     /// El resumen para la vista de Ajustes.
@@ -976,6 +1009,53 @@ impl EstadoActualizaciones {
 
     /// Guarda la tabla entera con huella y copia si corrupto.
     pub fn guardar_tabla(
+        &self,
+        tabla: toml::Table,
+        huella_leida: Option<&Huella>,
+    ) -> Result<(), AjustesError> {
+        self.escribir(tabla, huella_leida)
+    }
+
+    /// Muta la tabla bajo el mismo candado que comprueba
+    /// la huella y escribe: anotar anterior, comprobar y
+    /// guardar el digest avisado no se pisan claves entre
+    /// sí, y lo desconocido se conserva.
+    pub fn mutar<T>(&self, mutador: impl FnOnce(&mut toml::Table) -> T) -> Result<T, AjustesError> {
+        if let Some(degradado) = degradado_escritura(self.ruta.as_deref(), "estado") {
+            return Err(AjustesError::SoloLectura(degradado));
+        }
+        let ruta = self.ruta.as_ref().expect("sin degradado hay ruta");
+        let mut interior = self.interior.lock().expect("estado");
+        let en_disco = huella_en_disco(ruta);
+        match (&en_disco, interior.huella.as_ref()) {
+            (Some(actual), Some(esperada)) if !actual.coincide_con(esperada) => {
+                return Err(AjustesError::Conflicto);
+            }
+            (Some(_), None) => return Err(AjustesError::Conflicto),
+            _ => {}
+        }
+        if interior.corrupto {
+            copiar_corrupto(ruta)?;
+        }
+        let mut tabla = interior.tabla.clone();
+        tabla.insert(
+            "schema_version".to_owned(),
+            toml::Value::Integer(SCHEMA_VERSION),
+        );
+        let salida = mutador(&mut tabla);
+        let texto = toml::to_string(&tabla)
+            .map_err(|_| AjustesError::Escritura("el estado no serializa".to_owned()))?;
+        escribir_atomico(ruta, texto.as_bytes())?;
+        interior.tabla = tabla;
+        interior.error_archivo = None;
+        interior.corrupto = false;
+        interior.huella = huella_en_disco(ruta);
+        drop(interior);
+        self.cambios.send_modify(|generacion| *generacion += 1);
+        Ok(salida)
+    }
+
+    fn escribir(
         &self,
         tabla: toml::Table,
         huella_leida: Option<&Huella>,
@@ -1004,6 +1084,8 @@ impl EstadoActualizaciones {
         interior.error_archivo = None;
         interior.corrupto = false;
         interior.huella = huella_en_disco(ruta);
+        drop(interior);
+        self.cambios.send_modify(|generacion| *generacion += 1);
         Ok(())
     }
 

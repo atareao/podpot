@@ -1,4 +1,4 @@
-//! El webhook de fallida y recuperación: detección y envío.
+//! El webhook de fallida, recuperación y disponible.
 //!
 //! Sin URL efectiva no hay avisador y no sale ninguna
 //! llamada: cero telemetría. La URL manda desde Ajustes,
@@ -54,14 +54,17 @@ pub struct FotoAnterior {
     servicios: BTreeMap<String, EstadoConocido>,
 }
 
-/// Un aviso de transición, tal y como viaja al receptor.
+/// Un aviso, tal y como viaja al receptor.
 ///
-/// Las claves son exactamente estas: un test las fija para
-/// que ningún campo nuevo —logs, contenido, la URL— entre
-/// en el payload sin decisión expresa.
+/// Las claves son exactamente las de su evento: un test
+/// las fija para que ningún campo nuevo —logs, contenido,
+/// la URL— entre en el payload sin decisión expresa.
+/// Transición lleva estados; disponible lleva imagen
+/// declarada y digest, y nunca los estados.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EventoWebhook {
-    /// `unit_failed` o `unit_recovered`.
+    /// `unit_failed`, `unit_recovered` o
+    /// `update_available`.
     pub event: String,
     /// Identidad de la tarjeta del servicio.
     pub card_id: String,
@@ -71,12 +74,46 @@ pub struct EventoWebhook {
     pub service: String,
     /// Unidad systemd del servicio.
     pub unit: String,
-    /// Estado activo anterior.
-    pub previous_state: String,
-    /// Estado activo nuevo.
-    pub new_state: String,
-    /// La hora de la comparación, en milisegundos.
+    /// Estado activo anterior, en transiciones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_state: Option<String>,
+    /// Estado activo nuevo, en transiciones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_state: Option<String>,
+    /// Imagen declarada, en disponible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declared_image: Option<String>,
+    /// Digest nuevo, en disponible.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_digest: Option<String>,
+    /// La hora del aviso, en milisegundos.
     pub timestamp_ms: i64,
+}
+
+impl EventoWebhook {
+    /// El aviso de actualización disponible de un servicio.
+    pub fn disponible(
+        card_id: String,
+        card_name: String,
+        service: String,
+        unit: String,
+        declared_image: Option<String>,
+        remote_digest: String,
+        timestamp_ms: i64,
+    ) -> Self {
+        Self {
+            event: "update_available".to_owned(),
+            card_id,
+            card_name,
+            service,
+            unit,
+            previous_state: None,
+            new_state: None,
+            declared_image,
+            remote_digest: Some(remote_digest),
+            timestamp_ms,
+        }
+    }
 }
 
 impl FotoAnterior {
@@ -133,8 +170,10 @@ impl FotoAnterior {
                         card_name: conocido.card_name.clone(),
                         service: servicio.id.clone(),
                         unit: conocido.unit.clone(),
-                        previous_state: anterior.active_state.clone(),
-                        new_state: nuevo.to_owned(),
+                        previous_state: Some(anterior.active_state.clone()),
+                        new_state: Some(nuevo.to_owned()),
+                        declared_image: None,
+                        remote_digest: None,
                         timestamp_ms,
                     });
                 }
@@ -220,7 +259,7 @@ impl WebhookVivo {
 /// bloquear nada. La entrada en el registro de acciones
 /// lleva actor `podpot` y objetivo el servicio; la URL
 /// nunca entra.
-pub async fn enviar_con_reintento(avisador: &dyn AvisadorWebhook, evento: &EventoWebhook) {
+pub async fn enviar_con_reintento(avisador: &dyn AvisadorWebhook, evento: &EventoWebhook) -> bool {
     let resultado = match avisador.enviar(evento).await {
         Ok(()) => Ok(()),
         Err(_) => {
@@ -232,6 +271,7 @@ pub async fn enviar_con_reintento(avisador: &dyn AvisadorWebhook, evento: &Event
     match resultado {
         Ok(()) => {
             crate::acciones::registrar("podpot", "webhook", &evento.service, "ok");
+            true
         }
         Err(motivo) => {
             tracing::warn!(
@@ -241,6 +281,7 @@ pub async fn enviar_con_reintento(avisador: &dyn AvisadorWebhook, evento: &Event
                 "el aviso de webhook no se pudo entregar tras el reintento"
             );
             crate::acciones::registrar("podpot", "webhook", &evento.service, "error");
+            false
         }
     }
 }
@@ -462,8 +503,8 @@ mod tests {
         assert_eq!(eventos[0].card_id, "label:web");
         assert_eq!(eventos[0].service, "web.container");
         assert_eq!(eventos[0].unit, "web.service");
-        assert_eq!(eventos[0].previous_state, "active");
-        assert_eq!(eventos[0].new_state, "failed");
+        assert_eq!(eventos[0].previous_state.as_deref(), Some("active"));
+        assert_eq!(eventos[0].new_state.as_deref(), Some("failed"));
         assert_eq!(eventos[0].timestamp_ms, 1000);
 
         // Seguir fallida no repite el aviso.
@@ -472,7 +513,7 @@ mod tests {
         let eventos = foto.comparar(&instantanea(Some("active")), 3000);
         assert_eq!(eventos.len(), 1);
         assert_eq!(eventos[0].event, "unit_recovered");
-        assert_eq!(eventos[0].previous_state, "failed");
+        assert_eq!(eventos[0].previous_state.as_deref(), Some("failed"));
     }
 
     #[test]
@@ -518,8 +559,10 @@ mod tests {
             card_name: "web".to_owned(),
             service: "web.container".to_owned(),
             unit: "web.service".to_owned(),
-            previous_state: "active".to_owned(),
-            new_state: "failed".to_owned(),
+            previous_state: Some("active".to_owned()),
+            new_state: Some("failed".to_owned()),
+            declared_image: None,
+            remote_digest: None,
             timestamp_ms: 1000,
         };
         let valor = serde_json::to_value(&evento).expect("el evento serializa");
@@ -544,6 +587,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn el_payload_de_disponible_lleva_exactamente_sus_claves() {
+        let evento = EventoWebhook::disponible(
+            "label:web".to_owned(),
+            "web".to_owned(),
+            "web.container".to_owned(),
+            "web.service".to_owned(),
+            Some("docker.io/library/nginx:latest".to_owned()),
+            "sha256:nuevo".to_owned(),
+            1000,
+        );
+        let valor = serde_json::to_value(&evento).expect("serializa");
+        let claves: Vec<&str> = valor
+            .as_object()
+            .expect("objeto")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            claves,
+            [
+                "card_id",
+                "card_name",
+                "declared_image",
+                "event",
+                "remote_digest",
+                "service",
+                "timestamp_ms",
+                "unit"
+            ]
+        );
+        assert_eq!(valor["event"], "update_available");
+    }
+
     #[tokio::test]
     async fn un_fallo_se_reintenta_una_vez_y_el_segundo_se_registra() {
         let evento = EventoWebhook {
@@ -552,8 +629,10 @@ mod tests {
             card_name: "web".to_owned(),
             service: "web-reintento.container".to_owned(),
             unit: "web-reintento.service".to_owned(),
-            previous_state: "active".to_owned(),
-            new_state: "failed".to_owned(),
+            previous_state: Some("active".to_owned()),
+            new_state: Some("failed".to_owned()),
+            declared_image: None,
+            remote_digest: None,
             timestamp_ms: 1000,
         };
 

@@ -1,4 +1,4 @@
-//! Las rutas de Update manual por tarjeta.
+//! Las rutas de Update manual por tarjeta y global.
 //!
 //! `POST /api/v1/model/cards/{id}/update/plan` resuelve el plan
 //! contra el modelo reconstruido sin tocar nada y
@@ -16,7 +16,8 @@
 //! comparación del identificador resuelto y reinicio solo de lo
 //! que corría y cambió. Una tarjeta parada se queda parada, un
 //! fallo nombra el servicio sin detener el resto y la imagen
-//! vieja queda en disco como huérfana para la limpieza. La
+//! anterior queda anotada antes de descargar y protegida
+//! en limpieza. La
 //! propia en marcha pide reautenticación reciente antes de
 //! nacer el trabajo, porque podría reiniciarse y el panel se
 //! cortaría unos segundos. Cada servicio se registra en el
@@ -24,7 +25,7 @@
 //! contenido ni secretos, y la salida se mezcla en el flujo de
 //! cada tarjeta afectada.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use axum::body::Bytes;
@@ -34,12 +35,17 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
+use crate::ajustes::AjustesError;
 use crate::api::borrado::BloqueoDelPlan;
 use crate::api::build::{TarjetaAfectada, bloqueo_de_servicio_para};
 use crate::api::modelo::{bloqueo_de_recurso, construir, fallo_publicable, unidades_de_tarjeta};
 use crate::api::response::ApiResponse;
 use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
+use crate::comprobacion::{
+    ImagenAnteriorGuardada, ahora_ms, anotaciones, anotar_actualizacion, completar_candidatas,
+    vista_anotada,
+};
 use crate::error::AppError;
 use crate::modelo::{
     InstantaneaModelo, Recurso, Servicio, identificador_resuelto, normalizar_imagen,
@@ -87,6 +93,33 @@ pub struct ServicioDelPlan {
     /// Bloqueo de este servicio: no se actualiza y no detiene al resto.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocker: Option<BloqueoDelPlan>,
+    /// Tarjeta del servicio.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub card_id: String,
+    /// Nombre de la tarjeta.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub card_name: String,
+    /// Si es la propia de podpot.
+    #[serde(default)]
+    pub protected: bool,
+    /// Si ya hay imagen anterior guardada.
+    #[serde(default)]
+    pub previous_image_saved: bool,
+}
+
+/// Un servicio excluido del plan global, dicho.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExcluidoDelPlan {
+    /// Archivo del servicio excluido.
+    pub service_id: String,
+    /// Tarjeta del servicio.
+    pub card_id: String,
+    /// Nombre de la tarjeta.
+    pub card_name: String,
+    /// Código estable de la exclusión.
+    pub code: String,
+    /// Motivo en lenguaje llano.
+    pub message: String,
 }
 
 /// Una fuente de actualización deduplicada dentro del plan.
@@ -137,6 +170,12 @@ pub struct PlanDeUpdate {
     /// Si ejecutarlo pide reautenticación reciente: la propia en
     /// marcha podría reiniciarse y el panel se cortaría.
     pub requires_reauth: bool,
+    /// Modo global: `selected` o `all_available`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Excluidos del plan global, dichos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded: Vec<ExcluidoDelPlan>,
 }
 
 /// Las listas confirmadas que la ejecución devuelve.
@@ -145,6 +184,31 @@ pub struct PlanDeUpdate {
 struct ConfirmarUpdate {
     services: Vec<String>,
     sources: Vec<String>,
+    #[serde(default)]
+    excluded: Vec<String>,
+}
+
+/// El cuerpo del plan global.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PedirPlanGlobal {
+    mode: String,
+    #[serde(default)]
+    services: Vec<String>,
+}
+
+/// El cuerpo de ejecución global: modo, pedidos y las
+/// listas exactas que el plan enseñó.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConfirmarGlobal {
+    mode: String,
+    #[serde(default)]
+    requested_services: Vec<String>,
+    confirmed_services: Vec<String>,
+    confirmed_sources: Vec<String>,
+    #[serde(default)]
+    confirmed_excluded: Vec<String>,
 }
 
 /// Un servicio ya resuelto, propio para que el trabajo lo ejecute
@@ -159,6 +223,11 @@ struct ServicioInterno {
     blocker: Option<(String, String)>,
     container_id: Option<String>,
     expected_name: Option<String>,
+    card_id: String,
+    card_name: String,
+    service_name: String,
+    declared_image: Option<String>,
+    candidate_digest: Option<String>,
 }
 
 /// Una fuente ya resuelta para ejecutar.
@@ -410,6 +479,59 @@ fn resolver_tarjeta(
         .iter()
         .filter_map(|id| foto.services.iter().find(|s| &s.id == id).cloned())
         .collect();
+    Ok(resolver_servicios(
+        state,
+        foto,
+        inventario,
+        servicios,
+        OpcionesResolucion {
+            target_type: "card".to_owned(),
+            target_id: tarjeta.id.clone(),
+            target_name: tarjeta.name.clone(),
+            tarjeta_objetivo: Some(tarjeta.id.clone()),
+            mode: None,
+            excluded: Vec::new(),
+            bloqueos_globales: true,
+            bloqueos_por_servicio: BTreeMap::new(),
+        },
+    ))
+}
+
+/// Cómo se resuelve un conjunto de servicios.
+struct OpcionesResolucion {
+    target_type: String,
+    target_id: String,
+    target_name: String,
+    tarjeta_objetivo: Option<String>,
+    mode: Option<String>,
+    excluded: Vec<ExcluidoDelPlan>,
+    /// Tarjeta: un servicio inválido bloquea la lista
+    /// entera. Global: bloquea solo ese servicio dicho.
+    bloqueos_globales: bool,
+    bloqueos_por_servicio: BTreeMap<String, (String, String)>,
+}
+
+/// Resuelve servicios de una o varias tarjetas: fuentes
+/// deduplicadas entre tarjetas y bloqueos por servicio.
+fn resolver_servicios(
+    state: &AppState,
+    foto: &InstantaneaModelo,
+    inventario: Option<&Inventario>,
+    servicios: Vec<Servicio>,
+    opciones: OpcionesResolucion,
+) -> Resolucion {
+    let anotadas = anotaciones(&state.estado_actualizaciones);
+    let vista = vista_anotada(&state.estado_actualizaciones);
+    let candidato_de: BTreeMap<&str, Option<String>> = vista
+        .services
+        .iter()
+        .map(|resultado| {
+            (
+                resultado.service_id.as_str(),
+                resultado.remote_digest.clone(),
+            )
+        })
+        .collect();
 
     let mut bloqueos: Vec<BloqueoDelPlan> = Vec::new();
     let mut fuentes: Vec<FuenteInterna> = Vec::new();
@@ -417,19 +539,30 @@ fn resolver_tarjeta(
     let mut del_plan: Vec<ServicioDelPlan> = Vec::new();
 
     for servicio in &servicios {
+        let mut bloqueo_servicio: Option<(String, String)> =
+            opciones.bloqueos_por_servicio.get(&servicio.id).cloned();
         if let Some(bloqueo) = bloqueo_de_servicio_para(servicio, "la lista de actualización") {
-            bloqueos.push(bloqueo);
+            if opciones.bloqueos_globales {
+                bloqueos.push(bloqueo);
+            } else if bloqueo_servicio.is_none() {
+                bloqueo_servicio = Some((bloqueo.code, bloqueo.message));
+            }
         }
         if servicio.image.is_none() {
-            bloqueos.push(BloqueoDelPlan {
-                code: "no_image_declared".to_owned(),
-                message: format!(
-                    "{} no declara Image=: no hay imagen que actualizar",
-                    servicio.id
-                ),
-                file_name: Some(servicio.id.clone()),
-                used_by: Vec::new(),
-            });
+            let mensaje = format!(
+                "{} no declara Image=: no hay imagen que actualizar",
+                servicio.id
+            );
+            if opciones.bloqueos_globales {
+                bloqueos.push(BloqueoDelPlan {
+                    code: "no_image_declared".to_owned(),
+                    message: mensaje,
+                    file_name: Some(servicio.id.clone()),
+                    used_by: Vec::new(),
+                });
+            } else if bloqueo_servicio.is_none() {
+                bloqueo_servicio = Some(("no_image_declared".to_owned(), mensaje));
+            }
         }
 
         let (kind, source_id, source_image, recurso) = fuente_de_servicio(foto, servicio);
@@ -459,8 +592,9 @@ fn resolver_tarjeta(
 
         // Bloqueos por servicio: no detienen al resto, se atribuyen
         // a quien dependía de ellos como su fallo al ejecutar.
-        let mut blocker: Option<(String, String)> = None;
-        if kind == "registry"
+        let mut blocker: Option<(String, String)> = bloqueo_servicio;
+        if blocker.is_none()
+            && kind == "registry"
             && servicio
                 .references
                 .iter()
@@ -473,9 +607,10 @@ fn resolver_tarjeta(
                     servicio.id
                 ),
             ));
-        } else if let Some(bloqueo_fuente) = &fuente.blocker {
-            blocker = Some(bloqueo_fuente.clone());
-        } else if kind == "local"
+        } else if blocker.is_none() && fuente.blocker.is_some() {
+            blocker = fuente.blocker.clone();
+        } else if blocker.is_none()
+            && kind == "local"
             && inventario.is_some()
             && resuelto(inventario, source_image.as_deref()).is_none()
         {
@@ -497,6 +632,11 @@ fn resolver_tarjeta(
             blocker: blocker.clone(),
             container_id: servicio.podman.id.clone(),
             expected_name: servicio.podman.expected_name.clone(),
+            card_id: servicio.card_id.clone(),
+            card_name: servicio.card_name.clone(),
+            service_name: servicio.name.clone(),
+            declared_image: servicio.image.clone(),
+            candidate_digest: candidato_de.get(servicio.id.as_str()).cloned().flatten(),
         };
         del_plan.push(ServicioDelPlan {
             service_id: servicio.id.clone(),
@@ -515,34 +655,39 @@ fn resolver_tarjeta(
                 file_name: Some(servicio.id.clone()),
                 used_by: Vec::new(),
             }),
+            card_id: servicio.card_id.clone(),
+            card_name: servicio.card_name.clone(),
+            protected: servicio.protected || state.config.es_quadlet_propia(&servicio.id),
+            previous_image_saved: anotadas.get(&servicio.id).is_some_and(|anotacion| {
+                anotacion.previous_image_id.is_some() || anotacion.previous_image_digest.is_some()
+            }),
         });
         internos.push(interno);
     }
 
     let fuentes_plan: Vec<FuenteDelPlan> = fuentes
         .iter()
-        .map(|fuente| fuente_del_plan(foto, fuente, Some(&tarjeta.id)))
+        .map(|fuente| fuente_del_plan(foto, fuente, opciones.tarjeta_objetivo.as_deref()))
         .collect();
 
-    let propia_en_marcha = servicios.iter().any(|servicio| {
-        en_marcha(servicio)
-            && (tarjeta.protected
-                || servicio.protected
-                || state.config.es_quadlet_propia(&servicio.id))
-    });
-    let propia = tarjeta.protected
-        || servicios
-            .iter()
-            .any(|s| s.protected || state.config.es_quadlet_propia(&s.id));
+    let es_propia =
+        |servicio: &Servicio| servicio.protected || state.config.es_quadlet_propia(&servicio.id);
+    let propia_en_marcha = servicios
+        .iter()
+        .any(|servicio| en_marcha(servicio) && es_propia(servicio));
+    let propia = servicios.iter().any(es_propia);
     let mut warnings = Vec::new();
     if propia_en_marcha {
-        warnings.push(
+        warnings.push(if opciones.target_type == "card" {
             "esta es la tarjeta de podpot: si la imagen cambió, el panel se cortará unos segundos al reiniciarla"
-                .to_owned(),
-        );
+                .to_owned()
+        } else {
+            "la propia de podpot entra seleccionada expresamente: si la imagen cambió, el panel se cortará unos segundos al reiniciarla"
+                .to_owned()
+        });
     } else if propia {
         warnings.push(
-            "esta es la tarjeta de podpot y está parada: Update descarga sin levantarla y la imagen nueva espera a su próximo arranque"
+            "la propia de podpot está parada: Update descarga sin levantarla y la imagen nueva espera a su próximo arranque"
                 .to_owned(),
         );
     }
@@ -557,35 +702,216 @@ fn resolver_tarjeta(
     if bloqueos.is_empty() && actualizables == 0 {
         bloqueos.push(BloqueoDelPlan {
             code: "no_updatable_services".to_owned(),
-            message:
+            message: if opciones.mode.is_some() {
+                "ningún servicio del plan puede actualizarse: revisa los excluidos y el bloqueo de cada uno"
+                    .to_owned()
+            } else {
                 "ningún servicio de la tarjeta puede actualizarse: revisa el bloqueo de cada uno"
-                    .to_owned(),
+                    .to_owned()
+            },
+            file_name: None,
+            used_by: Vec::new(),
+        });
+    }
+    // Sin poder anotar la anterior no se descarga nada:
+    // es la promesa de la vuelta atrás futura.
+    if actualizables > 0
+        && let Some(degradado) = state.estado_actualizaciones.resumen().read_only
+    {
+        bloqueos.push(BloqueoDelPlan {
+            code: "update_state_unwritable".to_owned(),
+            message: format!(
+                "no se puede anotar la imagen anterior en el estado: {}. Montaje que falta: {}",
+                degradado.reason, degradado.missing_mount
+            ),
             file_name: None,
             used_by: Vec::new(),
         });
     }
 
-    let destinos = destinos_de(foto, &fuentes_plan, Some(&tarjeta.id));
-    Ok(Resolucion {
+    let destinos = destinos_de(foto, &fuentes_plan, opciones.tarjeta_objetivo.as_deref());
+    Resolucion {
         plan: PlanDeUpdate {
-            target_type: "card".to_owned(),
-            target_id: tarjeta.id.clone(),
-            target_name: tarjeta.name.clone(),
+            target_type: opciones.target_type,
+            target_id: opciones.target_id,
+            target_name: opciones.target_name,
             services: del_plan,
             sources: fuentes_plan,
             warnings,
             executable: bloqueos.is_empty(),
             blockers: bloqueos,
             requires_reauth: propia_en_marcha,
+            mode: opciones.mode,
+            excluded: opciones.excluded,
         },
         servicios: internos,
         fuentes,
         destinos,
-    })
+    }
+}
+
+/// Resuelve la selección global o todo lo disponible.
+fn resolver_global(
+    state: &AppState,
+    foto: &InstantaneaModelo,
+    inventario: Option<&Inventario>,
+    mode: &str,
+    pedidos: &[String],
+) -> Resolucion {
+    let vista = vista_anotada(&state.estado_actualizaciones);
+    let resultado_de: BTreeMap<&str, &crate::comprobacion::ResultadoServicio> = vista
+        .services
+        .iter()
+        .map(|resultado| (resultado.service_id.as_str(), resultado))
+        .collect();
+    let anotadas = anotaciones(&state.estado_actualizaciones);
+    let ahora = ahora_ms();
+    let bloqueo_revertido = |servicio: &Servicio| -> Option<(String, String)> {
+        let anotacion = anotadas.get(&servicio.id)?;
+        let hasta = anotacion.rollback_blocked_until_ms?;
+        (anotacion.reverted && hasta > ahora).then(|| {
+            (
+                "rollback_blocked".to_owned(),
+                format!(
+                    "{} fue revertido y su candidata sigue bloqueada: no se reintenta en silencio",
+                    servicio.id
+                ),
+            )
+        })
+    };
+    let es_propia =
+        |servicio: &Servicio| servicio.protected || state.config.es_quadlet_propia(&servicio.id);
+
+    let mut excluded: Vec<ExcluidoDelPlan> = Vec::new();
+    let mut bloqueos_por_servicio: BTreeMap<String, (String, String)> = BTreeMap::new();
+    let mut servicios: Vec<Servicio> = Vec::new();
+
+    if mode == "all_available" {
+        for servicio in foto
+            .services
+            .iter()
+            .filter(|servicio| servicio.update_available)
+        {
+            let exclusion = if es_propia(servicio) {
+                Some((
+                    "self_not_dragged".to_owned(),
+                    "la propia de podpot no entra arrastrada por un todo: selecciónala expresamente si quieres actualizarla"
+                        .to_owned(),
+                ))
+            } else if let Some(bloqueo) = bloqueo_revertido(servicio) {
+                Some(bloqueo)
+            } else if resultado_de
+                .get(servicio.id.as_str())
+                .is_some_and(|resultado| resultado.status == "not_checkable")
+            {
+                Some((
+                    "not_checkable".to_owned(),
+                    format!(
+                        "{} no se pudo comprobar: no entra en todo lo disponible",
+                        servicio.id
+                    ),
+                ))
+            } else if fuente_de_servicio(foto, servicio).0 == "registry"
+                && servicio
+                    .references
+                    .iter()
+                    .any(|referencia| referencia.key == "AuthFile")
+            {
+                Some((
+                    "auth_file_not_inherited".to_owned(),
+                    format!(
+                        "{} declara AuthFile= y el pull por la API de Podman no hereda esa credencial: declara un .image para su imagen y referéncialo",
+                        servicio.id
+                    ),
+                ))
+            } else {
+                None
+            };
+            match exclusion {
+                Some((code, message)) => excluded.push(ExcluidoDelPlan {
+                    service_id: servicio.id.clone(),
+                    card_id: servicio.card_id.clone(),
+                    card_name: servicio.card_name.clone(),
+                    code,
+                    message,
+                }),
+                None => servicios.push(servicio.clone()),
+            }
+        }
+    } else {
+        // selected: lo pedido entra aunque no conste
+        // disponible; lo desconocido o repetido se excluye
+        // dicho y el resto sigue.
+        let mut vistos: BTreeSet<&str> = BTreeSet::new();
+        for pedido in pedidos {
+            if !vistos.insert(pedido.as_str()) {
+                excluded.push(ExcluidoDelPlan {
+                    service_id: pedido.clone(),
+                    card_id: String::new(),
+                    card_name: String::new(),
+                    code: "duplicate_service".to_owned(),
+                    message: format!("{pedido} viene repetido en la selección"),
+                });
+                continue;
+            }
+            match foto.services.iter().find(|s| &s.id == pedido) {
+                Some(servicio) => {
+                    if let Some(bloqueo) = bloqueo_revertido(servicio) {
+                        bloqueos_por_servicio.insert(servicio.id.clone(), bloqueo);
+                    } else if let Some(resultado) = resultado_de.get(servicio.id.as_str())
+                        && resultado.status == "not_checkable"
+                    {
+                        bloqueos_por_servicio.insert(
+                            servicio.id.clone(),
+                            (
+                                "not_checkable".to_owned(),
+                                format!(
+                                    "{} no se pudo comprobar ({}): no se actualiza a ciegas desde la lista",
+                                    servicio.id, resultado.message
+                                ),
+                            ),
+                        );
+                    }
+                    servicios.push(servicio.clone());
+                }
+                None => excluded.push(ExcluidoDelPlan {
+                    service_id: pedido.clone(),
+                    card_id: String::new(),
+                    card_name: String::new(),
+                    code: "unknown_service".to_owned(),
+                    message: format!("{pedido} no es un servicio descubierto"),
+                }),
+            }
+        }
+    }
+    servicios.sort_by(|a, b| a.card_name.cmp(&b.card_name).then_with(|| a.id.cmp(&b.id)));
+    excluded.sort_by(|a, b| a.service_id.cmp(&b.service_id));
+
+    resolver_servicios(
+        state,
+        foto,
+        inventario,
+        servicios,
+        OpcionesResolucion {
+            target_type: mode.to_owned(),
+            target_id: mode.to_owned(),
+            target_name: if mode == "all_available" {
+                "todo lo disponible".to_owned()
+            } else {
+                "los seleccionados".to_owned()
+            },
+            tarjeta_objetivo: None,
+            mode: Some(mode.to_owned()),
+            excluded,
+            bloqueos_globales: false,
+            bloqueos_por_servicio,
+        },
+    )
 }
 
 /// Resuelve la ficha de un `.image` contra el modelo.
 fn resolver_entidad(
+    state: &AppState,
     foto: &InstantaneaModelo,
     inventario: Option<&Inventario>,
     archivo: &str,
@@ -638,6 +964,11 @@ fn resolver_entidad(
             blocker: None,
             container_id: servicio.podman.id.clone(),
             expected_name: servicio.podman.expected_name.clone(),
+            card_id: servicio.card_id.clone(),
+            card_name: servicio.card_name.clone(),
+            service_name: servicio.name.clone(),
+            declared_image: servicio.image.clone(),
+            candidate_digest: None,
         };
         del_plan.push(ServicioDelPlan {
             service_id: servicio.id.clone(),
@@ -651,6 +982,12 @@ fn resolver_entidad(
             current_image_id: imagen_del_contenedor(inventario, &interno),
             resolved_image_id: resuelto(inventario, recurso.image.as_deref()),
             blocker: None,
+            card_id: servicio.card_id.clone(),
+            card_name: servicio.card_name.clone(),
+            protected: servicio.protected || state.config.es_quadlet_propia(&servicio.id),
+            previous_image_saved: anotaciones(&state.estado_actualizaciones)
+                .get(&servicio.id)
+                .is_some_and(|anotacion| anotacion.previous_image_id.is_some()),
         });
         internos.push(interno);
     }
@@ -673,7 +1010,7 @@ fn resolver_entidad(
         );
     }
 
-    let bloqueos: Vec<BloqueoDelPlan> = blocker
+    let mut bloqueos: Vec<BloqueoDelPlan> = blocker
         .map(|(code, message)| BloqueoDelPlan {
             code,
             message,
@@ -682,6 +1019,19 @@ fn resolver_entidad(
         })
         .into_iter()
         .collect();
+    if bloqueos.is_empty()
+        && let Some(degradado) = state.estado_actualizaciones.resumen().read_only
+    {
+        bloqueos.push(BloqueoDelPlan {
+            code: "update_state_unwritable".to_owned(),
+            message: format!(
+                "no se puede anotar la imagen anterior en el estado: {}. Montaje que falta: {}",
+                degradado.reason, degradado.missing_mount
+            ),
+            file_name: None,
+            used_by: Vec::new(),
+        });
+    }
     let destinos = destinos_de(foto, std::slice::from_ref(&fuente_plan), None);
     Ok(Resolucion {
         plan: PlanDeUpdate {
@@ -694,6 +1044,8 @@ fn resolver_entidad(
             executable: bloqueos.is_empty(),
             blockers: bloqueos,
             requires_reauth: false,
+            mode: None,
+            excluded: Vec::new(),
         },
         servicios: internos,
         fuentes: vec![fuente],
@@ -723,20 +1075,20 @@ fn responder_plan(
     objetivo: &str,
     resolucion: Resolucion,
 ) -> Result<ApiResponse<PlanDeUpdate>, AppError> {
+    let accion = if resolucion.plan.mode.is_some() {
+        "update-global-plan"
+    } else {
+        "update-plan"
+    };
     if resolucion.plan.requires_reauth
         && let Err(error) = exigir_autenticacion_reciente(identidad.map(|Extension(i)| i))
     {
-        registrar_accion(
-            identidad.map(|Extension(i)| i),
-            "update-plan",
-            objetivo,
-            "blocked",
-        );
+        registrar_accion(identidad.map(|Extension(i)| i), accion, objetivo, "blocked");
         return Err(error);
     }
     registrar_accion(
         identidad.map(|Extension(i)| i),
-        "update-plan",
+        accion,
         objetivo,
         if resolucion.plan.executable {
             "ok"
@@ -860,25 +1212,47 @@ fn ejecutar(
         ids.sort();
         ids
     };
-    if servicios_confirmados != servicios_actuales || fuentes_confirmadas != fuentes_actuales {
+    let mut excluidos_confirmados = confirmado.excluded.clone();
+    excluidos_confirmados.sort();
+    excluidos_confirmados.dedup();
+    let excluidos_actuales: Vec<String> = {
+        let mut ids: Vec<String> = plan
+            .excluded
+            .iter()
+            .map(|excluido| excluido.service_id.clone())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let accion = if plan.mode.is_some() {
+        "update-global"
+    } else {
+        "update"
+    };
+    if servicios_confirmados != servicios_actuales
+        || fuentes_confirmadas != fuentes_actuales
+        || excluidos_confirmados != excluidos_actuales
+    {
         registrar_accion(
             identidad.as_ref().map(|Extension(i)| i),
-            "update",
+            accion,
             objetivo,
             "blocked",
         );
         return Err(AppError::UpdatePlanChanged(format!(
-            "la membresía cambió desde el plan y no se descargó nada: servicios confirmados [{}], ahora [{}]; fuentes confirmadas [{}], ahora [{}]; pide el plan de nuevo y confirma la lista nueva",
+            "la membresía cambió desde el plan y no se descargó nada: servicios confirmados [{}], ahora [{}]; fuentes confirmadas [{}], ahora [{}]; excluidos confirmados [{}], ahora [{}]; pide el plan de nuevo y confirma la lista nueva",
             servicios_confirmados.join(", "),
             servicios_actuales.join(", "),
             fuentes_confirmadas.join(", "),
-            fuentes_actuales.join(", ")
+            fuentes_actuales.join(", "),
+            excluidos_confirmados.join(", "),
+            excluidos_actuales.join(", ")
         )));
     }
     if !plan.executable {
         registrar_accion(
             identidad.as_ref().map(|Extension(i)| i),
-            "update",
+            accion,
             objetivo,
             "blocked",
         );
@@ -893,7 +1267,7 @@ fn ejecutar(
     {
         registrar_accion(
             identidad.as_ref().map(|Extension(i)| i),
-            "update",
+            accion,
             objetivo,
             "blocked",
         );
@@ -905,11 +1279,17 @@ fn ejecutar(
         .as_ref()
         .map(|identidad| identidad.sub.clone())
         .unwrap_or_else(|| "sin-sesion".to_owned());
-    let tarjetas: Vec<String> = resolucion
+    let mut tarjetas: Vec<String> = resolucion
         .destinos
         .iter()
         .map(|(id, _)| id.clone())
         .collect();
+    for servicio in &resolucion.servicios {
+        if !servicio.card_id.is_empty() && !tarjetas.contains(&servicio.card_id) {
+            tarjetas.push(servicio.card_id.clone());
+        }
+    }
+    tarjetas.sort();
     let mut claves: Vec<String> = tarjetas.iter().map(|id| format!("card:{id}")).collect();
     claves.extend(
         resolucion
@@ -1000,6 +1380,115 @@ fn ejecutar(
                 })
                 .collect();
 
+            // Anterior y candidata anotadas antes de descargar
+            // o reiniciar: sin anotación no se toca nada.
+            let anotaciones_previas: Vec<ImagenAnteriorGuardada> = servicios
+                .iter()
+                .filter(|servicio| {
+                    servicio.blocker.is_none()
+                        && fuentes
+                            .iter()
+                            .find(|fuente| fuente.id == servicio.source_id)
+                            .is_some_and(|fuente| fuente.blocker.is_none())
+                })
+                .map(|servicio| {
+                    let anterior_id = contenedor_antes
+                        .get(&servicio.id)
+                        .cloned()
+                        .flatten()
+                        .or_else(|| resuelto_antes.get(&servicio.id).cloned().flatten());
+                    let digests: Vec<String> = antes
+                        .as_ref()
+                        .and_then(|inventario| {
+                            inventario
+                                .imagenes
+                                .iter()
+                                .find(|imagen| Some(&imagen.id) == anterior_id.as_ref())
+                        })
+                        .map(|imagen| imagen.digests.clone())
+                        .unwrap_or_default();
+                    ImagenAnteriorGuardada {
+                        service_id: servicio.id.clone(),
+                        service_name: servicio.service_name.clone(),
+                        card_id: servicio.card_id.clone(),
+                        card_name: servicio.card_name.clone(),
+                        unit: servicio.unit.clone(),
+                        declared_image: servicio.declared_image.clone(),
+                        previous_image_digest: digests.first().cloned(),
+                        previous_image_id: anterior_id,
+                        previous_repo_digests: digests,
+                        candidate_image_id: resuelto_antes
+                            .get(&servicio.id)
+                            .cloned()
+                            .flatten()
+                            .filter(|resuelta| {
+                                contenedor_antes
+                                    .get(&servicio.id)
+                                    .cloned()
+                                    .flatten()
+                                    .as_ref()
+                                    != Some(resuelta)
+                            }),
+                        candidate_digest: servicio.candidate_digest.clone(),
+                        updated_at_ms: ahora_ms(),
+                        origin: plan.target_type.clone(),
+                        reverted: false,
+                        rollback_blocked_until_ms: None,
+                        notified_digest: None,
+                    }
+                })
+                .collect();
+            if !anotaciones_previas.is_empty()
+                && let Err(error) =
+                    anotar_actualizacion(&estado.estado_actualizaciones, &anotaciones_previas)
+            {
+                let mensaje = match error {
+                    AjustesError::SoloLectura(degradado) => format!(
+                        "no se descargó nada: no se pudo anotar la imagen anterior ({}). Montaje que falta: {}",
+                        degradado.reason, degradado.missing_mount
+                    ),
+                    otro => format!(
+                        "no se descargó nada: no se pudo anotar la imagen anterior ({otro})"
+                    ),
+                };
+                publicar_linea(&estado, &control, &destinos, None, &mensaje);
+                if es_entidad {
+                    for fuente in &fuentes {
+                        let mut elemento = ElementoTrabajo::pendiente(
+                            &fuente.id,
+                            fuente.unit.as_deref().unwrap_or_default(),
+                        );
+                        elemento.status = "error".to_owned();
+                        elemento.code = Some("update_state_unwritable".to_owned());
+                        elemento.message = Some(mensaje.clone());
+                        registrar_accion(
+                            identidad_del_trabajo.as_ref(),
+                            accion,
+                            &format!("{objetivo_del_trabajo}/{}", elemento.id),
+                            "error",
+                        );
+                        control.elemento_terminado(elemento);
+                    }
+                } else {
+                    for servicio in &servicios {
+                        let mut elemento =
+                            ElementoTrabajo::pendiente(&servicio.id, &servicio.unit);
+                        elemento.status = "error".to_owned();
+                        elemento.code = Some("update_state_unwritable".to_owned());
+                        elemento.message = Some(mensaje.clone());
+                        registrar_accion(
+                            identidad_del_trabajo.as_ref(),
+                            accion,
+                            &format!("{objetivo_del_trabajo}/{}", elemento.id),
+                            "error",
+                        );
+                        control.elemento_terminado(elemento);
+                    }
+                }
+                avisar_modelo(&estado);
+                return;
+            }
+
             // Primero las fuentes, en secuencia y sin detenerse en
             // el fallo de una: su fallo se atribuye a sus servicios.
             let mut resultados_fuente: BTreeMap<String, Result<(), (String, String)>> =
@@ -1076,6 +1565,25 @@ fn ejecutar(
             }
 
             let despues = estado.inventario.inventario().await.ok();
+            completar_candidatas(
+                &estado.estado_actualizaciones,
+                &servicios
+                    .iter()
+                    .filter(|servicio| {
+                        matches!(
+                            resultados_fuente.get(&servicio.source_id),
+                            Some(Ok(()))
+                        )
+                    })
+                    .map(|servicio| {
+                        (
+                            servicio.id.clone(),
+                            resuelto(despues.as_ref(), servicio.source_image.as_deref()),
+                            servicio.candidate_digest.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            );
 
             if es_entidad {
                 for fuente in &fuentes {
@@ -1134,7 +1642,7 @@ fn ejecutar(
                     );
                     registrar_accion(
                         identidad_del_trabajo.as_ref(),
-                        "update",
+                        accion,
                         &format!("{objetivo_del_trabajo}/{}", resultado.id),
                         &resultado.status,
                     );
@@ -1311,7 +1819,7 @@ fn ejecutar(
                 );
                 registrar_accion(
                     identidad_del_trabajo.as_ref(),
-                    "update",
+                    accion,
                     &format!("{objetivo_del_trabajo}/{}", resultado.id),
                     &resultado.status,
                 );
@@ -1327,7 +1835,7 @@ fn ejecutar(
                     "Update de {} hecho: {reiniciados} reiniciado(s) con imagen nueva, {sin_cambio} sin cambio, {descargados_parados} descargado(s) sin reiniciar por estar parado(s) y {fallidos} fallido(s){}",
                     plan.target_name,
                     if reiniciados > 0 {
-                        "; la imagen vieja queda en disco como huérfana para la limpieza"
+                        "; la imagen anterior queda guardada y protegida en limpieza"
                     } else {
                         ""
                     }
@@ -1336,10 +1844,73 @@ fn ejecutar(
             avisar_modelo(&estado);
         })
     });
-    registrar_accion(identidad.as_ref(), "update", objetivo, "accepted");
+    registrar_accion(identidad.as_ref(), accion, objetivo, "accepted");
     Ok(ApiResponse::new(trabajo)
         .con_estado(StatusCode::ACCEPTED)
         .into_response())
+}
+
+fn modo_global_valido(mode: &str) -> Result<(), AppError> {
+    if matches!(mode, "selected" | "all_available") {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest(
+            "el modo global es selected o all_available".to_owned(),
+        ))
+    }
+}
+
+/// `POST /api/v1/auto-update/update/plan` — plan global.
+pub async fn plan_update_global(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    bytes: Bytes,
+) -> Result<ApiResponse<PlanDeUpdate>, AppError> {
+    let pedido: PedirPlanGlobal = serde_json::from_slice(&bytes)
+        .map_err(|_| AppError::BadRequest("el cuerpo no es un plan global válido".to_owned()))?;
+    modo_global_valido(&pedido.mode)?;
+    let foto = construir(&state).await;
+    let inventario = inventario_del_plan(&state).await;
+    let resolucion = resolver_global(
+        &state,
+        &foto,
+        inventario.as_ref(),
+        &pedido.mode,
+        &pedido.services,
+    );
+    responder_plan(identidad.as_ref(), &pedido.mode, resolucion)
+}
+
+/// `POST /api/v1/auto-update/update` — ejecuta lo confirmado.
+pub async fn ejecutar_update_global(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    bytes: Bytes,
+) -> Result<Response, AppError> {
+    let confirmado: ConfirmarGlobal = serde_json::from_slice(&bytes).map_err(|_| {
+        AppError::BadRequest("el cuerpo no es una confirmación global válida".to_owned())
+    })?;
+    modo_global_valido(&confirmado.mode)?;
+    let foto = construir(&state).await;
+    let inventario = inventario_del_plan(&state).await;
+    let resolucion = resolver_global(
+        &state,
+        &foto,
+        inventario.as_ref(),
+        &confirmado.mode,
+        &confirmado.requested_services,
+    );
+    ejecutar(
+        state,
+        identidad,
+        &confirmado.mode,
+        ConfirmarUpdate {
+            services: confirmado.confirmed_services,
+            sources: confirmado.confirmed_sources,
+            excluded: confirmado.confirmed_excluded,
+        },
+        resolucion,
+    )
 }
 
 /// El inventario para el plan, degradado a `None` si no responde.
@@ -1381,7 +1952,7 @@ pub async fn plan_update_entidad(
 ) -> Result<ApiResponse<PlanDeUpdate>, AppError> {
     let foto = construir(&state).await;
     let inventario = inventario_del_plan(&state).await;
-    let resolucion = resolver_entidad(&foto, inventario.as_ref(), &archivo)?;
+    let resolucion = resolver_entidad(&state, &foto, inventario.as_ref(), &archivo)?;
     responder_plan(identidad.as_ref(), &archivo, resolucion)
 }
 
@@ -1395,7 +1966,7 @@ pub async fn ejecutar_update_entidad(
     let confirmado = cuerpo(&bytes)?;
     let foto = construir(&state).await;
     let inventario = inventario_del_plan(&state).await;
-    let resolucion = resolver_entidad(&foto, inventario.as_ref(), &archivo)?;
+    let resolucion = resolver_entidad(&state, &foto, inventario.as_ref(), &archivo)?;
     ejecutar(state, identidad, &archivo, confirmado, resolucion)
 }
 
@@ -1630,7 +2201,7 @@ mod tests {
         assert!(
             trabajo["data"]["output"]
                 .to_string()
-                .contains("huérfana para la limpieza"),
+                .contains("anterior queda guardada y protegida en limpieza"),
             "{trabajo}"
         );
     }
@@ -2105,5 +2676,239 @@ mod tests {
                 .contains("el panel se cortará unos segundos"),
             "{cuerpo}"
         );
+    }
+    /// Global entre tarjetas: fuente compartida una vez,
+    /// parada sin levantar, AuthFile bloqueado dicho y
+    /// resumen parcial con anterior guardada.
+    #[tokio::test]
+    async fn global_entre_tarjetas_con_parada_y_parcial() {
+        let systemd = Arc::new(FakeSystemd::con([
+            unidad("web.service", "web.container", true),
+            unidad("db.service", "db.container", false),
+            unidad("roto.service", "roto.container", true),
+        ]));
+        let inventario = Arc::new(FakeInventario::con(Inventario {
+            contenedores: vec![
+                contenedor("systemd-web", "sha256:vieja"),
+                contenedor("systemd-roto", "sha256:redis-vieja"),
+            ],
+            imagenes: vec![
+                imagen("sha256:vieja", "docker.io/library/nginx:latest"),
+                imagen("sha256:redis-vieja", "docker.io/library/redis:latest"),
+            ],
+            ..Inventario::default()
+        }));
+        let descarga = Arc::new(FakeDescarga::new());
+        descarga.al_descargar(
+            "nginx",
+            inventario.clone(),
+            Inventario {
+                contenedores: vec![
+                    contenedor("systemd-web", "sha256:vieja"),
+                    contenedor("systemd-roto", "sha256:redis-vieja"),
+                ],
+                imagenes: vec![
+                    imagen("sha256:vieja", "docker.io/library/nginx:anterior"),
+                    imagen("sha256:nueva", "docker.io/library/nginx:latest"),
+                    imagen("sha256:redis-vieja", "docker.io/library/redis:latest"),
+                ],
+                ..Inventario::default()
+            },
+        );
+        let entorno =
+            entorno_con_descarga(systemd.clone(), inventario, descarga.clone(), &[]).await;
+        escribir(
+            &entorno,
+            "web.container",
+            "[Container]\nImage=nginx\nLabel=podpot.stack=web\n",
+        );
+        escribir(
+            &entorno,
+            "db.container",
+            "[Container]\nImage=nginx\nLabel=podpot.stack=otra\n",
+        );
+        escribir(
+            &entorno,
+            "roto.container",
+            "[Container]\nImage=docker.io/library/redis:latest\nAuthFile=/run/secrets/auth\nLabel=podpot.stack=roto\n",
+        );
+
+        let pedidos = json!(["web.container", "db.container", "roto.container"]);
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/auto-update/update/plan",
+            json!({"mode": "selected", "services": pedidos}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        let plan = cuerpo["data"].clone();
+        assert_eq!(plan["mode"], "selected", "{plan}");
+        assert_eq!(plan["executable"], true, "{plan}");
+        assert_eq!(plan["requires_reauth"], false, "{plan}");
+        assert_eq!(plan["sources"].as_array().map(Vec::len), Some(2), "{plan}");
+        let roto = plan["services"]
+            .as_array()
+            .expect("servicios")
+            .iter()
+            .find(|s| s["service_id"] == "roto.container")
+            .expect("roto en el plan");
+        assert_eq!(roto["blocker"]["code"], "auth_file_not_inherited", "{plan}");
+
+        // Plan cambiado: confirmar de menos bloquea sin descargar.
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/auto-update/update",
+            json!({
+                "mode": "selected",
+                "requested_services": pedidos,
+                "confirmed_services": ["web.container"],
+                "confirmed_sources": [],
+                "confirmed_excluded": []
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{cuerpo}");
+        assert_eq!(cuerpo["error"]["code"], "update_plan_changed", "{cuerpo}");
+        assert!(descarga.pedidos().is_empty(), "sin descargar");
+
+        let confirmado_global = json!({
+            "mode": "selected",
+            "requested_services": pedidos,
+            "confirmed_services": plan["services"].as_array().expect("servicios").iter().map(|s| s["service_id"].clone()).collect::<Vec<Value>>(),
+            "confirmed_sources": plan["sources"].as_array().expect("fuentes").iter().map(|f| f["id"].clone()).collect::<Vec<Value>>(),
+            "confirmed_excluded": []
+        });
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/auto-update/update",
+            confirmado_global,
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{cuerpo}");
+        let trabajo = esperar(&entorno, &cuerpo).await;
+        assert_eq!(trabajo["data"]["outcome"], "partial", "{trabajo}");
+        assert_eq!(codigo(&trabajo, "web.container"), "updated_restarted");
+        assert_eq!(codigo(&trabajo, "db.container"), "downloaded_not_restarted");
+        assert_eq!(
+            codigo(&trabajo, "roto.container"),
+            "auth_file_not_inherited"
+        );
+        assert_eq!(descarga.pedidos(), ["nginx"], "fuente compartida una vez");
+        assert_eq!(
+            systemd.acciones_ejecutadas(),
+            [("web.service".to_owned(), UnitAction::Restart)],
+            "la parada no se levanta"
+        );
+
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::GET,
+            "/api/v1/auto-update/check",
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        let anteriores = cuerpo["data"]["previous_images"]
+            .as_array()
+            .expect("anteriores guardadas");
+        let web = anteriores
+            .iter()
+            .find(|a| a["service_id"] == "web.container")
+            .expect("anterior de web");
+        assert_eq!(web["previous_image_id"], "sha256:vieja", "{cuerpo}");
+        assert_eq!(web["candidate_image_id"], "sha256:nueva", "{cuerpo}");
+        assert_eq!(web["origin"], "selected", "{cuerpo}");
+    }
+
+    /// Todo lo disponible no arrastra la propia.
+    #[tokio::test]
+    async fn todo_disponible_no_arrastra_la_propia() {
+        let systemd = Arc::new(FakeSystemd::con([
+            unidad("podpot.service", "podpot.container", true),
+            unidad("web.service", "web.container", true),
+        ]));
+        let entorno = entorno_con_descarga(
+            systemd,
+            Arc::new(FakeInventario::con(Inventario {
+                contenedores: vec![
+                    contenedor("systemd-podpot", "sha256:vieja"),
+                    contenedor("systemd-web", "sha256:vieja"),
+                ],
+                imagenes: vec![imagen("sha256:vieja", "docker.io/library/nginx:latest")],
+                ..Inventario::default()
+            })),
+            Arc::new(FakeDescarga::new()),
+            &[
+                ("PODPOT_SELF_UNIT", "podpot.service"),
+                ("PODPOT_SELF_QUADLET", "podpot.container"),
+            ],
+        )
+        .await;
+        escribir(
+            &entorno,
+            "podpot.container",
+            "[Container]\nImage=nginx\nLabel=podpot.stack=podpot\n",
+        );
+        escribir(
+            &entorno,
+            "web.container",
+            "[Container]\nImage=nginx\nLabel=podpot.stack=web\n",
+        );
+        // Marca disponible anotada para las dos.
+        let resultados: Vec<crate::comprobacion::ResultadoServicio> =
+            ["podpot.container", "web.container"]
+                .iter()
+                .map(|id| crate::comprobacion::ResultadoServicio {
+                    service_id: (*id).to_owned(),
+                    service_name: id.trim_end_matches(".container").to_owned(),
+                    card_id: "label:x".to_owned(),
+                    card_name: "x".to_owned(),
+                    unit: "x.service".to_owned(),
+                    declared_image: Some("nginx".to_owned()),
+                    source_kind: "registry".to_owned(),
+                    status: "available".to_owned(),
+                    code: Some("new_digest".to_owned()),
+                    message: "hay digest nuevo".to_owned(),
+                    remedy: None,
+                    remote_digest: Some("sha256:nuevo".to_owned()),
+                    current_image_id: Some("sha256:vieja".to_owned()),
+                    current_image_digest: None,
+                    resolved_image_id: Some("sha256:vieja".to_owned()),
+                    checked_at_ms: 1,
+                    previous_image_saved: false,
+                })
+                .collect();
+        crate::comprobacion::anotar(
+            &entorno.state().estado_actualizaciones,
+            "manual",
+            &resultados,
+            1,
+        );
+
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/auto-update/update/plan",
+            json!({"mode": "all_available", "services": []}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        let plan = &cuerpo["data"];
+        assert_eq!(plan["requires_reauth"], false, "{plan}");
+        let servicios: Vec<&str> = plan["services"]
+            .as_array()
+            .expect("servicios")
+            .iter()
+            .filter_map(|s| s["service_id"].as_str())
+            .collect();
+        assert_eq!(servicios, ["web.container"], "{plan}");
+        assert_eq!(
+            plan["excluded"][0]["service_id"], "podpot.container",
+            "{plan}"
+        );
+        assert_eq!(plan["excluded"][0]["code"], "self_not_dragged", "{plan}");
     }
 }

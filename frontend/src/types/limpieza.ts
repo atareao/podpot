@@ -38,6 +38,7 @@ export interface PlanDeLimpieza {
   generated_at: number
   executable: boolean
   blockers: BloqueoDeLimpieza[]
+  image_blockers?: BloqueoDeLimpieza[]
   categories: CategoriaDeLimpieza[]
 }
 

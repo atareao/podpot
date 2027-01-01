@@ -18,11 +18,12 @@ export interface ResultadoDeComprobacion {
   current_image_digest?: string
   resolved_image_id?: string
   checked_at_ms: number
+  previous_image_saved?: boolean
 }
 
 export interface UltimaComprobacion {
   checked_at_ms: number
-  /** `manual` o `dry_run`. */
+  /** `manual`, `dry_run` o `periodic`. */
   origin: string
   available: number
   up_to_date: number
@@ -30,9 +31,36 @@ export interface UltimaComprobacion {
   annotated: boolean
   annotation_error?: string
   missing_mount?: string
+  skipped?: number
+  skipped_services?: string[]
+}
+
+export interface ImagenAnteriorGuardada {
+  service_id: string
+  service_name: string
+  card_id: string
+  card_name: string
+  unit: string
+  declared_image?: string
+  previous_image_id?: string
+  previous_image_digest?: string
+  candidate_image_id?: string
+  candidate_digest?: string
+  updated_at_ms: number
+  origin: string
+}
+
+export interface EstadoPeriodica {
+  frequency: string
+  time: string
+  next_check_at_ms?: number
+  timezone: string
+  skipped_services: string[]
 }
 
 export interface VistaComprobacion {
   last_check?: UltimaComprobacion
   services: ResultadoDeComprobacion[]
+  previous_images?: ImagenAnteriorGuardada[]
+  periodic?: EstadoPeriodica
 }

@@ -184,13 +184,20 @@ local comparison for `local`, `.image` and `.build`
 executing nothing—, a mark on card and service that
 expires on its own, the last check recorded in the
 persistent state and the timer dry run over effective
-policies, with no reauthentication and no update
-button on the list yet. See
+policies, with no reauthentication. Updating selected
+services or everything available from that list is in
+too, with an exact confirmed plan, the self service only
+when expressly selected, stopped services staying
+stopped and the previous image recorded and protected
+in cleanup; periodic checking repeats on the Settings
+schedule, coordinates with the native timer and can
+notify once per new digest. See
 [`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md)
+and
+[`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md)
 (Spanish).
 
 What podpot is **not** yet, each with its phase:
-updating from the list, periodic checking and
 rollback (rest of phase 5),
 and the full specified deployment with the whole HOME
 mounted plus bilingual interface (phase 6). Phases 0
@@ -210,8 +217,8 @@ real Podman, cleanup without touching anything referenced
 at home, settings persisted with the example mounts and
 policy changed against real Podman with the effective
 label checked after recreating, timer against real
-systemd and checking against real registries
-included—, lightness
+systemd, checking against real registries and global
+updating against real Podman included—, lightness
 measured there at rest and while
 watching, and a release approved expressly.
 

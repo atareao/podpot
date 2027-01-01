@@ -26,8 +26,12 @@ use serde::Deserialize;
 use crate::api::response::ApiResponse;
 use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
+use crate::comprobacion::anotaciones;
 use crate::error::AppError;
-use crate::limpieza::{CATEGORIAS, ElementoLimpieza, PlanLimpieza, calcular_plan};
+use crate::limpieza::{
+    CATEGORIAS, ElementoLimpieza, PlanLimpieza, ProteccionActualizaciones,
+    calcular_plan_con_proteccion,
+};
 use crate::modelo::construir_para_limpieza;
 use crate::podman::{ObjetoBorrado, PodmanError};
 use crate::state::AppState;
@@ -73,7 +77,28 @@ async fn plan_reconstruido(state: &AppState) -> (PlanLimpieza, Vec<String>) {
         .iter()
         .map(|tarjeta| tarjeta.id.clone())
         .collect();
-    (calcular_plan(&foto), tarjetas)
+    let mut proteccion = ProteccionActualizaciones {
+        ilegible: state.estado_actualizaciones.ilegible(),
+        ..ProteccionActualizaciones::default()
+    };
+    for anotacion in anotaciones(&state.estado_actualizaciones).values() {
+        if let Some(id) = &anotacion.previous_image_id {
+            proteccion.ids.insert(id.clone());
+        }
+        if let Some(id) = &anotacion.candidate_image_id {
+            proteccion.ids.insert(id.clone());
+        }
+        if let Some(digest) = &anotacion.previous_image_digest {
+            proteccion.digests.insert(digest.clone());
+        }
+        if let Some(digest) = &anotacion.candidate_digest {
+            proteccion.digests.insert(digest.clone());
+        }
+        for digest in &anotacion.previous_repo_digests {
+            proteccion.digests.insert(digest.clone());
+        }
+    }
+    (calcular_plan_con_proteccion(&foto, &proteccion), tarjetas)
 }
 
 /// `POST /api/v1/cleanup/plan` — la lista exacta, sin tocar nada.

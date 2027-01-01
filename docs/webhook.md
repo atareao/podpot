@@ -1,7 +1,10 @@
 # Webhook de fallida y recuperación
 
-Estado: hecho en el PR 7 de la fase 3 y mudado a Ajustes
-en el PR 1 de la fase 5.
+Estado: hecho en el PR 7 de la fase 3, mudado a Ajustes
+en el PR 1 de la fase 5 y con aviso de actualización
+disponible una vez por digest nuevo desde el PR 5, solo
+si se activa en Ajustes —ver
+`docs/actualizacion-global-periodica.md`—.
 
 Podpot puede avisar a una URL tuya cuando un servicio
 gobernado pasa a fallida y cuando se recupera. El receptor
