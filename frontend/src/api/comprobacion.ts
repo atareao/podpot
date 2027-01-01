@@ -1,7 +1,6 @@
 import { peticion } from './client'
-import type { TrabajoDeAccion } from '../types/modelo'
-import type { VistaComprobacion } from '../types/comprobacion'
 import type { PlanDeUpdate, TrabajoDeAccion } from '../types/modelo'
+import type { VistaComprobacion } from '../types/comprobacion'
 
 /** `GET /api/v1/auto-update/check`: última comprobación anotada. */
 export function vistaComprobacion(): Promise<VistaComprobacion> {
@@ -25,34 +24,30 @@ export function comprobacionEnSeco(): Promise<TrabajoDeAccion> {
 }
 
 /** Plan exacto de actualizar seleccionados o todo lo disponible. */
-export async function planUpdateGlobal(
+export function planUpdateGlobal(
   mode: 'selected' | 'all_available',
   services: string[],
 ): Promise<PlanDeUpdate> {
-  const respuesta = await fetch('/api/v1/auto-update/update/plan', {
+  return peticion<PlanDeUpdate>('/auto-update/update/plan', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ mode, services }),
+    cuerpo: { mode, services },
   })
-  return leerSobre<PlanDeUpdate>(respuesta)
 }
 
 /** Ejecuta el plan global confirmado, listas exactas. */
-export async function ejecutarUpdateGlobal(
+export function ejecutarUpdateGlobal(
   mode: 'selected' | 'all_available',
   requested: string[],
   plan: PlanDeUpdate,
 ): Promise<TrabajoDeAccion> {
-  const respuesta = await fetch('/api/v1/auto-update/update', {
+  return peticion<TrabajoDeAccion>('/auto-update/update', {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
+    cuerpo: {
       mode,
       requested_services: requested,
       confirmed_services: plan.services.map((servicio) => servicio.service_id),
       confirmed_sources: plan.sources.map((fuente) => fuente.id),
       confirmed_excluded: (plan.excluded ?? []).map((excluido) => excluido.service_id),
-    }),
+    },
   })
-  return leerSobre<TrabajoDeAccion>(respuesta)
 }
