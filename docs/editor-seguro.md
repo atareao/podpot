@@ -111,8 +111,12 @@ completo —HOME entero en la misma ruta, ver
   `~/.local/state/podpot/backups`. Siempre fuera de la raíz
   descubierta.
 
-La identidad propia automática llega en el PR siguiente de la
-fase 6; hoy la propia se declara en el ejemplo.
+La identidad propia también se reconoce sin declararla:
+el contenedor propio cruzado con el inventario de Podman
+da la unidad y el Quadlet, lo declarado manda si está y
+en contradicción o ambigüedad se protege la unión con el
+conflicto enseñado en la zona de despliegue. Ver
+[`docs/despliegue.md`](despliegue.md).
 
 ## Sin generador alcanzable
 

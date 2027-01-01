@@ -11,7 +11,8 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, watch};
 
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
-use podpot::editor::generador::GeneradorQuadlet;
+use podpot::despliegue;
+use podpot::editor::generador::{GeneradorQuadlet, ValidadorQuadlet};
 use podpot::podman::cliente::{
     PodmanBorrado, PodmanDescarga, PodmanInspeccion, PodmanInventario, PodmanMedicion,
     PodmanReetiquetado,
@@ -50,6 +51,12 @@ async fn main() -> ExitCode {
     //    de levantar el registro para que el aviso de un `PODPOT_STATIC_DIR` que
     //    no existe llegue a alguien; un panel ausente no impide el arranque.
     config.confirmar_panel();
+
+    // La identidad propia automática nace aquí: el id del
+    // contenedor propio sale de containerenv o del cgroup y
+    // cada foto lo cruza con el inventario. Sin id no se
+    // adivina; lo declarado sigue mandando si está.
+    config.contenedor_propio_id = despliegue::id_contenedor_propio();
 
     tracing::info!(config = %config.describe(), "configuración efectiva al arrancar");
 
@@ -109,14 +116,30 @@ async fn main() -> ExitCode {
     // reautenticación de su ruta.
     let terminal_podman = Arc::new(PodmanTerminal::new(config.podman_socket.clone()));
     // El generador que valida al guardar: la ruta declarada o la
-    // búsqueda de rutas conocidas. Sin generador alcanzable no hay
-    // rama de error de arranque —abrir y leer sigue funcionando—:
-    // guardar se bloquea con el motivo cuando se intente.
-    let generador = Arc::new(GeneradorQuadlet::new(
+    // búsqueda de rutas conocidas, siempre el del anfitrión
+    // montado y nunca uno empaquetado. Al arrancar se le pide
+    // la versión sin efectos y el volcado dice cuál responde
+    // y con qué versión. Sin generador alcanzable no hay rama
+    // de error de arranque —abrir y leer sigue funcionando—:
+    // guardar se bloquea con el motivo y el montaje exacto.
+    let generador = GeneradorQuadlet::new(
         config.quadlet_generator.clone(),
         config.home_dir.clone(),
         config.runtime_dir.clone(),
-    ));
+    );
+    generador.detectar().await;
+    {
+        let estado = generador.estado();
+        tracing::info!(
+            generador = estado.path.as_deref().unwrap_or("sin-generador"),
+            origen = %estado.source,
+            version = estado.version.as_deref().unwrap_or("desconocida"),
+            alcanzable = estado.available,
+            mensaje = estado.message.as_deref().unwrap_or(""),
+            "generador Quadlet al arrancar"
+        );
+    }
+    let generador = Arc::new(generador);
 
     // 6. Los canales del canal en vivo. Sus extremos «de escritura» se quedan
     //    aquí: el de avisos lo comparte el estado —el fan-out publica por él—

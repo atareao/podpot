@@ -83,6 +83,10 @@ type ClienteUnix = Client<UnixConnector, Full<Bytes>>;
 pub struct PodmanInventario {
     /// La ruta del socket de la API.
     socket: PathBuf,
+    /// La versión del servidor, cacheada tras el primer
+    /// éxito: no cambia sin reiniciar Podman y un fallo no
+    /// se cachea, para reintentar cuando el socket vuelva.
+    version_cacheada: std::sync::Mutex<Option<String>>,
     /// Cuánto se espera una petición antes de darla por perdida.
     plazo: Duration,
     /// El cliente HTTP sobre el socket, con su pool de conexiones.
@@ -114,6 +118,7 @@ impl PodmanInventario {
     fn construir(socket: PathBuf, plazo: Duration) -> Self {
         Self {
             socket,
+            version_cacheada: std::sync::Mutex::new(None),
             plazo,
             cliente: Client::builder(TokioExecutor::new()).build(UnixConnector),
         }
@@ -1435,8 +1440,32 @@ fn es_infra(etiquetas: &BTreeMap<String, String>, nombre: &str) -> bool {
     }) || nombre.ends_with("-infra")
 }
 
+#[derive(Deserialize)]
+struct VersionServidor {
+    #[serde(rename = "Version")]
+    version: Option<String>,
+}
+
 #[async_trait]
 impl FuenteInventario for PodmanInventario {
+    async fn version(&self) -> Option<String> {
+        if let Some(version) = self
+            .version_cacheada
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
+        {
+            return Some(version);
+        }
+        let respuesta: VersionServidor = self.listar(&format!("{VERSION}/version")).await.ok()?;
+        let version = crate::despliegue::version_de_texto(respuesta.version.as_deref()?)?;
+        *self
+            .version_cacheada
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner()) = Some(version.clone());
+        Some(version)
+    }
+
     async fn inventario(&self) -> Result<Inventario, PodmanError> {
         // Los cuatro listados en secuencia: son cortos, comparten pool
         // y un fallo de cualquiera degrada la capa entera en vez de

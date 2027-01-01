@@ -349,6 +349,15 @@ export function modeloDelPanel(
     externals: [],
     unsupported_files: [],
     discrepancies: [],
+    self_identity: {
+      status: 'none',
+      source: 'none',
+      detected: [],
+      protected: services
+        .filter((servicio) => servicio.protected)
+        .map((servicio) => ({ unit: servicio.systemd.expected_unit, quadlet: servicio.id })),
+      message: 'la unidad propia no está identificada en el fixture',
+    },
     ...campos,
   }
 }

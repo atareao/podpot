@@ -18,7 +18,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::config::Config;
+use crate::config::{Config, IdentidadPropia};
+use crate::despliegue::{self, IdentidadResuelta};
 use crate::podman::{FuenteInventario, Inventario};
 use crate::quadlet::discovery::{ArchivoDescubierto, Descubrimiento, descubrir};
 use crate::quadlet::parse::{DatosParseados, TipoDescubierto};
@@ -628,6 +629,9 @@ pub struct InstantaneaModelo {
     pub unsupported_files: Vec<NoGobernado>,
     /// Todas las discrepancias, agregadas.
     pub discrepancies: Vec<Discrepancia>,
+    /// La identidad propia resuelta contra esta foto: quién
+    /// manda, qué se protege y si hay conflicto.
+    pub self_identity: IdentidadResuelta,
 }
 
 /// Un bloqueo de foto completa para la limpieza.
@@ -811,14 +815,12 @@ pub async fn construir_con_inventario(
     };
 
     let inventario = foto.as_ref().ok().cloned();
-    let instantanea = construir_desde_con_home(
+    let identidad = identidad_de_la_foto(config, &descubrimiento, foto.as_ref().ok());
+    let instantanea = construir_desde_identidad(
         descubrimiento,
         unidades,
         foto,
-        config
-            .identidad_propia
-            .as_ref()
-            .map(|propia| (propia.unit.as_str(), propia.quadlet.as_str())),
+        &identidad,
         config.home_dir.as_deref(),
         aviso_temporizador.as_deref(),
     );
@@ -885,14 +887,12 @@ pub async fn construir_para_limpieza(
             (Err(()), None)
         }
     };
-    let instantanea = construir_desde_con_home(
+    let identidad = identidad_de_la_foto(config, &descubrimiento, inventario_real.as_ref());
+    let instantanea = construir_desde_identidad(
         descubrimiento,
         unidades,
         foto_para_modelo,
-        config
-            .identidad_propia
-            .as_ref()
-            .map(|propia| (propia.unit.as_str(), propia.quadlet.as_str())),
+        &identidad,
         config.home_dir.as_deref(),
         Some(AVISO_TEMPORIZADOR_DESCONOCIDO),
     );
@@ -901,6 +901,31 @@ pub async fn construir_para_limpieza(
         inventario: inventario_real,
         bloqueos,
     }
+}
+
+/// La identidad propia resuelta contra una foto: declarada
+/// cruzada con la detección por contenedor propio.
+fn identidad_de_la_foto(
+    config: &Config,
+    descubrimiento: &Descubrimiento,
+    inventario: Option<&Inventario>,
+) -> IdentidadResuelta {
+    let archivos: Vec<(String, String)> = descubrimiento
+        .archivos
+        .iter()
+        .map(|archivo| {
+            (
+                archivo.file_name.clone(),
+                unidad_esperada(archivo, &datos_de(archivo)),
+            )
+        })
+        .collect();
+    let (detectadas, motivo) = despliegue::detectar(
+        inventario,
+        config.contenedor_propio_id.as_deref(),
+        &archivos,
+    );
+    despliegue::resolver(config.identidad_propia.as_ref(), detectadas, motivo)
 }
 
 /// Las unidades esperadas por los archivos descubiertos, válidas.
@@ -1059,6 +1084,30 @@ pub fn construir_desde_con_home(
     home: Option<&Path>,
     aviso_temporizador: Option<&str>,
 ) -> InstantaneaModelo {
+    let declarada = identidad_propia.map(|(unit, quadlet)| IdentidadPropia {
+        unit: unit.to_owned(),
+        quadlet: quadlet.to_owned(),
+    });
+    let identidad = IdentidadResuelta::solo_declarada(declarada.as_ref());
+    construir_desde_identidad(
+        descubrimiento,
+        unidades,
+        inventario,
+        &identidad,
+        home,
+        aviso_temporizador,
+    )
+}
+
+/// La construcción con la identidad ya resuelta contra la foto.
+fn construir_desde_identidad(
+    descubrimiento: Descubrimiento,
+    unidades: Result<Vec<UnidadCargada>, ()>,
+    inventario: Result<Inventario, ()>,
+    identidad: &IdentidadResuelta,
+    home: Option<&Path>,
+    aviso_temporizador: Option<&str>,
+) -> InstantaneaModelo {
     let raiz = descubrimiento.raiz.clone();
 
     let capa_archivos = match &descubrimiento.error_raiz {
@@ -1137,7 +1186,7 @@ pub fn construir_desde_con_home(
                 systemd_ok,
                 podman_ok,
                 &raiz,
-                identidad_propia,
+                identidad,
                 aviso_temporizador,
             ));
         } else {
@@ -1231,6 +1280,7 @@ pub fn construir_desde_con_home(
             })
             .collect(),
         discrepancies: discrepancias,
+        self_identity: identidad.clone(),
     }
 }
 
@@ -2503,12 +2553,11 @@ fn construir_servicio(
     systemd_ok: bool,
     podman_ok: bool,
     raiz: &Path,
-    identidad_propia: Option<(&str, &str)>,
+    identidad: &IdentidadResuelta,
     aviso_temporizador: Option<&str>,
 ) -> Servicio {
     let (card_id, card_name, _) = tarjeta_de(&preparado);
-    let protegido = identidad_propia
-        .is_some_and(|(unidad, archivo)| unidad == preparado.unidad || archivo == preparado.id());
+    let protegido = identidad.es_protegido(&preparado.unidad, preparado.id());
 
     let (systemd, unidad) = capa_systemd(&mut preparado, unidades, systemd_ok, raiz);
 

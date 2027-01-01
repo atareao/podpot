@@ -195,7 +195,7 @@ pub async fn abrir(
     Path(nombre): Path<String>,
 ) -> Result<(StatusCode, ApiResponse<Abierto>), AppError> {
     let mut abierto = pipeline(&state).abrir(&nombre).await?;
-    abierto.protected = state.config.es_quadlet_propia(&nombre);
+    abierto.protected = state.identidad_actual().es_quadlet_propia(&nombre);
     Ok((StatusCode::OK, ApiResponse::new(abierto)))
 }
 
@@ -574,7 +574,7 @@ async fn resolver_movimiento(
         .iter()
         .find(|servicio| servicio.id == file_name)
         .ok_or_else(|| AppError::NotFound(format!("el servicio `{file_name}` no existe")))?;
-    if servicio.protected || state.config.es_quadlet_propia(file_name) {
+    if servicio.protected || state.identidad_actual().es_quadlet_propia(file_name) {
         return Err(AppError::ProtectedUnit(
             "la unidad de podpot no se mueve de tarjeta desde el panel".to_owned(),
         ));
@@ -623,7 +623,7 @@ async fn resolver_renombrado(
         || tarjeta
             .service_ids
             .iter()
-            .any(|id| state.config.es_quadlet_propia(id))
+            .any(|id| state.identidad_actual().es_quadlet_propia(id))
     {
         return Err(AppError::ProtectedUnit(
             "la tarjeta de podpot no se renombra desde el panel".to_owned(),

@@ -260,7 +260,7 @@ fn resolver(
     if tarjeta.protected
         || servicios
             .iter()
-            .any(|s| s.protected || state.config.es_quadlet_propia(&s.id))
+            .any(|s| s.protected || state.identidad_actual().es_quadlet_propia(&s.id))
     {
         bloqueos.push(BloqueoDelPlan {
             code: "protected_unit".to_owned(),

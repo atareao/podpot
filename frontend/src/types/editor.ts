@@ -28,6 +28,10 @@ export interface EstadoGenerador {
   path?: string
   message?: string
   searched_paths: string[]
+  /** Quién manda la ruta: `declared`, `detected` o `none`. */
+  source: string
+  /** La versión leída al arrancar; sin ella, desconocida. */
+  version?: string
 }
 
 /** Un Quadlet abierto para editar. */

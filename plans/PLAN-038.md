@@ -28,8 +28,8 @@ rellenada y aprobación expresa.
 
 ## PR de la fase
 
-1. **Despliegue completo en el ejemplo.** Hecho en
-   local en `feature/full-deployment`: HOME completo en
+1. **Despliegue completo en el ejemplo.** Fusionado
+   como #120: HOME completo en
    escritura y directorio de ejecución en la misma ruta
    dentro y fuera, journal, generador y zona horaria
    comentados en solo lectura, fuera los montajes
@@ -41,10 +41,12 @@ rellenada y aprobación expresa.
    migración de la fase 0 como histórico enlazado y
    guardas de publicación del ejemplo completo.
 2. **Generador gobernado, SELinux e identidad propia
-   automática.** Pendiente: detección del generador con
-   versión dicha y aviso si difiere, SELinux documentado
-   con diagnóstico y salidas sin desactivarlo, e
-   identidad propia automática que falla hacia proteger.
+   automática.** Hecho en local en
+   `feature/generator-and-identity`: detección del
+   generador con versión dicha y aviso si difiere,
+   SELinux leído con diagnóstico y salidas sin
+   desactivarlo, identidad propia automática que falla
+   hacia proteger y zona de despliegue en la principal.
 3. **Publicación preparada y botón de versión.**
    Pendiente: GHCR y versionado semántico con minor por
    ruptura escritos, workflow de release auditado sin
@@ -69,11 +71,11 @@ rellenada y aprobación expresa.
 
 ## Criterios de salida
 
-- [ ] Ejemplo de despliegue completo con HOME en la
+- [x] Ejemplo de despliegue completo con HOME en la
   misma ruta y sockets, montajes exactos explicados,
   degradados dichos por pieza ausente y referencia fuera
   de HOME con montaje a mano enseñado.
-- [ ] Generador detectado con versión dicha, SELinux
+- [x] Generador detectado con versión dicha, SELinux
   documentado e identidad propia automática que falla
   hacia proteger.
 - [ ] Publicación preparada sin ejecutar: GHCR, semántico

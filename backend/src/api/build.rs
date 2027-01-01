@@ -302,7 +302,7 @@ fn resolver_tarjeta(
     if tarjeta.protected
         || servicios
             .iter()
-            .any(|s| s.protected || state.config.es_quadlet_propia(&s.id))
+            .any(|s| s.protected || state.identidad_actual().es_quadlet_propia(&s.id))
     {
         warnings.push(
             "esta es la tarjeta de podpot: construir no lo reinicia, pero la imagen \

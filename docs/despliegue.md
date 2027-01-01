@@ -75,9 +75,12 @@ podman secret create podpot-session-secret -
 ```
 
 Descomenta en el ejemplo los montajes comentados que tu
-máquina tenga: el generador de tu distribución con su
-variable, los directorios de journal que existan y la
-zona horaria. Recarga y arranca:
+máquina tenga: el generador de tu distribución, los
+directorios de journal que existan y la zona horaria. La
+variable del generador solo hace falta si su ruta no es
+una de las conocidas: sin declararla, podpot prueba las
+rutas conocidas por distribución y dice cuál responde.
+Recarga y arranca:
 
 ```sh
 systemctl --user daemon-reload
@@ -115,12 +118,26 @@ del ejemplo y podpot no se autoactualiza por defecto.
 - Generador del anfitrión comentado, en solo lectura y
   en la misma ruta — es el juez que valida cada guardado
   con `--dryrun`, con la versión que realmente generará
-  las unidades. Hay dos rutas conocidas según
-  distribución; descomenta la tuya y su variable
-  `PODPOT_QUADLET_GENERATOR`. Detectar cuál responde y
-  enseñar su versión llega en el PR siguiente de la
-  fase; hoy se elige a mano y el degradado lo dice si
-  falta.
+  las unidades, y nunca uno empaquetado en la imagen.
+  Sin `PODPOT_QUADLET_GENERATOR`, podpot prueba las rutas
+  conocidas por distribución —el generador de usuario,
+  el de sistema y el binario `quadlet` de Podman— y dice
+  cuál responde en el volcado de arranque, en el editor y
+  en la zona de despliegue de la pantalla principal. Con
+  la variable declarada manda ella: si falta, no se cae a
+  otra ruta en silencio y el degradado nombra el montaje
+  exacto. Al arrancar se le pide la versión sin efectos y
+  se enseña junto a la del servidor Podman leída por el
+  socket; si difieren en mayor o menor, la zona avisa,
+  porque un generador más nuevo puede validar claves que
+  la recarga real salta en silencio y la unidad
+  desaparece, y uno más viejo rechaza claves válidas y
+  bloquea guardar. Si la versión no se puede leer se dice
+  desconocida, sin inventar compatibilidad. Si el binario
+  montado no corre dentro por librerías, el editor queda
+  en solo lectura con el error y el montaje exacto: la
+  salida es casar la distribución del anfitrión con la
+  imagen base.
 - Journal comentado, en solo lectura y en la misma ruta
   — volátil en `/run/log/journal` y persistente en
   `/var/log/journal`; descomenta los que existan. De ahí
@@ -134,14 +151,27 @@ del ejemplo y podpot no se autoactualiza por defecto.
   `/run/secrets`: el secreto OIDC y el de sesión nunca
   van en claro en el Quadlet ni por entorno fuera de
   loopback.
-- Identidad propia declarada con `PODPOT_SELF_UNIT` y
-  `PODPOT_SELF_QUADLET`: la tarjeta de podpot se ve como
+- Identidad propia: la tarjeta de podpot se ve como
   cualquier otra, con estado, consumo y logs, pero Stop,
   Down y borrar quedan bloqueados con el motivo, Restart
   y Update avisan del corte y piden reautenticación
   reciente, y su Quadlet se edita validada sin aplicar
-  hasta el siguiente reinicio. Reconocerla sin
-  declaración llega en el PR siguiente de la fase.
+  hasta el siguiente reinicio. Se reconoce también sin
+  declararla: el identificador del contenedor propio
+  —de `/run/.containerenv` o del cgroup del proceso— se
+  cruza con el inventario de Podman y la etiqueta de
+  unidad, y el Quadlet se resuelve contra los archivos
+  descubiertos. Lo declarado con `PODPOT_SELF_UNIT` y
+  `PODPOT_SELF_QUADLET` sigue mandando si está —el
+  ejemplo lo declara como salida en despliegues raros y
+  como contraste— y la zona de despliegue dice cuál
+  manda. Si declaración y detección se contradicen o la
+  detección es ambigua, se protege la unión de
+  candidatas y el conflicto se enseña: proteger de más
+  un servicio es un inconveniente, proteger de menos la
+  propia es parar el panel desde el panel. Sin señal se
+  dice sin adivinar por nombre bonito ni por etiqueta de
+  tarjeta, y la salida es declarar las dos variables.
 
 Una referencia fuera de HOME —un `.env` en `/srv`, un
 Containerfile en `/mnt`— necesita su montaje añadido a
@@ -165,11 +195,13 @@ guardado.
 - Sin directorio de ejecución: systemd y Podman se
   enseñan degradados y dichos; el panel sirve el modelo
   con las capas marcadas, nunca con estados inventados.
-- Sin generador alcanzable: el editor de Quadlets queda
-  en solo lectura y guardar se bloquea con el motivo; no
-  hay una segunda verdad de validación propia. Los
-  archivos referenciados sí se guardan, con copia,
-  huella y atomicidad.
+- Sin generador alcanzable —ninguna ruta conocida
+  montada, la declarada ausente o el montado sin correr
+  dentro por librerías—: el editor de Quadlets queda en
+  solo lectura y guardar se bloquea con el error y el
+  montaje exacto; no hay una segunda verdad de
+  validación propia. Los archivos referenciados sí se
+  guardan, con copia, huella y atomicidad.
 - Sin journal montado: los logs nacen degradados y
   dichos con el montaje que falta, sin volver a otra
   fuente que duplique líneas.
@@ -191,17 +223,28 @@ rutas sean correctas, y el síntoma parece un permiso de
 archivo corriente: directorios que no se pueden escribir,
 logs degradados o un bus que no responde con todo montado.
 
-Qué salida tiene quien lo necesite, en orden: mirar
-primero la denegación real en el journal de auditoría de
-tu distribución antes de tocar nada; si existe un booleano
-de SELinux para el caso, ese antes que reetiquetar; si
-hace falta reetiquetar, solo el directorio concreto que
-lo pida y aceptando el cambio de contexto, nunca HOME
-entero a ciegas. No desactives SELinux ni lo pongas
-permisivo como paso de instalación: eso apaga la
-protección de toda la máquina para arreglar un panel. El
-diagnóstico fino por distribución llega en el PR
-siguiente de la fase, y lo que ninguna guía puede prometer
-es que un único ejemplo sirva sin ajuste en todas partes:
-qué está probado por distribución se dice tras la prueba
-en máquina real de la puerta de release.
+El diagnóstico es comprobable en la zona de despliegue
+de la pantalla principal: el modo se lee de
+`/sys/fs/selinux/enforce` dentro del contenedor
+—enforcing, permissive, no visible o desconocido— y se
+enseña con su significado. Que el modo se lea no prueba
+que no haya denegaciones: en enforcing, ante el síntoma
+de arriba con las rutas correctas, la denegación real
+está en el journal de auditoría de tu distribución y es
+lo primero que mirar antes de tocar nada.
+
+Qué salida tiene quien lo necesite, en orden: la
+denegación real del journal de auditoría primero; si
+existe un booleano de SELinux para el caso, ese antes
+que reetiquetar; si hace falta reetiquetar, solo el
+directorio concreto que lo pida y aceptando el cambio de
+contexto, nunca HOME entero a ciegas; y si nada de eso
+basta, una política local mínima para la denegación
+concreta. No desactives SELinux ni lo pongas permisivo
+como paso de instalación: eso apaga la protección de
+toda la máquina para arreglar un panel. Lo que ninguna
+guía puede prometer es que un único ejemplo sirva sin
+ajuste en todas partes: qué está probado por
+distribución se dice tras la prueba en máquina real de
+la puerta de release, y hasta entonces lo no probado se
+dice como tal.

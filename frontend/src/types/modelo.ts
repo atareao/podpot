@@ -1,4 +1,5 @@
 import type { EstadoGenerador } from './editor'
+import type { IdentidadPropiaResuelta } from './despliegue'
 
 /**
  * Espejo de la instantánea del modelo (`backend/src/modelo/mod.rs`),
@@ -250,6 +251,8 @@ export interface InstantaneaDelModelo {
   externals: ExternoDelModelo[]
   unsupported_files: NoGobernadoDelModelo[]
   discrepancies: Discrepancia[]
+  /** La identidad propia resuelta contra esta foto. */
+  self_identity: IdentidadPropiaResuelta
 }
 
 /** Resultado de accionar un elemento: servicio o recurso. */

@@ -36,7 +36,7 @@ function plan(campos: Partial<PlanDePolitica> = {}): PlanDePolitica {
     executable: true,
     unchanged: false,
     requires_reauth: false,
-    generator: { available: true, searched_paths: [] },
+    generator: { available: true, searched_paths: [], source: 'detected' },
     ...campos,
   }
 }

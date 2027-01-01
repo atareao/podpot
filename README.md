@@ -217,18 +217,25 @@ inside and out plus the user runtime directory —bus and
 Podman socket—, with journal, host generator and timezone
 commented read-only, no SELinux relabelling by default
 and every missing piece degraded and said with its exact
-remedy. See [`docs/despliegue.md`](docs/despliegue.md)
-(Spanish). What podpot is **not** yet, each with its
-phase: governed generator with its version said, SELinux
-diagnosis and automatic self identity (phase 6, next PR),
-prepared publishing with a version button (phase 6) and
-bilingual interface and guides (phase 6). Phases 0
+remedy. The generator is the host one mounted, never a
+packaged one: undeclared, the known paths are probed and
+the deployment zone on the main screen says which one
+answers, with what version and whether it differs from
+the server; self identity is also recognised without
+declaring it —own container crossed with the inventory—,
+with the declared one ruling and the union protected on
+conflict; and the SELinux mode is read and shown with its
+diagnosis and exits without disabling it. See
+[`docs/despliegue.md`](docs/despliegue.md) (Spanish).
+What podpot is **not** yet, each with its phase: prepared
+publishing with a version button (phase 6) and bilingual
+interface and guides (phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe
 editor and layered lifecycle), 3 (complete actions and
 journald logs), 4 (usage, terminal and protected
 cleanup) and 5 (governed updates and settings) are
 closed in `development`; phase 6 is under way with its
-first PR done locally. See
+first two PRs done. See
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`

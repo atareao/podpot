@@ -70,9 +70,12 @@ Volume=%h:%h
 Volume=%t:%t
 # Generador Quadlet del anfitrión, en solo lectura y en la misma ruta:
 # es el juez que valida al guardar, con la versión que realmente
-# generará las unidades. Descomenta el montaje de tu distribución y su
-# variable; sin generador alcanzable el editor de Quadlets queda en
-# solo lectura y guardar se bloquea con el motivo.
+# generará las unidades, y nunca uno empaquetado en la imagen.
+# Descomenta el montaje de tu distribución; sin declarar la variable,
+# podpot prueba las rutas conocidas y dice cuál responde y con qué
+# versión en la zona de despliegue. Sin generador alcanzable el editor
+# de Quadlets queda en solo lectura y guardar se bloquea con el error
+# y el montaje exacto.
 # Volume=/usr/lib/systemd/user-generators/podman-user-generator:/usr/lib/systemd/user-generators/podman-user-generator:ro
 # Volume=/usr/libexec/podman/quadlet:/usr/libexec/podman/quadlet:ro
 # Directorios de journal del anfitrión, en solo lectura y en la misma
@@ -107,7 +110,8 @@ Environment=DBUS_SESSION_BUS_ADDRESS=unix:path=%t/bus
 Environment=BIND_ADDRESS=0.0.0.0:8080
 Environment=PODPOT_SYSTEMD=dbus
 Environment=PODPOT_STATIC_DIR=/app/static
-# La ruta del generador montado arriba, la de tu distribución:
+# La ruta del generador montado arriba, solo si no es una conocida o
+# quieres que mande ella: declarada, si falta no se cae a otra ruta.
 # Environment=PODPOT_QUADLET_GENERATOR=/usr/lib/systemd/user-generators/podman-user-generator
 # Environment=PODPOT_QUADLET_GENERATOR=/usr/libexec/podman/quadlet
 # Copias previas del editor, dentro de HOME: con HOME completo no
@@ -143,7 +147,11 @@ Environment=PODPOT_ALLOWED_HOSTS=podpot.example.com
 
 # Identidad propia declarada: esta unidad no se para, no se baja ni
 # se borra desde el panel; reiniciarla pide reautenticación reciente
-# y su Quadlet se edita validada, sin aplicar hasta el reinicio.
+# y su Quadlet se edita validada, sin aplicar hasta el reinicio. La
+# declaración ya no es la única vía —podpot se reconoce también por
+# su contenedor propio cruzado con el inventario—, pero declarada
+# manda y sirve de contraste: si la detección apunta a otra, se
+# protege la unión y el conflicto se enseña en la zona de despliegue.
 Environment=PODPOT_SELF_UNIT=podpot.service
 Environment=PODPOT_SELF_QUADLET=podpot.container
 

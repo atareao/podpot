@@ -18,7 +18,9 @@
 # enlazar, plan de la fase 4 sin archivar, o actualizaciones
 # gobernadas y Ajustes vendidos como no hechos, guías de la
 # fase 5 ausentes o sin enlazar, plan de la fase 5 sin
-# archivar, despliegue completo vendido como pendiente,
+# archivar, despliegue completo, generador gobernado,
+# diagnóstico SELinux o identidad automática vendidos
+# como pendientes,
 # bilingüismo o cierre de la fase 6 vendidos como hechos
 # o release como autorizada.
 set -uo pipefail
@@ -445,8 +447,27 @@ if grep -qiE 'despliegue especificado completo.*fase 6|HOME completo sigue siend
     fail "el escaparate vende el despliegue completo como pendiente"
 fi
 
+# Fase 6 PR 2: generador gobernado, SELinux fino e
+# identidad automática son el estado; venderlos como
+# pendientes o recomendar desactivar SELinux es el fallo.
+grep -q 'zona de despliegue' docs/despliegue.md \
+    || fail "la guía de despliegue no enseña la zona de despliegue"
+grep -qi 'identidad propia' docs/despliegue.md \
+    || fail "la guía de despliegue no trata la identidad propia automática"
+grep -q '/sys/fs/selinux/enforce' docs/despliegue.md \
+    || fail "la guía de despliegue no dice cómo se lee el modo SELinux"
+if grep -qiE 'governed generator.*next PR|automatic self identity \(phase 6, next' README.md; then
+    fail "README.md vende el generador gobernado o la identidad automática como pendientes"
+fi
+if grep -qiE 'generador gobernado.*PR siguiente|identidad propia automática \(fase 6, PR siguiente\)|diagnóstico fino por distribución llega|reconocerla sin' README.es.md docs/despliegue.md docs/editor-seguro.md; then
+    fail "el escaparate vende el generador gobernado, el diagnóstico SELinux o la identidad automática como pendientes"
+fi
+if grep -qiE 'desactiva SELinux y|setenforce 0|SELINUX=disabled' docs/despliegue.md examples/podpot.container; then
+    fail "la guía o el ejemplo recomiendan desactivar SELinux"
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo de la fase 6 como estado, sin vender el bilingüismo, el cierre de la fase 6 ni la release."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo con generador gobernado, diagnóstico SELinux e identidad automática de la fase 6 como estado, sin vender el bilingüismo, el cierre de la fase 6 ni la release."

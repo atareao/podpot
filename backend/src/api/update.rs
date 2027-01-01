@@ -675,7 +675,8 @@ fn resolver_servicios(
             }),
             card_id: servicio.card_id.clone(),
             card_name: servicio.card_name.clone(),
-            protected: servicio.protected || state.config.es_quadlet_propia(&servicio.id),
+            protected: servicio.protected
+                || state.identidad_actual().es_quadlet_propia(&servicio.id),
             previous_image_saved: anotadas.get(&servicio.id).is_some_and(|anotacion| {
                 anotacion.previous_image_id.is_some() || anotacion.previous_image_digest.is_some()
             }),
@@ -688,8 +689,9 @@ fn resolver_servicios(
         .map(|fuente| fuente_del_plan(foto, fuente, opciones.tarjeta_objetivo.as_deref()))
         .collect();
 
-    let es_propia =
-        |servicio: &Servicio| servicio.protected || state.config.es_quadlet_propia(&servicio.id);
+    let es_propia = |servicio: &Servicio| {
+        servicio.protected || state.identidad_actual().es_quadlet_propia(&servicio.id)
+    };
     let propia_en_marcha = servicios
         .iter()
         .any(|servicio| en_marcha(servicio) && es_propia(servicio));
@@ -832,8 +834,9 @@ fn resolver_global(
             )
         })
     };
-    let es_propia =
-        |servicio: &Servicio| servicio.protected || state.config.es_quadlet_propia(&servicio.id);
+    let es_propia = |servicio: &Servicio| {
+        servicio.protected || state.identidad_actual().es_quadlet_propia(&servicio.id)
+    };
 
     let mut excluded: Vec<ExcluidoDelPlan> = Vec::new();
     let mut bloqueos_por_servicio: BTreeMap<String, (String, String)> = BTreeMap::new();
@@ -1037,7 +1040,8 @@ fn resolver_entidad(
             blocker: None,
             card_id: servicio.card_id.clone(),
             card_name: servicio.card_name.clone(),
-            protected: servicio.protected || state.config.es_quadlet_propia(&servicio.id),
+            protected: servicio.protected
+                || state.identidad_actual().es_quadlet_propia(&servicio.id),
             previous_image_saved: anotaciones(&state.estado_actualizaciones)
                 .get(&servicio.id)
                 .is_some_and(|anotacion| anotacion.previous_image_id.is_some()),

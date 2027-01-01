@@ -10,6 +10,7 @@ import { MetricasDelPanel } from '../components/MetricasDelPanel/MetricasDelPane
 import { ModalDeRegistros } from '../components/ModalDeRegistros/ModalDeRegistros'
 import { ModalDeDetalles } from '../components/ModalDeDetalles/ModalDeDetalles'
 import { UltimasAcciones } from '../components/UltimasAcciones/UltimasAcciones'
+import { ZonaDeDespliegue } from '../components/ZonaDeDespliegue/ZonaDeDespliegue'
 import { identidadDe } from '../identidad'
 import { useDetalleDeQuadlet } from '../hooks/useQuadlets'
 import { useAccionDelModelo, useModelo } from '../hooks/useModelo'
@@ -494,6 +495,8 @@ export default function Unidades() {
       />
 
       <UltimasAcciones />
+
+      <ZonaDeDespliegue />
 
       {enRegistros !== null && (
         <ModalDeRegistros

@@ -19,6 +19,7 @@ use crate::auth::AuthState;
 use crate::comprobacion::{ClienteRegistro, ComprobadorRegistro};
 use crate::config::Config;
 use crate::consumo::{ColectorConsumo, ObjetivosDelModelo};
+use crate::despliegue::IdentidadResuelta;
 use crate::editor::generador::ValidadorQuadlet;
 use crate::periodica::Planificador;
 use crate::podman::{
@@ -160,6 +161,13 @@ pub struct AppState {
     /// próxima debida y zona; la tarea la arranca el
     /// binario, no esta composición.
     pub periodica: Arc<Planificador>,
+    /// La última identidad propia resuelta contra una foto.
+    ///
+    /// Cada construcción del modelo la recuerda para las
+    /// guardas que no construyen foto —abrir el editor,
+    /// últimas acciones—. Nace solo con lo declarado: sin
+    /// foto todavía no hay detección que valga.
+    pub identidad_resuelta: Arc<std::sync::RwLock<IdentidadResuelta>>,
 }
 
 impl AppState {
@@ -197,6 +205,9 @@ impl AppState {
         avisos_modelo: broadcast::Sender<()>,
         apagado: watch::Receiver<bool>,
     ) -> Self {
+        let identidad_resuelta = Arc::new(std::sync::RwLock::new(
+            IdentidadResuelta::solo_declarada(config.identidad_propia.as_ref()),
+        ));
         let config = Arc::new(config);
         // El colector deriva sus objetivos de la misma
         // instantánea que enseña el panel, con las piezas del
@@ -247,6 +258,7 @@ impl AppState {
             webhook,
             comprobador: Arc::new(ClienteRegistro::new()),
             periodica: Arc::new(Planificador::new()),
+            identidad_resuelta,
         }
     }
 
@@ -257,6 +269,23 @@ impl AppState {
                 .webhook_efectivo()
                 .map(|url| Arc::new(WebhookHttp::new(url)) as Arc<dyn AvisadorWebhook>),
         );
+    }
+
+    /// Recuerda la identidad resuelta por la última foto.
+    pub fn recordar_identidad(&self, identidad: IdentidadResuelta) {
+        *self
+            .identidad_resuelta
+            .write()
+            .unwrap_or_else(|envenenado| envenenado.into_inner()) = identidad;
+    }
+
+    /// La última identidad resuelta, o solo la declarada si
+    /// aún no se construyó ninguna foto.
+    pub fn identidad_actual(&self) -> IdentidadResuelta {
+        self.identidad_resuelta
+            .read()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
     }
 
     /// La dirección en la que escucha el proceso.
