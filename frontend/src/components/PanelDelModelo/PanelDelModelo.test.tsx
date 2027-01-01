@@ -259,7 +259,17 @@ describe('panel del modelo', () => {
 
     const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
     expect(within(atareao).getByText('AutoUpdate: mezclada')).toBeInTheDocument()
-    expect(within(atareao).getByText('Política pendiente de aplicar')).toBeInTheDocument()
+    // La pendiente se marca dos veces, y ambas son queridas: en la
+    // tarjeta agregada y en la fila del servicio pendiente.
+    const webFila = within(atareao).getByRole('listitem', {
+      name: 'Servicio web.container',
+    })
+    expect(
+      within(webFila).getByText('Política pendiente de aplicar'),
+    ).toBeInTheDocument()
+    expect(
+      within(atareao).getAllByText('Política pendiente de aplicar'),
+    ).toHaveLength(2)
     expect(
       within(atareao).getByRole('button', { name: 'Política de la tarjeta atareao' }),
     ).toBeInTheDocument()
