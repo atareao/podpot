@@ -622,7 +622,9 @@ describe('página de actualizaciones', () => {
     await usuario.click(
       within(zona).getByRole('button', { name: 'Update selected' }),
     )
-    const dialogoPlan = await screen.findByRole('dialog')
+    const dialogoPlan = await screen.findByRole('dialog', {
+      name: /Update selected/,
+    })
     expect(within(dialogoPlan).getByText('Update selected')).toBeInTheDocument()
     expect(
       within(dialogoPlan).getByText(
