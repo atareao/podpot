@@ -2202,24 +2202,7 @@ mod tests {
     fn registro_falso(
         respuestas: Vec<String>,
     ) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("puerto libre");
-        let puerto = listener.local_addr().expect("dirección").port();
-        let pedidos = Arc::new(Mutex::new(Vec::new()));
-        let anotados = Arc::clone(&pedidos);
-        let hilo = std::thread::spawn(move || {
-            for respuesta in respuestas {
-                let (mut flujo, _) = listener.accept().expect("conexión");
-                let mut bufer = [0u8; 8192];
-                let leidos = flujo.read(&mut bufer).unwrap_or(0);
-                anotados
-                    .lock()
-                    .expect("pedidos")
-                    .push(String::from_utf8_lossy(&bufer[..leidos]).into_owned());
-                let _ = flujo.write_all(respuesta.as_bytes());
-                let _ = flujo.flush();
-            }
-        });
-        (format!("127.0.0.1:{puerto}"), pedidos, hilo)
+        registro_falso_con(|_| respuestas)
     }
 
     /// Como `registro_falso`, conociendo el puerto antes
@@ -2236,12 +2219,28 @@ mod tests {
         let hilo = std::thread::spawn(move || {
             for respuesta in respuestas {
                 let (mut flujo, _) = listener.accept().expect("conexión");
-                let mut bufer = [0u8; 8192];
-                let leidos = flujo.read(&mut bufer).unwrap_or(0);
+                // La petición entera antes de contestar: una
+                // sola lectura puede traerla a medias bajo
+                // carga, y cerrar con bytes sin leer en el
+                // búfer convierte el cierre en un reset que
+                // se lleva la respuesta por delante.
+                let mut peticion = Vec::new();
+                let mut trozo = [0u8; 8192];
+                loop {
+                    match flujo.read(&mut trozo) {
+                        Ok(0) | Err(_) => break,
+                        Ok(leidos) => {
+                            peticion.extend_from_slice(&trozo[..leidos]);
+                            if peticion.windows(4).any(|ventana| ventana == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
                 anotados
                     .lock()
                     .expect("pedidos")
-                    .push(String::from_utf8_lossy(&bufer[..leidos]).into_owned());
+                    .push(String::from_utf8_lossy(&peticion).into_owned());
                 let _ = flujo.write_all(respuesta.as_bytes());
                 let _ = flujo.flush();
             }
@@ -2250,7 +2249,16 @@ mod tests {
     }
 
     fn respuesta(estado: &str, cabeceras: &[(&str, &str)], cuerpo: &str) -> String {
-        let mut texto = format!("HTTP/1.1 {estado}\r\nContent-Length: {}\r\n", cuerpo.len());
+        // `Connection: close` porque cada respuesta va en
+        // su conexión y se cierra al contestar: sin decirlo,
+        // el cliente guarda la conexión en su piscina y la
+        // siguiente petición —el token, el GET de caída—
+        // puede salir por un socket ya cerrado si el FIN
+        // aún no se ha procesado bajo carga.
+        let mut texto = format!(
+            "HTTP/1.1 {estado}\r\nContent-Length: {}\r\nConnection: close\r\n",
+            cuerpo.len()
+        );
         for (clave, valor) in cabeceras {
             texto.push_str(&format!("{clave}: {valor}\r\n"));
         }
