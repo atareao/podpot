@@ -3,8 +3,11 @@
 Estado: hecho en el PR 3 de la fase 5, con la
 comprobación manual sin descargar y la en seco hechas
 en el PR 4 y actualizar desde la lista con comprobación
-periódica en el PR 5 y la vuelta atrás manual en el PR 6 —el temporizador nativo no obedece su bloqueo, dicho en la ficha y en el plan—. La automática es
-el PR 7; el cierre el PR 8. La puerta de release sigue
+periódica en el PR 5, la vuelta atrás manual en el PR 6
+—el temporizador nativo no obedece su bloqueo, dicho en
+la ficha y en el plan— y la automática en el PR 7, con
+la fase 5 cerrada en `development` al fusionar su
+cierre. La puerta de release sigue
 abierta sin excepción: nada de esto autoriza fusionar
 a `main` ni publicar release hasta probar el ejemplo
 en la máquina de Lorenzo —temporizador contra su

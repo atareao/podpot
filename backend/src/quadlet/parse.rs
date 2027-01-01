@@ -149,8 +149,9 @@ pub struct DatosParseados {
     pub network_name: Option<String>,
     /// `ServiceName=` declarado en `[Install]`.
     pub service_name: Option<String>,
-    /// Política `AutoUpdate=` declarada, en crudo. Se lee y se enseña;
-    /// gobernarla es la fase 5.
+    /// Política `AutoUpdate=` declarada, en crudo. El modelo la
+    /// normaliza y el interruptor la gobierna sin reinventar el
+    /// auto-update nativo.
     pub auto_update: Option<String>,
     /// `LogDriver=` declarado, en crudo. Si no es journald, el journal
     /// no contendrá la salida de la aplicación: discrepancia visible.

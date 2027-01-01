@@ -66,9 +66,10 @@ servicio, servicio en una tarjeta existente elegida de las
 descubiertas, y recurso de tipo volume, network, image o build con
 su nombre. Cada camino SHALL terminar en el editor con la
 plantilla mínima válida precargada como texto, con la etiqueta ya
-puesta cuando toca, sin aviso de formulario provisional. La
-plantilla NO SHALL escribir `AutoUpdate=` hasta la fase 5 y SHALL
-decirse. Nada SHALL arrancarse al crear y abandonar el editor sin
+puesta cuando toca y la política por defecto de Ajustes aplicada y
+enseñada antes de guardar en las plantillas de servicio, sin aviso
+de formulario provisional ni de que no se escribe `AutoUpdate=`.
+Nada SHALL arrancarse al crear y abandonar el editor sin
 guardar NO SHALL dejar archivo escrito. Al guardar con éxito SHALL
 volverse al panel enseñando lo creado desde el modelo refrescado,
 sin inventar estado; al fallar SHALL mostrarse el error devuelto
@@ -1247,11 +1248,11 @@ plan SHALL refrescarse sin dar por borrado lo no confirmado.
   el parcial como éxito
 
 ### Requirement: Página de Ajustes diferida
-El panel SHALL tener página de Ajustes en ruta diferida `/ajustes`, enlazada desde la pantalla principal, con origen de cada valor enseñado, cada preferencia diciendo cuándo empieza a mandar, degradado de solo lectura con el montaje que falta y reautenticación guiada sin guardar sola al volver. NO SHALL llevar selector de idioma ni campos de arranque u OIDC.
+El panel SHALL tener página de Ajustes en ruta diferida `/ajustes`, enlazada desde la pantalla principal, con origen de cada valor enseñado, cada preferencia diciendo cuándo empieza a mandar, degradado de solo lectura con el montaje que falta y reautenticación guiada sin guardar sola al volver. La política por defecto SHALL decir que se aplica a los servicios nuevos y ofrecer aplicarla a los existentes con lista exacta. NO SHALL llevar selector de idioma ni campos de arranque u OIDC.
 
-#### Scenario: Política por defecto aún no aplicada
-- **WHEN** se abre Ajustes en este PR
-- **THEN** la página SHALL decir que la política por defecto se guarda pero aún no se aplica a ningún servicio
+#### Scenario: Política por defecto aplicada
+- **WHEN** se abre Ajustes
+- **THEN** la página SHALL decir que la política por defecto se aplica a los servicios nuevos y ofrecer aplicarla a los existentes
 
 ### Requirement: Política de autoactualización en el panel
 La tarjeta y la ficha de servicio SHALL enseñar la política declarada y efectiva, la marca pendiente, la mezclada y el aviso real según el estado del temporizador, con botón de política que abre selector y plan exacto con bloqueos y avisos antes de confirmar. La propia SHALL enseñar aviso de corte si lleva política a mano y NO SHALL ofrecer activarla.
