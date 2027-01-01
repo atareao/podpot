@@ -117,6 +117,18 @@ export interface PoliticaDeTarjeta {
   warnings: string[]
 }
 
+/** Estado de vuelta atrás de un servicio. */
+export interface EstadoVueltaAtras {
+  /** `none`, `available`, `reverted`, `previous_missing`, `expired`, `state_unreadable` o `podman_unavailable`. */
+  status: string
+  message?: string
+  previous_image_id?: string
+  candidate_image_id?: string
+  candidate_digest?: string
+  blocked_until_ms?: number
+  protection_until_ms?: number
+}
+
 /** Un servicio: un `.container` con sus tres verdades. */
 export interface ServicioDelModelo {
   /** Identidad: el nombre de archivo. */
@@ -132,6 +144,10 @@ export interface ServicioDelModelo {
   auto_update_policy: PoliticaDeServicio
   /** Marca de la última comprobación anotada, si sigue vigente. */
   update_available: boolean
+  /** Actualización revertida con bloqueo vigente. */
+  update_reverted: boolean
+  /** Vuelta atrás disponible o motivo de no ofrecerla. */
+  rollback: EstadoVueltaAtras
   log_driver?: string
   file: CapaArchivo
   systemd: CapaSystemd
@@ -182,6 +198,8 @@ export interface TarjetaDelModelo {
   auto_update_policy: PoliticaDeTarjeta
   /** Servicios con actualización disponible vigente. */
   update_available_services: string[]
+  /** Servicios revertidos con bloqueo vigente. */
+  reverted_services: string[]
   pending_change: CambioPendiente
   discrepancies: Discrepancia[]
 }
@@ -456,6 +474,13 @@ export interface ExcluidoDelPlanDeUpdate {
   message: string
 }
 
+/** Confirmación expresa que exige un servicio revertido. */
+export interface ConfirmacionRevertido {
+  service_id: string
+  candidate_digest?: string
+  message: string
+}
+
 export interface PlanDeUpdate {
   mode?: string
   excluded?: ExcluidoDelPlanDeUpdate[]
@@ -468,6 +493,40 @@ export interface PlanDeUpdate {
   blockers: BloqueoDeDown[]
   executable: boolean
   requires_reauth: boolean
+  rollback_acknowledgements?: ConfirmacionRevertido[]
+}
+
+/** Un servicio dentro del plan de vuelta atrás. */
+export interface ServicioDeVueltaAtras {
+  service_id: string
+  service_name: string
+  card_id: string
+  card_name: string
+  unit: string
+  running: boolean
+  protected: boolean
+  state: string
+  blocker?: BloqueoDeDown
+}
+
+/** El plan exacto de vuelta atrás manual o de su descarte. */
+export interface PlanDeVueltaAtras {
+  target_type: string
+  target_id: string
+  target_name: string
+  /** `rollback` o `discard`. */
+  mode: string
+  reference?: string
+  previous_image_id?: string
+  candidate_image_id?: string
+  candidate_digest?: string
+  services: ServicioDeVueltaAtras[]
+  warnings: string[]
+  blockers: BloqueoDeDown[]
+  executable: boolean
+  requires_reauth: boolean
+  protection_until_ms?: number
+  blocked_until_ms?: number
 }
 
 /** Un archivo del plan de política, con su huella. */

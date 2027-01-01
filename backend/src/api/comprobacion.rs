@@ -48,6 +48,23 @@ pub async fn obtener_comprobacion(
             &state.periodica.zona(),
         )
     });
+    for anterior in &mut vista.previous_images {
+        anterior.protection_until_ms =
+            crate::comprobacion::proteccion_hasta_ms(anterior, ajustes.rollback_retention_days);
+    }
+    let anotadas = anotaciones(&state.estado_actualizaciones);
+    for resultado in &mut vista.services {
+        if let Some(anotacion) = anotadas.get(&resultado.service_id)
+            && crate::comprobacion::bloqueo_vigente(anotacion, ahora_ms())
+        {
+            resultado.reverted = true;
+            resultado.rollback_blocked_until_ms = anotacion.rollback_blocked_until_ms;
+            if resultado.status == "available" {
+                resultado.status = "not_checkable".to_owned();
+                resultado.code = Some("rollback_blocked".to_owned());
+            }
+        }
+    }
     vista.periodic = Some(EstadoPeriodica {
         frequency: ajustes.check_frequency.as_str().to_owned(),
         time: ajustes.check_time.clone(),
@@ -230,6 +247,7 @@ async fn lanzar(
                 estado_app.config.runtime_dir.as_deref(),
                 alcance,
                 ahora_ms(),
+                &avisados_antes,
             )
             .await;
             for resultado in &resultados {

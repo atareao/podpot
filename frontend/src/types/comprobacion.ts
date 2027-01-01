@@ -19,6 +19,8 @@ export interface ResultadoDeComprobacion {
   resolved_image_id?: string
   checked_at_ms: number
   previous_image_saved?: boolean
+  reverted?: boolean
+  rollback_blocked_until_ms?: number
 }
 
 export interface UltimaComprobacion {
@@ -48,6 +50,10 @@ export interface ImagenAnteriorGuardada {
   candidate_digest?: string
   updated_at_ms: number
   origin: string
+  reverted?: boolean
+  reverted_at_ms?: number
+  rollback_blocked_until_ms?: number
+  protection_until_ms?: number
 }
 
 export interface EstadoPeriodica {

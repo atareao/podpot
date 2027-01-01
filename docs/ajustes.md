@@ -6,9 +6,10 @@ servicios nuevos y se puede aplicar a los existentes
 con lista exacta —ver
 `docs/politica-autoactualizacion.md`—. La frecuencia y
 hora de comprobación y el aviso de disponible mandan
-desde el PR 5; la vuelta atrás se guarda ya y empezará
-a mandar con su pieza; el webhook manda desde el
-PR 1.
+desde el PR 5; el plazo de vuelta atrás manda desde el
+PR 6 —ver `docs/vuelta-atras-manual.md`— y la ventana
+automática mandará en el PR 7; el webhook manda desde
+el PR 1.
 
 Las preferencias de funcionamiento viven en la página
 *Ajustes* del panel, guardadas en
@@ -55,8 +56,9 @@ del contenedor. HOME completo sigue siendo fase 6.
 - URL del webhook de fallida y recuperación, vacía para
   apagar. Manda al guardar, sin reiniciar.
 - Ventana de vuelta atrás automática, de 1 a 60
-  minutos, y plazo de protección de la imagen anterior,
-  de 1 a 90 días. Todavía no hay vuelta atrás.
+  minutos —manda en el PR 7—, y plazo de protección de
+  la imagen anterior, de 1 a 90 días, que manda en la
+  vuelta atrás manual desde el PR 6.
 
 Valores seguros de nacimiento: sin autoactualización
 por defecto, comprobación diaria a las 04:00, aviso de

@@ -113,6 +113,9 @@ function ListaDeComprobacion({
                   {servicio.previous_image_saved === true && (
                     <Tag color="blue">imagen anterior guardada</Tag>
                   )}
+                  {servicio.reverted === true && (
+                    <Tag color="volcano">actualización revertida</Tag>
+                  )}
                   {servicio.declared_image !== undefined
                     ? ` ${servicio.declared_image}`
                     : ''}
@@ -640,6 +643,16 @@ export default function Actualizaciones() {
                     <Tag>{anterior.previous_image_id ?? anterior.previous_image_digest}</Tag>
                     {anterior.candidate_image_id !== undefined && (
                       <span> candidata {anterior.candidate_image_id}</span>
+                    )}
+                    {anterior.reverted === true && (
+                      <Tag color="volcano">actualización revertida</Tag>
+                    )}
+                    {anterior.protection_until_ms !== undefined && (
+                      <span>
+                        {' '}
+                        protegida en limpieza hasta{' '}
+                        {fecha(anterior.protection_until_ms)}
+                      </span>
                     )}
                   </li>
                 ))}

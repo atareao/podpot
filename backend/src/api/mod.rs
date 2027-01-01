@@ -29,6 +29,7 @@ pub mod security;
 pub mod temporizador;
 pub mod terminal;
 pub mod update;
+pub mod vuelta_atras;
 
 use std::path::Path;
 
@@ -257,6 +258,22 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/model/entities/{file}/update",
             post(update::ejecutar_update_entidad),
+        )
+        .route(
+            "/model/entities/{file}/rollback/plan",
+            post(vuelta_atras::plan_vuelta_atras),
+        )
+        .route(
+            "/model/entities/{file}/rollback",
+            post(vuelta_atras::ejecutar_vuelta_atras),
+        )
+        .route(
+            "/model/entities/{file}/rollback/discard/plan",
+            post(vuelta_atras::plan_descarte),
+        )
+        .route(
+            "/model/entities/{file}/rollback/discard",
+            post(vuelta_atras::ejecutar_descarte),
         )
         // El diagnóstico de terminal muta en apariencia
         // —sondea la shell con exec cortos— y lleva la

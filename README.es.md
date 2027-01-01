@@ -154,9 +154,9 @@ actualizaciones separado y sin base de datos; sin los
 montajes mínimos la página es de solo lectura y nombra el
 montaje exacto. La política por defecto manda en los
 servicios nuevos y se puede aplicar a los existentes con
-lista exacta; la comprobación periódica y la ventana de
-vuelta atrás se guardan ya, pero empiezan a mandar
-cuando lleguen sus piezas de la fase 5. Ver
+lista exacta; la comprobación periódica y el plazo de
+vuelta atrás ya mandan, y la ventana automática empezará
+a mandar con su pieza de la fase 5. Ver
 [`docs/ajustes.md`](docs/ajustes.md).
 
 La política de autoactualización gobernada ya está: cada
@@ -191,13 +191,20 @@ confirmado, la propia solo expresa, lo parado sin
 levantarse y la imagen anterior anotada y protegida en
 limpieza; la comprobación periódica se repite según
 Ajustes, se coordina con el temporizador nativo y puede
-avisar una vez por digest nuevo. Ver
-[`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md)
-y
-[`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md).
+avisar una vez por digest nuevo. La vuelta atrás manual
+también está: la ficha del servicio reetiqueta la imagen
+anterior anotada con la referencia declarada sin editar
+el Quadlet, reinicia solo lo que corría, marca la
+actualización revertida y bloquea la candidata en
+comprobación y actualización global hasta que caduque el
+plazo de Ajustes o se descarte, con la limpieza sin
+ofrecer la anterior protegida. Ver
+[`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md),
+[`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md)
+y [`docs/vuelta-atras-manual.md`](docs/vuelta-atras-manual.md).
 
 Lo que podpot **todavía no es**, cada cosa con su fase:
-la vuelta atrás (resto de la fase 5),
+la vuelta atrás automática (resto de la fase 5),
 y el despliegue especificado completo con el HOME
 entero montado e interfaz bilingüe (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor

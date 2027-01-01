@@ -154,8 +154,9 @@ separately and no database; without the minimal mounts the
 page is read-only and names the exact mount. The default
 auto-update policy governs new services and can be
 applied to existing ones with an exact list; periodic
-checking and the rollback window are stored already but
-start governing when their phase 5 pieces land. See
+checking and the rollback retention already govern, and
+the automatic rollback window starts governing with its
+phase 5 piece. See
 [`docs/ajustes.md`](docs/ajustes.md) (Spanish).
 
 Governed auto-update policy is in: every service and
@@ -191,14 +192,21 @@ when expressly selected, stopped services staying
 stopped and the previous image recorded and protected
 in cleanup; periodic checking repeats on the Settings
 schedule, coordinates with the native timer and can
-notify once per new digest. See
-[`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md)
-and
+notify once per new digest. Manual rollback is in too:
+the service sheet retags the recorded previous image
+with the declared reference without editing the Quadlet,
+restarts only what was running, marks the update
+reverted and blocks the candidate in checking and global
+updating until the Settings retention expires or the
+rollback is discarded, with cleanup never offering the
+protected previous image. See
+[`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md),
 [`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md)
+and [`docs/vuelta-atras-manual.md`](docs/vuelta-atras-manual.md)
 (Spanish).
 
 What podpot is **not** yet, each with its phase:
-rollback (rest of phase 5),
+automatic rollback (rest of phase 5),
 and the full specified deployment with the whole HOME
 mounted plus bilingual interface (phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe

@@ -24,7 +24,8 @@ use serde::Deserialize;
 
 use super::{
     BorradorPodman, ClaseObjeto, ContenedorReal, DescargadorPodman, FuenteInventario, ImagenReal,
-    Inventario, MedidorPodman, MuestraCruda, ObjetoBorrado, PodmanError, RedReal, VolumenReal,
+    Inventario, MedidorPodman, MuestraCruda, ObjetoBorrado, PodmanError, RedReal,
+    ReetiquetadorPodman, VolumenReal,
 };
 
 /// La versión de la API compat con la que se habla, la misma que usa
@@ -422,6 +423,109 @@ impl PodmanDescarga {
                 self.plazo
             ),
         }
+    }
+}
+
+/// El reetiquetador de imágenes: cliente propio sobre el
+/// mismo socket.
+///
+/// Separado del inventario, del borrador y del descargador por
+/// contrato: solo pone la referencia declarada sobre la imagen
+/// anterior o la candidata que el estado anotó, por la API
+/// compat `POST /images/{id}/tag`. Sin descargar ni borrar.
+pub struct PodmanReetiquetado {
+    /// La ruta del socket de la API.
+    socket: PathBuf,
+    /// Cuánto se espera la petición antes de darla por perdida.
+    plazo: Duration,
+    /// El cliente HTTP sobre el socket.
+    cliente: ClienteUnix,
+}
+
+impl fmt::Debug for PodmanReetiquetado {
+    fn fmt(&self, formateador: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formateador
+            .debug_struct("PodmanReetiquetado")
+            .field("socket", &self.socket)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PodmanReetiquetado {
+    /// Un reetiquetador que habla con el socket indicado.
+    pub fn new(socket: PathBuf) -> Self {
+        Self {
+            socket,
+            plazo: PLAZO_DE_PETICION,
+            cliente: Client::builder(TokioExecutor::new()).build(UnixConnector),
+        }
+    }
+
+    /// La ruta del socket con el que habla.
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+}
+
+#[async_trait]
+impl ReetiquetadorPodman for PodmanReetiquetado {
+    async fn reetiquetar(&self, imagen_id: &str, referencia: &str) -> Result<(), PodmanError> {
+        let (repo, etiqueta) = partir_referencia(referencia);
+        let etiqueta = etiqueta.unwrap_or_else(|| "latest".to_owned());
+        let ruta = format!(
+            "{VERSION}/images/{}/tag?repo={}&tag={}",
+            segmento_escapado(imagen_id),
+            segmento_escapado(&repo),
+            segmento_escapado(&etiqueta)
+        );
+        let uri = Uri::new(&self.socket, &ruta);
+        let peticion = Request::post(uri)
+            .body(Full::new(Bytes::new()))
+            .map_err(|causa| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(causa),
+            })?;
+        let respuesta = tokio::time::timeout(self.plazo, self.cliente.request(peticion))
+            .await
+            .map_err(|_| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "la API de Podman no contestó a `{ruta}` en {:?}",
+                        self.plazo
+                    ),
+                )),
+            })?
+            .map_err(|causa| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(causa),
+            })?;
+        let estado = respuesta.status();
+        let cuerpo = tokio::time::timeout(self.plazo, respuesta.into_body().collect())
+            .await
+            .map_err(|_| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("la API de Podman no terminó de contestar a `{ruta}`"),
+                )),
+            })?
+            .map(|recogido| recogido.to_bytes())
+            .unwrap_or_default();
+        if estado.is_success() {
+            return Ok(());
+        }
+        if estado.is_client_error() {
+            return Err(PodmanError::Rechazado {
+                mensaje: mensaje_de_rechazo(estado, &cuerpo),
+            });
+        }
+        Err(PodmanError::Respuesta {
+            causa: Box::new(std::io::Error::other(format!(
+                "la API de Podman contestó `{estado}` a `{ruta}`"
+            ))),
+        })
     }
 }
 
@@ -1286,11 +1390,11 @@ mod tests {
 
     use super::super::{
         BorradorPodman, ClaseObjeto, DescargadorPodman, FuenteInventario, MedidorPodman,
-        ObjetoBorrado, PodmanError,
+        ObjetoBorrado, PodmanError, ReetiquetadorPodman,
     };
     use super::{
-        PodmanBorrado, PodmanDescarga, PodmanInventario, PodmanMedicion, partir_referencia,
-        segmento_escapado,
+        PodmanBorrado, PodmanDescarga, PodmanInventario, PodmanMedicion, PodmanReetiquetado,
+        partir_referencia, segmento_escapado,
     };
 
     /// Un Podman de mentira sobre socket efímero que contesta por ruta.
@@ -1487,6 +1591,37 @@ mod tests {
             .expect_err("se niega");
         assert!(
             matches!(error, PodmanError::Rechazado { ref mensaje } if mensaje.contains("in use")),
+            "{error}"
+        );
+    }
+
+    /// Reetiquetar separa repo y etiqueta, escapa la ruta y la
+    /// negativa viaja con su mensaje.
+    #[tokio::test]
+    async fn reetiquetar_escapa_y_ensena_la_negativa() {
+        let (_dir, socket, pedida) = servidor_de_borrado("201 Created", "").await;
+        let reetiquetador = PodmanReetiquetado::new(socket);
+        reetiquetador
+            .reetiquetar("sha256:vieja", "docker.io/library/nginx:1.27")
+            .await
+            .expect("reetiqueta");
+        let linea = pedida.lock().expect("candado").clone();
+        assert!(
+            linea.starts_with(
+                "POST /v1.40/images/sha256%3Avieja/tag?repo=docker.io%2Flibrary%2Fnginx&tag=1.27 "
+            ),
+            "{linea}"
+        );
+
+        let (_dir, socket, _pedida) =
+            servidor_de_borrado("404 Not Found", r#"{"message":"no such image"}"#).await;
+        let reetiquetador = PodmanReetiquetado::new(socket);
+        let error = reetiquetador
+            .reetiquetar("sha256:ausente", "nginx:latest")
+            .await
+            .expect_err("se niega");
+        assert!(
+            matches!(error, PodmanError::Rechazado { ref mensaje } if mensaje.contains("no such image")),
             "{error}"
         );
     }

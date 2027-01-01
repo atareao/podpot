@@ -152,6 +152,11 @@ export function servicioDelModelo(
       warnings: [],
     },
     update_available: false,
+    update_reverted: false,
+    rollback: {
+      status: 'none',
+      message: 'no hay imagen anterior anotada de una actualización por podpot',
+    },
     pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
@@ -238,6 +243,7 @@ export function tarjetaDelModelo(
       warnings: [],
     },
     update_available_services: [],
+    reverted_services: [],
     pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
@@ -310,6 +316,9 @@ export function modeloDelPanel(
         auto_update_policy: politicaDeTarjeta(grupo),
         update_available_services: grupo
           .filter((servicio) => servicio.update_available)
+          .map((servicio) => servicio.id),
+        reverted_services: grupo
+          .filter((servicio) => servicio.update_reverted)
           .map((servicio) => servicio.id),
         pending_change: pendienteDeTarjeta([
           ...grupo.map((servicio) => servicio.pending_change),

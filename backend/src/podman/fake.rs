@@ -1,5 +1,5 @@
-//! Los dobles de Podman: inventario, borrador, descargador y
-//! medidor de consumo y terminal.
+//! Los dobles de Podman: inventario, borrador, descargador,
+//! reetiquetador, medidor de consumo y terminal.
 //!
 //! Solo existe en pruebas. Permite construir el modelo entero —
 //! externos, discrepancias, capas caídas— sin un Podman en pie en la
@@ -9,6 +9,7 @@ use async_trait::async_trait;
 
 use super::{
     DescargadorPodman, FuenteInventario, Inventario, MedidorPodman, MuestraCruda, PodmanError,
+    ReetiquetadorPodman,
 };
 
 /// Una fuente de inventario que contesta lo que se le dio, o falla.
@@ -250,6 +251,64 @@ impl DescargadorPodman for FakeDescarga {
             inventario.reemplazar(foto);
         }
         let _ = salida.send(format!("descargada {imagen}")).await;
+        Ok(())
+    }
+}
+
+/// El doble del reetiquetador: registra y puede negarse.
+///
+/// Solo existe en pruebas. Lo registrado es la lista exacta de
+/// pares imagen y referencia pedidos, en orden: es lo que
+/// permite medir que la vuelta atrás reetiqueta la anterior una
+/// sola vez y el descarte la candidata sin reiniciar.
+#[derive(Debug, Default)]
+pub struct FakeReetiquetado {
+    /// Pares pedidos, en orden.
+    pedidos: std::sync::Mutex<Vec<(String, String)>>,
+    /// Identificadores cuyo reetiquetado debe rechazarse.
+    rechazos: std::sync::Mutex<std::collections::BTreeSet<String>>,
+}
+
+impl FakeReetiquetado {
+    /// Un doble que reetiqueta todo lo que se le pida.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Hace que reetiquetar este identificador se rechace.
+    pub fn rechazar(&self, imagen_id: &str) {
+        self.rechazos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .insert(imagen_id.to_owned());
+    }
+
+    /// Los pares pedidos hasta ahora, en orden.
+    pub fn pedidos(&self) -> Vec<(String, String)> {
+        self.pedidos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
+    }
+}
+
+#[async_trait]
+impl ReetiquetadorPodman for FakeReetiquetado {
+    async fn reetiquetar(&self, imagen_id: &str, referencia: &str) -> Result<(), PodmanError> {
+        self.pedidos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .push((imagen_id.to_owned(), referencia.to_owned()));
+        if self
+            .rechazos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .contains(imagen_id)
+        {
+            return Err(PodmanError::Rechazado {
+                mensaje: format!("la imagen {imagen_id} no se pudo reetiquetar"),
+            });
+        }
         Ok(())
     }
 }

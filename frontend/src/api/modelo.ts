@@ -176,6 +176,9 @@ export function ejecutarUpdate(
     cuerpo: {
       services: plan.services.map((servicio) => servicio.service_id),
       sources: plan.sources.map((fuente) => fuente.id),
+      acknowledged_rollback_services: (plan.rollback_acknowledgements ?? []).map(
+        (confirmacion) => confirmacion.service_id,
+      ),
     },
   })
 }

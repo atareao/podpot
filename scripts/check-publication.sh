@@ -233,10 +233,10 @@ fi
 if grep -qE 'fase 4 en curso' AGENTS.md; then
     fail "AGENTS.md vende la fase 4 como en curso o en local"
 fi
-if grep -qiE 'governed auto-update is in|settings page is in|rollback is in' README.md; then
+if grep -qiE 'governed auto-update is in|settings page is in|automatic rollback is in' README.md; then
     fail "README.md vende la fase 5 como hecha"
 fi
-if grep -qiE 'auto-update gobernado ya está|ajustes ya están|vuelta atrás ya está' README.es.md; then
+if grep -qiE 'auto-update gobernado ya está|ajustes ya están|vuelta atrás automática ya está' README.es.md; then
     fail "README.es.md vende la fase 5 como hecha"
 fi
 for guia in consumo-colector terminal-backend limpieza-protegida; do
@@ -311,10 +311,10 @@ else
     grep -q 'puerta de release' docs/politica-autoactualizacion.md \
         || fail "la guía de política no dice la puerta de release abierta"
 fi
-if grep -qiE 'shown, not governed|timer is not governed|rollback is in|checking is in' README.md; then
+if grep -qiE 'shown, not governed|timer is not governed|automatic rollback is in|checking is in' README.md; then
     fail "README.md vende la política como no gobernada o el resto como hecho"
 fi
-if grep -qiE 'se enseña, no se gobierna|aún no se gobierna|vuelta atrás ya está|comprobación ya está' README.es.md; then
+if grep -qiE 'se enseña, no se gobierna|aún no se gobierna|vuelta atrás automática ya está|comprobación ya está' README.es.md; then
     fail "README.es.md vende la política como no gobernada o el resto como hecho"
 fi
 
@@ -343,8 +343,8 @@ if grep -qiE 'comprobación en seco ya está|comprobación periódica ya está' 
 fi
 
 # Fase 5 PR 5: comprobación, actualizar desde la lista
-# y periódica son el estado; la vuelta atrás no se vende
-# como hecha.
+# y periódica son el estado; la vuelta atrás automática
+# no se vende como hecha.
 if [ ! -f docs/comprobacion-actualizaciones.md ]; then
     fail "falta la guía de comprobación docs/comprobacion-actualizaciones.md"
 else
@@ -371,15 +371,32 @@ else
     grep -q 'puerta de release' docs/actualizacion-global-periodica.md \
         || fail "la guía global no dice la puerta de release abierta"
 fi
-if grep -qiE 'rollback is in|automatic rollback is in' README.md; then
-    fail "README.md vende la vuelta atrás como hecha"
+if grep -qiE 'automatic rollback is in' README.md; then
+    fail "README.md vende la vuelta atrás automática como hecha"
 fi
-if grep -qiE 'vuelta atrás ya está|vuelta atrás automática ya está' README.es.md; then
-    fail "README.es.md vende la vuelta atrás como hecha"
+if grep -qiE 'vuelta atrás automática ya está' README.es.md; then
+    fail "README.es.md vende la vuelta atrás automática como hecha"
+fi
+
+# Fase 5 PR 6: la vuelta atrás manual es el estado; la
+# automática y la vigilancia no se venden como hechas.
+if [ ! -f docs/vuelta-atras-manual.md ]; then
+    fail "falta la guía de vuelta atrás docs/vuelta-atras-manual.md"
+else
+    grep -q 'docs/vuelta-atras-manual\.md' README.md \
+        || fail "README.md no enlaza la guía de vuelta atrás"
+    grep -q 'docs/vuelta-atras-manual\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía de vuelta atrás"
+    grep -q 'editar el Quadlet' docs/vuelta-atras-manual.md \
+        || fail "la guía de vuelta atrás no dice sin editar el Quadlet"
+    grep -q 'no obedece el bloqueo' docs/vuelta-atras-manual.md \
+        || fail "la guía de vuelta atrás no dice el aviso del temporizador nativo"
+    grep -q 'puerta de release' docs/vuelta-atras-manual.md \
+        || fail "la guía de vuelta atrás no dice la puerta de release abierta"
 fi
 
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME, política gobernada, temporizador gobernado, comprobación sin descargar, actualización global y periódica de la fase 5 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME, política gobernada, temporizador gobernado, comprobación sin descargar, actualización global, periódica y vuelta atrás manual de la fase 5 como estado."

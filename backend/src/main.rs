@@ -12,7 +12,9 @@ use tokio::sync::{broadcast, watch};
 
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
 use podpot::editor::generador::GeneradorQuadlet;
-use podpot::podman::cliente::{PodmanBorrado, PodmanDescarga, PodmanInventario, PodmanMedicion};
+use podpot::podman::cliente::{
+    PodmanBorrado, PodmanDescarga, PodmanInventario, PodmanMedicion, PodmanReetiquetado,
+};
 use podpot::podman::terminal::PodmanTerminal;
 use podpot::registros::HubDeRegistros;
 use podpot::registros::journal::Journalctl;
@@ -89,6 +91,10 @@ async fn main() -> ExitCode {
     // el inventario ni con el borrador: Update descarga por aquí,
     // sin heredar el AuthFile= del Quadlet.
     let descarga_podman = Arc::new(PodmanDescarga::new(config.podman_socket.clone()));
+    // El reetiquetador comparte socket pero no puerto: la vuelta
+    // atrás manual pone la referencia declarada sobre la imagen
+    // anterior por aquí, sin editar el Quadlet.
+    let reetiquetado_podman = Arc::new(PodmanReetiquetado::new(config.podman_socket.clone()));
     // El medidor de consumo comparte socket pero no puerto: el
     // colector lo despierta solo si alguien mira el canal y
     // duerme sin suscriptores, sin peticiones que nadie verá.
@@ -123,6 +129,7 @@ async fn main() -> ExitCode {
         inventario,
         borrado_podman,
         descarga_podman,
+        reetiquetado_podman,
         medidor_podman,
         terminal_podman,
         generador,

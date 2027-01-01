@@ -448,6 +448,8 @@ mod tests {
                 auto_update: None,
                 auto_update_policy: Default::default(),
                 update_available: false,
+                update_reverted: false,
+                rollback: crate::modelo::EstadoVueltaAtras::default(),
                 log_driver: None,
                 file: CapaArchivo {
                     file_name: "web.container".to_owned(),

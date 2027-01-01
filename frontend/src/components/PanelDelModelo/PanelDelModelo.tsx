@@ -19,6 +19,7 @@ import { DialogoBorrado } from './DialogoBorrado'
 import { DialogoDown } from './DialogoDown'
 import { DialogoBuild } from './DialogoBuild'
 import { DialogoUpdate } from './DialogoUpdate'
+import { DialogoVueltaAtras } from './DialogoVueltaAtras'
 import { DialogoPolitica } from './DialogoPolitica'
 import { etiquetaDePolitica } from '../../lib/politica'
 import type { ResultadoBorrado, ResultadoEtiqueta } from '../../types/editor'
@@ -293,6 +294,19 @@ function MarcaDisponible({ servicios }: { servicios: number }) {
   return (
     <Tag color="green">
       Actualización disponible{servicios > 1 ? ` (${servicios} servicios)` : ''}
+    </Tag>
+  )
+}
+
+/**
+ * La marca de actualización revertida con bloqueo vigente:
+ * en servicio, y agregada con conteo en su tarjeta.
+ */
+function MarcaRevertida({ servicios }: { servicios: number }) {
+  if (servicios === 0) return null
+  return (
+    <Tag color="volcano">
+      Actualización revertida{servicios > 1 ? ` (${servicios} servicios)` : ''}
     </Tag>
   )
 }
@@ -1135,12 +1149,16 @@ interface FichaProps {
   onUpdateTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onPoliticaTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onPoliticaServicio?: (servicio: ServicioDelModelo) => void
+  onVueltaAtrasServicio?: (
+    servicio: ServicioDelModelo,
+    modo: 'rollback' | 'discard',
+  ) => void
   onVerRegistrosTarjeta?: PanelDelModeloProps['onVerRegistrosTarjeta']
   consumo?: InstantaneaDeConsumo | null
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onBuildTarjeta, onUpdateTarjeta, onPoliticaTarjeta, onPoliticaServicio, onVerRegistrosTarjeta, consumo }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onBuildTarjeta, onUpdateTarjeta, onPoliticaTarjeta, onPoliticaServicio, onVueltaAtrasServicio, onVerRegistrosTarjeta, consumo }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -1167,6 +1185,7 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
           avisos={tarjeta.auto_update_policy.warnings}
         />
         <MarcaDisponible servicios={tarjeta.update_available_services.length} />
+        <MarcaRevertida servicios={tarjeta.reverted_services.length} />
         <AccionesDeTarjeta
           tarjeta={tarjeta}
           servicios={modelo.services.filter((servicio) => servicio.card_id === tarjeta.id)}
@@ -1432,6 +1451,52 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
       {servicio !== null && (
         <MarcaDisponible servicios={servicio.update_available ? 1 : 0} />
       )}
+      {servicio !== null && (
+        <MarcaRevertida servicios={servicio.update_reverted ? 1 : 0} />
+      )}
+      {servicio !== null && onVueltaAtrasServicio !== undefined && (
+        <div style={{ marginTop: 8 }}>
+          <Typography.Text strong>Vuelta atrás</Typography.Text>
+          {servicio.rollback.message !== undefined && (
+            <Typography.Paragraph type="secondary">
+              {servicio.rollback.message}
+              {servicio.rollback.candidate_digest !== undefined &&
+                ` Candidata: ${servicio.rollback.candidate_digest}.`}
+            </Typography.Paragraph>
+          )}
+          {(servicio.rollback.status === 'reverted' ||
+            servicio.rollback.status === 'available') &&
+            (servicio.auto_update_policy.effective === 'registry' ||
+              servicio.auto_update_policy.effective === 'local') && (
+              <Alert
+                type="warning"
+                showIcon
+                message="El temporizador nativo de Podman no obedece el bloqueo de podpot: puede reintentar la candidata. Quita la política o para el temporizador si no quieres que lo haga."
+                style={{ marginBottom: 8 }}
+              />
+            )}
+          <Button
+            size="small"
+            aria-label={`Volver atrás ${servicio.id}`}
+            disabled={servicio.rollback.status !== 'available'}
+            onClick={() => onVueltaAtrasServicio(servicio, 'rollback')}
+            style={{ marginRight: 8 }}
+          >
+            Volver atrás
+          </Button>
+          <Button
+            size="small"
+            aria-label={`Descartar la vuelta atrás de ${servicio.id}`}
+            disabled={
+              servicio.rollback.status !== 'available' &&
+              servicio.rollback.status !== 'reverted'
+            }
+            onClick={() => onVueltaAtrasServicio(servicio, 'discard')}
+          >
+            Descartar la vuelta atrás
+          </Button>
+        </div>
+      )}
       {servicio !== null && onPoliticaServicio !== undefined && (
         <Button
           size="small"
@@ -1528,6 +1593,11 @@ export function PanelDelModelo({
     nombre: string
   } | null>(null)
   const [dialogoTerminal, setDialogoTerminal] = useState<string | null>(null)
+  const [dialogoVuelta, setDialogoVuelta] = useState<{
+    id: string
+    nombre: string
+    modo: 'rollback' | 'discard'
+  } | null>(null)
   const [dialogoPolitica, setDialogoPolitica] = useState<
     | { destino: 'tarjeta'; tarjeta: TarjetaDelModelo }
     | { destino: 'servicio'; servicio: ServicioDelModelo }
@@ -1740,6 +1810,7 @@ export function PanelDelModelo({
                       <MarcaDisponible
                         servicios={tarjeta.update_available_services.length}
                       />
+                      <MarcaRevertida servicios={tarjeta.reverted_services.length} />
                       <AccionesDeTarjeta
                         tarjeta={tarjeta}
                         servicios={modelo.services.filter(
@@ -1914,6 +1985,9 @@ export function PanelDelModelo({
                             />
                             <MarcaDisponible
                               servicios={servicio.update_available ? 1 : 0}
+                            />
+                            <MarcaRevertida
+                              servicios={servicio.update_reverted ? 1 : 0}
                             />
                             {consumo !== undefined && (
                               <ConsumoDeContenedor
@@ -2199,6 +2273,12 @@ export function PanelDelModelo({
             ? (servicio) => setDialogoPolitica({ destino: 'servicio', servicio })
             : undefined
         }
+        onVueltaAtrasServicio={
+          onUpdateTerminado !== undefined
+            ? (servicio, modo) =>
+                setDialogoVuelta({ id: servicio.id, nombre: servicio.name, modo })
+            : undefined
+        }
       />
 
       {dialogoTerminal !== null && (
@@ -2290,6 +2370,24 @@ export function PanelDelModelo({
           }}
           alReautenticar={() => {
             setDialogoUpdate(null)
+            onReautenticar?.()
+          }}
+        />
+      )}
+
+      {dialogoVuelta !== null && onUpdateTerminado !== undefined && (
+        <DialogoVueltaAtras
+          key={`${dialogoVuelta.modo}-${dialogoVuelta.id}`}
+          archivo={dialogoVuelta.id}
+          nombre={dialogoVuelta.nombre}
+          modo={dialogoVuelta.modo}
+          alCerrar={() => setDialogoVuelta(null)}
+          alTerminar={(trabajo, nombre) => {
+            setDialogoVuelta(null)
+            onUpdateTerminado(trabajo, nombre)
+          }}
+          alReautenticar={() => {
+            setDialogoVuelta(null)
             onReautenticar?.()
           }}
         />
