@@ -14,6 +14,7 @@ import {
 } from '../api/temporizador'
 import {
   comprobarActualizaciones,
+  comprobarVersionPodpot,
   comprobacionEnSeco,
   ejecutarUpdateGlobal,
   planUpdateGlobal,
@@ -26,6 +27,7 @@ import Actualizaciones from './actualizaciones'
 vi.mock('../api/comprobacion', () => ({
   vistaComprobacion: vi.fn(),
   comprobarActualizaciones: vi.fn(),
+  comprobarVersionPodpot: vi.fn(),
   comprobacionEnSeco: vi.fn(),
   planUpdateGlobal: vi.fn(),
   ejecutarUpdateGlobal: vi.fn(),
@@ -269,6 +271,20 @@ beforeEach(() => {
     created_at_ms: 1800000000000,
   })
   vi.mocked(comprobarActualizaciones).mockResolvedValue(trabajoComprobacion)
+  vi.mocked(comprobarVersionPodpot).mockResolvedValue({
+    current_version: '0.3.1',
+    status: 'available',
+    message:
+      'hay versión nueva de podpot: 0.4.0, y corres 0.3.1. Actualiza a mano con el procedimiento de la guía; el panel se cortará al reiniciar.',
+    service_id: 'podpot.container',
+    declared_image: 'ghcr.io/atareao/podpot:0.3.1',
+    current_digest:
+      'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    available_digest:
+      'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    available_version: '0.4.0',
+    checked_at_ms: 1800000000000,
+  })
   vi.mocked(comprobacionEnSeco).mockResolvedValue(trabajoComprobacion)
   vi.mocked(activarTemporizador).mockResolvedValue(vista())
   vi.mocked(pararTemporizador).mockResolvedValue(vista())
@@ -505,5 +521,36 @@ describe('página de actualizaciones', () => {
       }),
     )
     expect(ejecutarUpdateGlobal).toHaveBeenCalled()
+  })
+
+  it('la versión de podpot solo se pregunta al pulsar y se distingue', async () => {
+    const usuario = userEvent.setup()
+    montar()
+    const seccion = await screen.findByRole('region', {
+      name: 'Versión de podpot',
+    })
+    expect(
+      within(seccion).getByText(/Sin pulsar no se pregunta nada/),
+    ).toBeInTheDocument()
+    expect(comprobarVersionPodpot).not.toHaveBeenCalled()
+    await usuario.click(
+      within(seccion).getByRole('button', {
+        name: 'Comprobar versión de podpot',
+      }),
+    )
+    expect(
+      await within(seccion).findByText('Versión nueva de podpot: 0.4.0'),
+    ).toBeInTheDocument()
+    expect(
+      within(seccion).getByText(/Versión actual: 0.3.1/),
+    ).toBeInTheDocument()
+    expect(
+      within(seccion).getByRole('link', {
+        name: 'Procedimiento de actualización y vuelta atrás',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(seccion).queryByRole('button', { name: /Actualizar podpot/ }),
+    ).not.toBeInTheDocument()
   })
 })

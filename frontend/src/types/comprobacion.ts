@@ -70,3 +70,19 @@ export interface VistaComprobacion {
   previous_images?: ImagenAnteriorGuardada[]
   periodic?: EstadoPeriodica
 }
+
+/** La versión de podpot comprobada al pulsar. */
+export interface VistaVersionPodpot {
+  current_version: string
+  /** `available`, `up_to_date` o `not_checkable`. */
+  status: string
+  code?: string
+  message: string
+  remedy?: string
+  service_id?: string
+  declared_image?: string
+  current_digest?: string
+  available_digest?: string
+  available_version?: string
+  checked_at_ms: number
+}

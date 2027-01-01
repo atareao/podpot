@@ -92,8 +92,9 @@ USER ${PODPOT_UID}:${PODPOT_GID}
 # loopback; en el despliegue Quadlet (examples/podpot.container, única vía
 # documentada) se sobreescribe a 0.0.0.0 dentro del contenedor, y por eso
 # exige OIDC completo con lista permitida y secretos por archivo aunque el
-# puerto se publique solo en loopback. Sin compose, sin SQLite y sin HOME
-# completo: los montajes del ejemplo son los mínimos del producto actual.
+# puerto se publique solo en loopback. Sin compose ni SQLite; el ejemplo
+# monta HOME completo en escritura en la misma ruta dentro y fuera, con
+# journal, generador del anfitrión y zona horaria comentados.
 ENV PODPOT_STATIC_DIR=/app/static
 
 EXPOSE 8080

@@ -20,9 +20,10 @@
 # fase 5 ausentes o sin enlazar, plan de la fase 5 sin
 # archivar, despliegue completo, generador gobernado,
 # diagnóstico SELinux o identidad automática vendidos
-# como pendientes,
-# bilingüismo o cierre de la fase 6 vendidos como hechos
-# o release como autorizada.
+# como pendientes, publicación preparada o botón de
+# versión vendidos como pendientes, bilingüismo o cierre
+# de la fase 6 vendidos como hechos o release como
+# hecha o autorizada.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -466,8 +467,39 @@ if grep -qiE 'desactiva SELinux y|setenforce 0|SELINUX=disabled' docs/despliegue
     fail "la guía o el ejemplo recomiendan desactivar SELinux"
 fi
 
+
+# Fase 6 PR 3: la publicación preparada y el botón de
+# versión son el estado; venderlos como pendientes o la
+# release como hecha o autorizada es el fallo.
+if [ ! -f docs/publicacion.md ]; then
+    fail "falta la guía de publicación docs/publicacion.md"
+else
+    grep -q 'docs/publicacion\.md' README.md \
+        || fail "README.md no enlaza la guía de publicación"
+    grep -q 'docs/publicacion\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía de publicación"
+    grep -q 'ghcr.io/atareao/podpot' docs/publicacion.md \
+        || fail "la guía de publicación no nombra el registro GHCR"
+    grep -qi 'solo amd64' docs/publicacion.md \
+        || fail "la guía de publicación no dice solo amd64"
+    grep -q 'minor por ruptura' docs/publicacion.md \
+        || fail "la guía de publicación no dice el versionado"
+    grep -q 'puerta de release sigue abierta' docs/publicacion.md \
+        || fail "la guía de publicación no dice la puerta abierta"
+    grep -q 'construye el commit equivocado' docs/publicacion.md \
+        || fail "la guía de publicación no audita el job de imagen del workflow"
+    grep -q 'Comprobar versión de podpot' docs/publicacion.md \
+        || fail "la guía de publicación no dice el botón de versión"
+fi
+if grep -qiE 'prepared publishing.*phase 6|version button \(phase 6\)|publishing is prepared and the release is published' README.md; then
+    fail "README.md vende la publicación preparada como pendiente o la release como hecha"
+fi
+if grep -qiE 'publicación preparada con botón de versión \(fase 6\)|la release ya está publicada|release publicada en GHCR' README.es.md docs/publicacion.md; then
+    fail "el escaparate vende la publicación preparada como pendiente o la release como hecha"
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo con generador gobernado, diagnóstico SELinux e identidad automática de la fase 6 como estado, sin vender el bilingüismo, el cierre de la fase 6 ni la release."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo con generador gobernado, diagnóstico SELinux, identidad automática y publicación preparada con botón de versión de la fase 6 como estado, sin vender el bilingüismo, el cierre de la fase 6 ni la release."

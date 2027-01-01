@@ -3,8 +3,8 @@
 Podpot no promete una cifra de consumo: la mide y la publica. No hay
 presupuesto de memoria ni de CPU fijado de antemano; hay método, medición
 con condiciones y una tabla que se rellena con datos reales. Sin medición
-no se inventa cifra, y la primera release posterior a la fase 0 espera a
-la línea base.
+no se inventa cifra, y la primera release espera a la línea base
+tras la puerta de release.
 
 ## Método
 
@@ -22,7 +22,13 @@ La medición se hace sobre el despliegue real, con el ejemplo Quadlet de
 4. Mide mirando: panel abierto en el navegador con el listado en vivo,
    sin logs abiertos y sin acciones en curso. Si además se mide con logs
    abiertos, es una tercera fila con sus condiciones, no una mezcla.
-5. Cada estado se mide con muestras repetidas, no con una foto: el script
+5. Mide las condiciones que las fases añadieron, cada una en su fila:
+   con la comprobación periódica armada, durante una comprobación sin
+   descargar, con vigilancia de vuelta atrás en ventana y con el
+   despliegue completo montado —HOME entero, journal y generador— y,
+   cuando exista, con los diccionarios del bilingüismo cargados. Una
+   condición que no se midió se dice no medida, no se hereda de otra.
+6. Cada estado se mide con muestras repetidas, no con una foto: el script
    toma una muestra por segundo durante el tiempo pedido y deja la serie
    lista para resumir en mediana y máximo.
 
@@ -53,7 +59,7 @@ Qué significa cada cifra:
 ## Línea base
 
 Pendiente de medir en la máquina de Lorenzo con el despliegue real,
-antes de la primera release posterior a la fase 0. Hasta entonces esta
+antes de la primera release tras la puerta. Hasta entonces esta
 tabla no lleva cifras: llevarlas sin medir sería exactamente el humo que
 este documento existe para evitar.
 
@@ -61,10 +67,19 @@ este documento existe para evitar.
 |---|---|---|---|---|---|---:|---|---|---:|---:|---:|---:|
 | Reposo | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | cerrado | cerrados | pendiente | pendiente | pendiente | pendiente |
 | Mirando | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | abierto | cerrados | pendiente | pendiente | pendiente | pendiente |
+| Periódica armada | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | cerrado | cerrados | pendiente | pendiente | pendiente | pendiente |
+| Durante una comprobación | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | abierto | cerrados | pendiente | pendiente | pendiente | pendiente |
+| Vigilancia en ventana | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | cerrado | cerrados | pendiente | pendiente | pendiente | pendiente |
+| Despliegue completo | pendiente | pendiente | pendiente | pendiente | pendiente | pendiente | abierto | abiertos | pendiente | pendiente | pendiente | pendiente |
 
 ## Cómo se actualiza
 
-Cada release que cambie el consumo de forma visible vuelve a medir con el
-mismo método y añade su fila con fecha y condiciones, sin borrar las
-anteriores. Si una cifra empeora, se publica igual y se explica; la
-ligereza es un dato del proyecto, no un eslogan.
+Cada release publica su ligereza con el mismo método: versión y digest
+de la imagen, tamaño de imagen, commit, máquina, versión de Podman,
+unidades listadas y las filas de condiciones de arriba —reposo,
+mirando, periódica armada, durante una comprobación, vigilancia en
+ventana y despliegue completo— con mediana y máximo de memoria y CPU
+por fila, o no medida dicha donde no se midió. Se añade con fecha y
+condiciones, sin borrar las anteriores. Si una cifra empeora, se
+publica igual y se explica; la ligereza es un dato del proyecto, no
+un eslogan.

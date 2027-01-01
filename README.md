@@ -227,15 +227,26 @@ with the declared one ruling and the union protected on
 conflict; and the SELinux mode is read and shown with its
 diagnosis and exits without disabling it. See
 [`docs/despliegue.md`](docs/despliegue.md) (Spanish).
-What podpot is **not** yet, each with its phase: prepared
-publishing with a version button (phase 6) and bilingual
+Prepared publishing is in too, without publishing
+anything: the image lives on GHCR with exact version
+tags and `latest`, amd64 only, semantic versioning with
+minor on breaking while the major is 0 and manual
+updating; the updates page checks podpot's own version
+only when its button is pressed —latest digest and tags
+from its declared image repository, nothing downloaded,
+no automatic notice— and the manual update and rollback
+procedure is written down, with the release workflow
+audited in dry run and the changes it needs listed for
+the web interface. See
+[`docs/publicacion.md`](docs/publicacion.md) (Spanish).
+What podpot is **not** yet, each with its phase: bilingual
 interface and guides (phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe
 editor and layered lifecycle), 3 (complete actions and
 journald logs), 4 (usage, terminal and protected
 cleanup) and 5 (governed updates and settings) are
 closed in `development`; phase 6 is under way with its
-first two PRs done. See
+first three PRs done. See
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`
@@ -252,7 +263,8 @@ label checked after recreating, timer against real
 systemd, checking against real registries, global
 updating and manual and automatic rollback against real
 Podman and cleanup never offering the protected previous
-image included—, lightness measured there at rest, while
+image and the version button against real GHCR
+included—, lightness measured there at rest, while
 watching, with periodic checking armed, during a check
 and with rollback watching in its window, the lightness
 table filled in, and a release approved expressly.
@@ -336,7 +348,12 @@ is mandatory even though the example publishes the port only on
 `Host` declared in `PODPOT_ALLOWED_HOSTS`; publishing on a VPN address
 instead is your call and does not turn OIDC off. Pin an image version or
 digest in production and update by hand; podpot does not auto-update
-itself. The example mounts the whole HOME read-write at the same
+itself. The image lives on GHCR
+(`ghcr.io/atareao/podpot`, exact version tags and
+`latest`, amd64 only) and until the first release past
+the gate it may not exist there yet; registry,
+versioning and rollback are in
+[`docs/publicacion.md`](docs/publicacion.md) (Spanish). The example mounts the whole HOME read-write at the same
 path inside and out plus the user runtime directory; the
 deployment guide is
 [`docs/despliegue.md`](docs/despliegue.md) (Spanish), with

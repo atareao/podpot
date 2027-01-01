@@ -19,8 +19,9 @@ use crate::api::response::ApiResponse;
 use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::SessionIdentity;
 use crate::comprobacion::{
-    AlcanceComprobacion, EstadoPeriodica, VistaComprobacion, ahora_ms, alcance_incluye,
-    anotaciones, anotar_con_omitidos, comprobar, marcar_digest_avisado, vista_anotada,
+    AlcanceComprobacion, EstadoPeriodica, VistaComprobacion, VistaVersionPodpot, ahora_ms,
+    alcance_incluye, anotaciones, anotar_con_omitidos, comprobar, comprobar_version_propia,
+    marcar_digest_avisado, vista_anotada,
 };
 use crate::error::AppError;
 use crate::modelo;
@@ -143,6 +144,35 @@ pub async fn comprobacion_en_seco(
         StatusCode::ACCEPTED,
         ApiResponse::new(lanzar(&state, identidad, OrigenComprobacion::EnSeco, None).await),
     ))
+}
+
+/// `POST /api/v1/auto-update/self-version`
+///
+/// Versión de podpot solo al pulsar: una fuente con
+/// plazo acotado y respuesta directa, sin trabajo, sin
+/// anotar en estado y sin reautenticación. El cuerpo no
+/// admite destinos: el registro sale de la imagen
+/// declarada de la propia resuelta contra la foto.
+pub async fn comprobar_version(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    cuerpo: Bytes,
+) -> Result<ApiResponse<VistaVersionPodpot>, AppError> {
+    cuerpo_vacio(&cuerpo)?;
+    let foto = modelo::construir(
+        &state.config,
+        state.systemd.as_ref(),
+        state.inventario.as_ref(),
+    )
+    .await;
+    let vista = comprobar_version_propia(&foto, state.comprobador.as_ref()).await;
+    registrar_accion(
+        identidad.as_ref().map(|Extension(identidad)| identidad),
+        "self-version-check",
+        vista.service_id.as_deref().unwrap_or("podpot"),
+        &vista.status,
+    );
+    Ok(ApiResponse::new(vista))
 }
 
 /// Lanza la periódica debida: la llama el planificador,
@@ -399,11 +429,14 @@ mod tests {
     use axum::http::{Method, StatusCode};
     use serde_json::{Value, json};
 
+    use crate::comprobacion::ErrorComprobacion;
     use crate::comprobacion::fake::FakeComprobador;
     use crate::podman::fake::FakeInventario;
     use crate::podman::{ContenedorReal, ImagenReal, Inventario};
     use crate::systemd::fake::FakeSystemd;
-    use crate::test_support::{Entorno, entorno_con_comprobacion, peticion_json};
+    use crate::test_support::{
+        Entorno, entorno_con_comprobacion, entorno_con_comprobacion_y_vars, peticion_json,
+    };
 
     const NUEVO: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const VIEJO: &str = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -824,5 +857,168 @@ mod tests {
             primeros,
             "mismo digest no repite aviso"
         );
+    }
+
+    /// Casa con la propia declarada y su imagen en el
+    /// inventario, para el botón de versión.
+    async fn casa_propia(comprobador: Arc<FakeComprobador>, declarada: &str) -> Entorno {
+        let inventario = Inventario {
+            contenedores: vec![contenedor(
+                "c-podpot",
+                "systemd-podpot",
+                "img-podpot",
+                "podpot.service",
+            )],
+            volumenes: Vec::new(),
+            redes: Vec::new(),
+            imagenes: vec![imagen(
+                "img-podpot",
+                "ghcr.io/atareao/podpot:0.3.1",
+                vec![format!("ghcr.io/atareao/podpot@{VIEJO}")],
+            )],
+        };
+        let entorno = entorno_con_comprobacion_y_vars(
+            Arc::new(FakeSystemd::new()),
+            Arc::new(FakeInventario::con(inventario)),
+            comprobador,
+            &[
+                ("PODPOT_SELF_UNIT", "podpot.service"),
+                ("PODPOT_SELF_QUADLET", "podpot.container"),
+            ],
+        )
+        .await;
+        std::fs::write(
+            entorno.quadlet_dir().join("podpot.container"),
+            format!("[Container]\nImage={declarada}\n"),
+        )
+        .expect("fixture propia");
+        entorno
+    }
+
+    async fn pedir_version(entorno: &Entorno) -> Value {
+        let (status, cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/auto-update/self-version",
+            json!({}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{cuerpo}");
+        cuerpo["data"].clone()
+    }
+
+    /// Hay versión nueva: digest de latest distinto y
+    /// etiqueta semántica mayor, preguntando a latest
+    /// aunque la declarada fije una versión.
+    #[tokio::test]
+    async fn version_nueva_de_podpot() {
+        let comprobador = Arc::new(
+            FakeComprobador::new()
+                .con_digest("ghcr.io/atareao/podpot:latest", NUEVO)
+                .con_etiquetas(
+                    "ghcr.io/atareao/podpot:latest",
+                    &["latest", "0.3.1", "0.4.0", "v0.4.1", "dev"],
+                ),
+        );
+        let entorno = casa_propia(comprobador.clone(), "ghcr.io/atareao/podpot:0.3.1").await;
+        let datos = pedir_version(&entorno).await;
+        assert_eq!(datos["status"], "available", "{datos}");
+        assert_eq!(datos["current_version"], "0.3.1", "{datos}");
+        assert_eq!(datos["available_version"], "0.4.1", "{datos}");
+        assert_eq!(datos["current_digest"], VIEJO, "{datos}");
+        assert_eq!(datos["available_digest"], NUEVO, "{datos}");
+        assert_eq!(
+            comprobador.pedidos(),
+            vec![
+                "ghcr.io/atareao/podpot:latest".to_owned(),
+                "ghcr.io/atareao/podpot#tags".to_owned(),
+            ]
+        );
+        let ventana = crate::acciones::ventana();
+        assert!(
+            ventana.iter().any(|entrada| {
+                entrada.action == "self-version-check" && entrada.result == "available"
+            }),
+            "la comprobación de versión se registra con resumen"
+        );
+    }
+
+    /// Al día: el digest de latest casa con el que corre.
+    #[tokio::test]
+    async fn version_de_podpot_al_dia() {
+        let comprobador = Arc::new(
+            FakeComprobador::new()
+                .con_digest("ghcr.io/atareao/podpot:latest", VIEJO)
+                .con_etiquetas("ghcr.io/atareao/podpot:latest", &["latest", "0.3.1"]),
+        );
+        let entorno = casa_propia(comprobador, "ghcr.io/atareao/podpot:latest").await;
+        let datos = pedir_version(&entorno).await;
+        assert_eq!(datos["status"], "up_to_date", "{datos}");
+        assert!(datos.get("available_version").is_none(), "{datos}");
+    }
+
+    /// Fijada por digest: la comparación es contra ese
+    /// digest y latest manda en la pregunta.
+    #[tokio::test]
+    async fn version_de_podpot_fijada_por_digest() {
+        let comprobador = Arc::new(
+            FakeComprobador::new()
+                .con_digest("ghcr.io/atareao/podpot:latest", NUEVO)
+                .con_etiquetas("ghcr.io/atareao/podpot:latest", &["latest", "0.4.0"]),
+        );
+        let declarada = format!("ghcr.io/atareao/podpot@{VIEJO}");
+        let entorno = casa_propia(comprobador, &declarada).await;
+        let datos = pedir_version(&entorno).await;
+        assert_eq!(datos["status"], "available", "{datos}");
+        assert_eq!(datos["available_version"], "0.4.0", "{datos}");
+        assert_eq!(datos["current_digest"], VIEJO, "{datos}");
+    }
+
+    /// Registro caído y límite de ritmo: clasificados,
+    /// sin listar etiquetas ni reintentar solo.
+    #[tokio::test]
+    async fn version_de_podpot_registro_caido_y_limite() {
+        for (code, message) in [
+            ("registry_unavailable", "no se pudo hablar con el registro"),
+            ("rate_limited", "el registro limita el ritmo"),
+        ] {
+            let comprobador = Arc::new(FakeComprobador::new().con_error(
+                "ghcr.io/atareao/podpot:latest",
+                ErrorComprobacion {
+                    code: code.to_owned(),
+                    message: message.to_owned(),
+                    remedy: None,
+                    retry_after_secs: None,
+                },
+            ));
+            let entorno = casa_propia(comprobador.clone(), "ghcr.io/atareao/podpot:latest").await;
+            let datos = pedir_version(&entorno).await;
+            assert_eq!(datos["status"], "not_checkable", "{datos}");
+            assert_eq!(datos["code"], code, "{datos}");
+            assert_eq!(comprobador.pedidos().len(), 1, "sin segunda llamada");
+        }
+    }
+
+    /// Sin propia identificada no se llama a ningún
+    /// registro, y el cuerpo no admite destinos.
+    #[tokio::test]
+    async fn version_sin_propia_no_llama_y_cuerpo_cerrado() {
+        let (entorno, comprobador, _systemd) = casa().await;
+        let datos = pedir_version(&entorno).await;
+        assert_eq!(datos["status"], "not_checkable", "{datos}");
+        assert_eq!(datos["code"], "self_not_identified", "{datos}");
+        assert!(comprobador.pedidos().is_empty());
+
+        let comprobador = Arc::new(FakeComprobador::new());
+        let entorno = casa_propia(comprobador.clone(), "ghcr.io/atareao/podpot:latest").await;
+        let (status, _cuerpo) = peticion_json(
+            &entorno.app(),
+            Method::POST,
+            "/api/v1/auto-update/self-version",
+            json!({"registry": "ghcr.io"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(comprobador.pedidos().is_empty());
     }
 }

@@ -252,6 +252,79 @@ pub struct VistaComprobacion {
     pub periodic: Option<EstadoPeriodica>,
 }
 
+/// El digest pelado de un `repositorio@sha256:...` de
+/// Podman; si ya viene pelado, tal cual.
+fn digest_pelado(digest: &str) -> String {
+    digest
+        .rsplit_once('@')
+        .map(|(_, pelado)| pelado.to_owned())
+        .unwrap_or_else(|| digest.to_owned())
+}
+
+/// La versión de podpot comprobada al pulsar.
+///
+/// Sin anotar en estado ni marca persistente: nace de
+/// una pulsación y muere con la respuesta. El digest es
+/// la verdad del veredicto; el número de la última
+/// versión semántica es ayuda para nombrarla.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VistaVersionPodpot {
+    /// Versión del binario que corre.
+    pub current_version: String,
+    /// `available`, `up_to_date` o `not_checkable`.
+    pub status: String,
+    /// Código estable si no se pudo comprobar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Veredicto o motivo en lenguaje llano.
+    pub message: String,
+    /// Salida en lenguaje llano, si la hay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<String>,
+    /// Archivo Quadlet de la propia, si se resolvió.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_id: Option<String>,
+    /// Imagen declarada de la propia, tal cual.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declared_image: Option<String>,
+    /// Digest de la imagen que corre, si se conoce.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_digest: Option<String>,
+    /// Digest de `latest` en su repositorio, si respondió.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_digest: Option<String>,
+    /// Última versión semántica mayor que la actual.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub available_version: Option<String>,
+    /// Cuándo se comprobó, en milisegundos.
+    pub checked_at_ms: i64,
+}
+
+impl VistaVersionPodpot {
+    fn no_comprobable(
+        code: &str,
+        message: String,
+        remedy: Option<String>,
+        servicio: Option<&Servicio>,
+    ) -> Self {
+        Self {
+            current_version: env!("CARGO_PKG_VERSION").to_owned(),
+            status: "not_checkable".to_owned(),
+            code: Some(code.to_owned()),
+            message,
+            remedy,
+            service_id: servicio.map(|s| s.id.clone()),
+            declared_image: servicio.and_then(|s| s.image.clone()),
+            current_digest: servicio
+                .and_then(|s| s.podman.image_digest.clone())
+                .map(|d| digest_pelado(&d)),
+            available_digest: None,
+            available_version: None,
+            checked_at_ms: ahora_ms(),
+        }
+    }
+}
+
 /// Una referencia de registro ya parseada.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferenciaRegistro {
@@ -333,9 +406,10 @@ impl fmt::Debug for Credencial {
 
 /// El puerto de comprobación de registro.
 ///
-/// Solo sabe pedir el digest de una etiqueta sin
-/// descargar capas: ni pull, ni token persistido, ni
-/// credenciales fuera de la llamada.
+/// Solo sabe pedir el digest de una etiqueta y listar
+/// las etiquetas de un repositorio sin descargar capas:
+/// ni pull, ni token persistido, ni credenciales fuera
+/// de la llamada.
 #[async_trait]
 pub trait ComprobadorRegistro: Send + Sync + fmt::Debug {
     /// El digest que el registro da para la etiqueta.
@@ -344,6 +418,13 @@ pub trait ComprobadorRegistro: Send + Sync + fmt::Debug {
         referencia: &ReferenciaRegistro,
         credencial: Option<&Credencial>,
     ) -> Result<String, ErrorComprobacion>;
+
+    /// Las etiquetas del repositorio, paginadas con tope.
+    async fn etiquetas(
+        &self,
+        referencia: &ReferenciaRegistro,
+        credencial: Option<&Credencial>,
+    ) -> Result<Vec<String>, ErrorComprobacion>;
 }
 
 /// Parsea una referencia cualificada de registro.
@@ -429,6 +510,184 @@ pub fn es_local(imagen: &str) -> bool {
         return true;
     }
     imagen.split('/').next() == Some("localhost")
+}
+
+/// Una versión semántica `X.Y.Z` de una etiqueta, si lo es.
+fn version_semantica(etiqueta: &str) -> Option<(u64, u64, u64)> {
+    let limpia = etiqueta.strip_prefix('v').unwrap_or(etiqueta);
+    let mut partes = limpia.split('.');
+    let mayor: u64 = partes.next()?.parse().ok()?;
+    let menor: u64 = partes.next()?.parse().ok()?;
+    let parche: u64 = partes.next()?.parse().ok()?;
+    if partes.next().is_some() {
+        return None;
+    }
+    Some((mayor, menor, parche))
+}
+
+/// Comprueba la versión de podpot contra su registro.
+///
+/// Solo la llama la pulsación del botón: sin pulsar no
+/// hay llamada. Pregunta por `latest` del repositorio de
+/// la imagen declarada de la propia —fijar una versión
+/// en el Quadlet no debe cegar el botón— y por las
+/// etiquetas para nombrar la última semántica. Sin
+/// credenciales nuevas: token anónimo, como la imagen
+/// pública que es.
+pub async fn comprobar_version_propia(
+    foto: &InstantaneaModelo,
+    comprobador: &dyn ComprobadorRegistro,
+) -> VistaVersionPodpot {
+    let protegidos: Vec<&Servicio> = foto
+        .services
+        .iter()
+        .filter(|servicio| servicio.protected)
+        .collect();
+    let servicio = match protegidos.as_slice() {
+        [] => {
+            return VistaVersionPodpot::no_comprobable(
+                "self_not_identified",
+                "la unidad propia de podpot no está identificada y no se adivina cuál es"
+                    .to_owned(),
+                Some(
+                    "declara PODPOT_SELF_UNIT y PODPOT_SELF_QUADLET o revisa la zona de despliegue"
+                        .to_owned(),
+                ),
+                None,
+            );
+        }
+        [uno] => *uno,
+        _ => {
+            return VistaVersionPodpot::no_comprobable(
+                "self_ambiguous",
+                "hay varias candidatas a unidad propia en conflicto y no se elige en silencio"
+                    .to_owned(),
+                Some("resuelve el conflicto de identidad en la zona de despliegue".to_owned()),
+                None,
+            );
+        }
+    };
+    let Some(declarada) = servicio.image.as_deref() else {
+        return VistaVersionPodpot::no_comprobable(
+            "no_declared_image",
+            "la propia no declara imagen en su Quadlet y no hay registro al que preguntar"
+                .to_owned(),
+            Some("declara Image= con la imagen de podpot en su Quadlet".to_owned()),
+            Some(servicio),
+        );
+    };
+    if es_local(declarada) {
+        return VistaVersionPodpot::no_comprobable(
+            "local_image",
+            format!("la imagen declarada {declarada} es local y no hay registro al que preguntar"),
+            Some("con una imagen construida en casa la versión se sigue a mano".to_owned()),
+            Some(servicio),
+        );
+    }
+    let referencia = match parsear_referencia(declarada) {
+        Ok(referencia) => referencia,
+        Err(error) => {
+            return VistaVersionPodpot::no_comprobable(
+                &error.code,
+                error.message,
+                error.remedy,
+                Some(servicio),
+            );
+        }
+    };
+    let mut latest = referencia.clone();
+    latest.tag = "latest".to_owned();
+    latest.pinned_digest = None;
+    let digest_disponible = match comprobador.digest_remoto(&latest, None).await {
+        Ok(digest) => digest,
+        Err(error) => {
+            let remedy = if error.code == "image_not_found" {
+                Some(
+                    "si aún no hay release publicada es lo esperable hasta cruzar la puerta de release; revisa también el nombre y la etiqueta en el Quadlet"
+                        .to_owned(),
+                )
+            } else {
+                error.remedy
+            };
+            return VistaVersionPodpot::no_comprobable(
+                &error.code,
+                error.message,
+                remedy,
+                Some(servicio),
+            );
+        }
+    };
+    let actual = version_semantica(env!("CARGO_PKG_VERSION"));
+    let (version_disponible, etiquetas_fallaron) = match comprobador.etiquetas(&latest, None).await
+    {
+        Ok(etiquetas) => {
+            let mayor = etiquetas
+                .iter()
+                .filter_map(|etiqueta| version_semantica(etiqueta).map(|v| (v, etiqueta)))
+                .filter(|(version, _)| actual.is_some_and(|actual| *version > actual))
+                .max_by_key(|(version, _)| *version)
+                .map(|(_, etiqueta)| etiqueta.strip_prefix('v').unwrap_or(etiqueta).to_owned());
+            (mayor, false)
+        }
+        Err(_) => (None, true),
+    };
+    let digest_actual = servicio
+        .podman
+        .image_digest
+        .clone()
+        .map(|digest| digest_pelado(&digest))
+        .or_else(|| referencia.pinned_digest.clone());
+    let mut vista = VistaVersionPodpot {
+        current_version: env!("CARGO_PKG_VERSION").to_owned(),
+        status: String::new(),
+        code: None,
+        message: String::new(),
+        remedy: None,
+        service_id: Some(servicio.id.clone()),
+        declared_image: Some(declarada.to_owned()),
+        current_digest: digest_actual.clone(),
+        available_digest: Some(digest_disponible.clone()),
+        available_version: version_disponible.clone(),
+        checked_at_ms: ahora_ms(),
+    };
+    let nota_etiquetas = if etiquetas_fallaron {
+        " No se pudieron listar las etiquetas, así que la versión disponible queda sin nombrar."
+    } else {
+        ""
+    };
+    match digest_actual {
+        None => {
+            vista.status = "not_checkable".to_owned();
+            vista.code = Some("current_digest_unknown".to_owned());
+            vista.message = format!(
+                "el registro da un digest para latest, pero no se conoce el digest de la imagen que corre y no se da veredicto.{nota_etiquetas}"
+            );
+            vista.remedy = Some(
+                "con la propia en marcha y Podman respondiendo el digest se lee del inventario"
+                    .to_owned(),
+            );
+        }
+        Some(digest) if digest == digest_disponible => {
+            vista.status = "up_to_date".to_owned();
+            vista.message = format!(
+                "podpot {} está al día: el digest de latest casa con el que corre.{nota_etiquetas}",
+                vista.current_version
+            );
+        }
+        Some(_) => {
+            vista.status = "available".to_owned();
+            vista.message = match &version_disponible {
+                Some(version) => format!(
+                    "hay versión nueva de podpot: {version}, y corres {}. Actualiza a mano con el procedimiento de la guía; el panel se cortará al reiniciar.{nota_etiquetas}",
+                    vista.current_version
+                ),
+                None => format!(
+                    "el digest de latest difiere del que corre, sin una versión semántica mayor que nombrar: puede ser una reconstrucción. Actualiza a mano con el procedimiento de la guía; el panel se cortará al reiniciar.{nota_etiquetas}"
+                ),
+            };
+        }
+    }
+    vista
 }
 
 /// El cliente real de registro v2 sobre `reqwest`.
@@ -762,6 +1021,18 @@ impl ClienteRegistro {
     }
 }
 
+/// El destino `next` de una cabecera `Link`, si lo hay.
+fn siguiente_enlace(enlace: &str) -> Option<String> {
+    enlace.split(',').find_map(|parte| {
+        let (destino, parametros) = parte.split_once(';')?;
+        if !parametros.contains("rel=\"next\"") && !parametros.contains("rel=next") {
+            return None;
+        }
+        let destino = destino.trim().strip_prefix('<')?.strip_suffix('>')?;
+        Some(destino.to_owned())
+    })
+}
+
 #[async_trait]
 impl ComprobadorRegistro for ClienteRegistro {
     async fn digest_remoto(
@@ -770,6 +1041,268 @@ impl ComprobadorRegistro for ClienteRegistro {
         credencial: Option<&Credencial>,
     ) -> Result<String, ErrorComprobacion> {
         self.manifiesto(referencia, credencial).await
+    }
+
+    async fn etiquetas(
+        &self,
+        referencia: &ReferenciaRegistro,
+        credencial: Option<&Credencial>,
+    ) -> Result<Vec<String>, ErrorComprobacion> {
+        // Paginado con tope: un repositorio con miles de
+        // etiquetas no cuelga la pulsación ni la memoria.
+        const MAX_PAGINAS: usize = 10;
+        let esquema = if referencia.es_loopback() {
+            "http"
+        } else {
+            "https"
+        };
+        let mut url = format!(
+            "{esquema}://{}/v2/{}/tags/list?n=100",
+            referencia.host_api(),
+            referencia.repository
+        );
+        let mut token: Option<String> = None;
+        let mut etiquetas: Vec<String> = Vec::new();
+        for _ in 0..MAX_PAGINAS {
+            let mut redirecciones = 0;
+            let (cuerpo, siguiente) = loop {
+                let mut peticion = self.http.get(&url);
+                if mismo_host(&url, referencia.host_api()) {
+                    if let Some(token) = &token {
+                        peticion = peticion.bearer_auth(token);
+                    } else if let Some(credencial) = credencial {
+                        peticion =
+                            peticion.basic_auth(&credencial.usuario, Some(&credencial.secreto));
+                    }
+                }
+                let respuesta = peticion.send().await.map_err(|error| {
+                    if error.is_timeout() {
+                        ErrorComprobacion::nuevo(
+                            "registry_timeout",
+                            format!(
+                                "el registro {} no contestó en {} segundos",
+                                referencia.registry,
+                                PLAZO_FUENTE.as_secs()
+                            ),
+                            Some(
+                                "reintenta la comprobación cuando el registro responda".to_owned(),
+                            ),
+                        )
+                    } else {
+                        ErrorComprobacion::nuevo(
+                            "registry_unavailable",
+                            format!("no se pudo hablar con el registro {}", referencia.registry),
+                            Some("revisa que el registro esté en pie y alcanzable".to_owned()),
+                        )
+                    }
+                })?;
+                let estado = respuesta.status();
+                if estado.is_redirection() {
+                    redirecciones += 1;
+                    if redirecciones > MAX_REDIRECCIONES {
+                        return Err(ErrorComprobacion::nuevo(
+                            "registry_redirect",
+                            format!(
+                                "el registro {} redirige demasiadas veces",
+                                referencia.registry
+                            ),
+                            None,
+                        ));
+                    }
+                    let destino = respuesta
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|valor| valor.to_str().ok())
+                        .ok_or_else(|| {
+                            ErrorComprobacion::nuevo(
+                                "registry_redirect",
+                                format!(
+                                    "el registro {} redirige sin destino utilizable",
+                                    referencia.registry
+                                ),
+                                None,
+                            )
+                        })?;
+                    let base = reqwest::Url::parse(&url).map_err(|_| {
+                        ErrorComprobacion::nuevo(
+                            "registry_redirect",
+                            "la redirección del registro no se pudo resolver".to_owned(),
+                            None,
+                        )
+                    })?;
+                    let nueva = base.join(destino).map_err(|_| {
+                        ErrorComprobacion::nuevo(
+                            "registry_redirect",
+                            "la redirección del registro no se pudo resolver".to_owned(),
+                            None,
+                        )
+                    })?;
+                    let destino_loopback = nueva
+                        .host_str()
+                        .is_some_and(|h| h == "localhost" || h.starts_with("127."));
+                    if nueva.scheme() != "https" && !destino_loopback {
+                        return Err(ErrorComprobacion::nuevo(
+                            "registry_redirect",
+                            format!(
+                                "el registro {} redirige a HTTP fuera de loopback y no se sigue",
+                                referencia.registry
+                            ),
+                            Some("revisa la configuración del registro".to_owned()),
+                        ));
+                    }
+                    url = nueva.to_string();
+                    continue;
+                }
+                if estado == reqwest::StatusCode::UNAUTHORIZED && token.is_none() {
+                    let desafio = respuesta
+                        .headers()
+                        .get(reqwest::header::WWW_AUTHENTICATE)
+                        .and_then(|valor| valor.to_str().ok())
+                        .map(str::to_owned);
+                    match desafio {
+                        Some(desafio) => {
+                            token = Some(self.token(&desafio, referencia, credencial).await?);
+                            continue;
+                        }
+                        None => return Err(credencial_rechazada(referencia)),
+                    }
+                }
+                if estado == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                    let espera = respuesta
+                        .headers()
+                        .get(reqwest::header::RETRY_AFTER)
+                        .and_then(|valor| valor.to_str().ok())
+                        .and_then(|valor| valor.trim().parse::<u64>().ok());
+                    let mut error = ErrorComprobacion::nuevo(
+                        "rate_limited",
+                        format!(
+                            "el registro {} limita el ritmo de comprobaciones{}",
+                            referencia.registry,
+                            espera
+                                .map(|s| format!(" y pide esperar {s} segundos"))
+                                .unwrap_or_default()
+                        ),
+                        Some(
+                            "espera lo que pide el registro y vuelve a comprobar; no se reintenta solo"
+                                .to_owned(),
+                        ),
+                    );
+                    error.retry_after_secs = espera;
+                    return Err(error);
+                }
+                if estado == reqwest::StatusCode::NOT_FOUND {
+                    return Err(ErrorComprobacion::nuevo(
+                        "image_not_found",
+                        format!(
+                            "el registro {} no conoce {}/{}",
+                            referencia.registry, referencia.registry, referencia.repository
+                        ),
+                        Some("revisa el nombre en el Quadlet".to_owned()),
+                    ));
+                }
+                if estado == reqwest::StatusCode::UNAUTHORIZED
+                    || estado == reqwest::StatusCode::FORBIDDEN
+                {
+                    return Err(credencial_rechazada(referencia));
+                }
+                if !estado.is_success() {
+                    return Err(ErrorComprobacion::nuevo(
+                        if estado.is_server_error() {
+                            "registry_unavailable"
+                        } else {
+                            "registry_error"
+                        },
+                        format!(
+                            "el registro {} contestó {} al listar etiquetas",
+                            referencia.registry,
+                            estado.as_u16()
+                        ),
+                        Some("reintenta cuando el registro responda bien".to_owned()),
+                    ));
+                }
+                let siguiente = respuesta
+                    .headers()
+                    .get(reqwest::header::LINK)
+                    .and_then(|valor| valor.to_str().ok())
+                    .and_then(siguiente_enlace);
+                let mut respuesta = respuesta;
+                let mut cuerpo: Vec<u8> = Vec::new();
+                while let Some(trozo) = respuesta.chunk().await.map_err(|_| {
+                    ErrorComprobacion::nuevo(
+                        "registry_unavailable",
+                        format!(
+                            "el registro {} cortó la lista de etiquetas a medias",
+                            referencia.registry
+                        ),
+                        None,
+                    )
+                })? {
+                    cuerpo.extend_from_slice(&trozo);
+                    if cuerpo.len() > TOPE_MANIFIESTO {
+                        return Err(ErrorComprobacion::nuevo(
+                            "registry_error",
+                            format!(
+                                "la lista de etiquetas de {} supera el tope de lectura",
+                                referencia.registry
+                            ),
+                            None,
+                        ));
+                    }
+                }
+                break (cuerpo, siguiente);
+            };
+            let valor: serde_json::Value = serde_json::from_slice(&cuerpo).map_err(|_| {
+                ErrorComprobacion::nuevo(
+                    "registry_error",
+                    format!(
+                        "el registro {} dio una lista de etiquetas ilegible",
+                        referencia.registry
+                    ),
+                    None,
+                )
+            })?;
+            if let Some(lista) = valor.get("tags").and_then(|tags| tags.as_array()) {
+                etiquetas.extend(
+                    lista
+                        .iter()
+                        .filter_map(|etiqueta| etiqueta.as_str().map(str::to_owned)),
+                );
+            }
+            match siguiente {
+                Some(destino) => {
+                    let base = reqwest::Url::parse(&url).map_err(|_| {
+                        ErrorComprobacion::nuevo(
+                            "registry_redirect",
+                            "la paginación del registro no se pudo resolver".to_owned(),
+                            None,
+                        )
+                    })?;
+                    let nueva = base.join(&destino).map_err(|_| {
+                        ErrorComprobacion::nuevo(
+                            "registry_redirect",
+                            "la paginación del registro no se pudo resolver".to_owned(),
+                            None,
+                        )
+                    })?;
+                    let destino_loopback = nueva
+                        .host_str()
+                        .is_some_and(|h| h == "localhost" || h.starts_with("127."));
+                    if nueva.scheme() != "https" && !destino_loopback {
+                        return Err(ErrorComprobacion::nuevo(
+                            "registry_redirect",
+                            format!(
+                                "el registro {} pagina a HTTP fuera de loopback y no se sigue",
+                                referencia.registry
+                            ),
+                            Some("revisa la configuración del registro".to_owned()),
+                        ));
+                    }
+                    url = nueva.to_string();
+                }
+                None => break,
+            }
+        }
+        Ok(etiquetas)
     }
 }
 
@@ -2449,6 +2982,7 @@ pub mod fake {
     #[derive(Debug, Default)]
     pub struct FakeComprobador {
         respuestas: Mutex<BTreeMap<String, Result<String, ErrorComprobacion>>>,
+        listas: Mutex<BTreeMap<String, Result<Vec<String>, ErrorComprobacion>>>,
         pedidos: Mutex<Vec<String>>,
     }
 
@@ -2478,6 +3012,26 @@ pub mod fake {
             self
         }
 
+        /// Programa las etiquetas de un repositorio.
+        pub fn con_etiquetas(self, imagen: &str, etiquetas: &[&str]) -> Self {
+            let referencia = parsear_referencia(imagen).expect("referencia de prueba");
+            self.listas.lock().expect("doble").insert(
+                format!("{}/{}", referencia.registry, referencia.repository),
+                Ok(etiquetas.iter().map(|e| (*e).to_owned()).collect()),
+            );
+            self
+        }
+
+        /// Programa un error al listar etiquetas.
+        pub fn con_error_etiquetas(self, imagen: &str, error: ErrorComprobacion) -> Self {
+            let referencia = parsear_referencia(imagen).expect("referencia de prueba");
+            self.listas.lock().expect("doble").insert(
+                format!("{}/{}", referencia.registry, referencia.repository),
+                Err(error),
+            );
+            self
+        }
+
         /// Claves pedidas, en orden.
         pub fn pedidos(&self) -> Vec<String> {
             self.pedidos.lock().expect("doble").clone()
@@ -2504,6 +3058,24 @@ pub mod fake {
                         None,
                     ))
                 })
+        }
+
+        async fn etiquetas(
+            &self,
+            referencia: &ReferenciaRegistro,
+            _credencial: Option<&Credencial>,
+        ) -> Result<Vec<String>, ErrorComprobacion> {
+            let clave = format!("{}/{}", referencia.registry, referencia.repository);
+            self.pedidos
+                .lock()
+                .expect("doble")
+                .push(format!("{clave}#tags"));
+            self.listas
+                .lock()
+                .expect("doble")
+                .get(&clave)
+                .cloned()
+                .unwrap_or_else(|| Ok(Vec::new()))
         }
     }
 }
@@ -2689,6 +3261,62 @@ mod tests {
                 assert!(!pedidos[1].contains("secreto-de-prueba"));
             }
         }
+    }
+
+    /// Etiquetas paginadas con token anónimo: dos
+    /// páginas unidas por Link y ninguna capa descargada.
+    #[tokio::test]
+    async fn etiquetas_paginadas_con_token() {
+        let (registro, pedidos, hilo) = registro_falso_con(|registro| {
+            vec![
+                respuesta(
+                    "401 Unauthorized",
+                    &[(
+                        "WWW-Authenticate",
+                        &format!(
+                            "Bearer realm=\"http://{registro}/token\",service=\"registro\",scope=\"repository:atareao/podpot:pull\""
+                        ),
+                    )],
+                    "",
+                ),
+                respuesta(
+                    "200 OK",
+                    &[("Content-Type", "application/json")],
+                    "{\"token\":\"abc\"}",
+                ),
+                respuesta(
+                    "200 OK",
+                    &[
+                        ("Content-Type", "application/json"),
+                        (
+                            "Link",
+                            "</v2/atareao/podpot/tags/list?n=100&last=0.3.1>; rel=\"next\"",
+                        ),
+                    ],
+                    "{\"name\":\"atareao/podpot\",\"tags\":[\"latest\",\"0.3.1\"]}",
+                ),
+                respuesta(
+                    "200 OK",
+                    &[("Content-Type", "application/json")],
+                    "{\"name\":\"atareao/podpot\",\"tags\":[\"0.4.0\"]}",
+                ),
+            ]
+        });
+        let referencia =
+            parsear_referencia(&format!("{registro}/atareao/podpot:latest")).expect("referencia");
+        let etiquetas = ClienteRegistro::new()
+            .etiquetas(&referencia, None)
+            .await
+            .expect("etiquetas");
+        hilo.join().expect("hilo");
+        assert_eq!(etiquetas, vec!["latest", "0.3.1", "0.4.0"]);
+        let pedidos = pedidos.lock().expect("pedidos");
+        assert!(
+            pedidos[0].starts_with("GET /v2/atareao/podpot/tags/list"),
+            "{}",
+            pedidos[0]
+        );
+        assert!(pedidos[3].contains("last=0.3.1"), "{}", pedidos[3]);
     }
 
     #[tokio::test]

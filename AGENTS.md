@@ -27,12 +27,16 @@ fusionado en el #117 y su PR 7 —vuelta atrás automática
 y vigilancia acotada— fusionado en el #118; sin
 release. Fase 6 en curso: su PR 1 —despliegue completo
 en el ejemplo, HOME entero y sockets con degradados
-dichos y guía `docs/despliegue.md`— hecho en local en
-`feature/full-deployment`. Lo que falta, con su PR:
-generador gobernado, SELinux fino e identidad propia
-automática PR 2, publicación preparada y botón de
-versión PR 3, bilingüismo PR 4 a 6 y cierre PR 7.**
-Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
+dichos y guía `docs/despliegue.md`— fusionado en el
+#120, su PR 2 —generador gobernado, SELinux fino e
+identidad propia automática— fusionado en el #121 y su
+PR 3 —publicación preparada y botón de versión, GHCR y
+versionado escritos, workflow de release auditado sin
+tocarlo con los cambios para la interfaz web listados
+en `docs/publicacion.md` y vuelta atrás de podpot
+documentada— hecho en local en
+`feature/release-readiness`. Lo que falta, con su PR:
+bilingüismo PR 4 a 6 y cierre PR 7. Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
 archivada en `plans/PLAN-032-ARCHIVED.md` y la fase 1 (modelo nuevo:
 descubrimiento, tres verdades, tarjetas y recursos, acciones adaptadas
 al grafo, creación con tres caminos y retirada del modelo anterior) en
@@ -56,7 +60,7 @@ Quadlet probado en la máquina de Lorenzo —incluido que `%h`
 y `%t` expanden, que el generador montado valida contra su
 Podman real, que el journal montado se lee de verdad con sus
 permisos, consumo y terminal contra su Podman real y
-limpieza sin tocar lo referenciado en su casa, HOME entero montado con los referenciados repartidos editables, ajustes persistidos en su HOME, webhook mudado contra su receptor real y política cambiada contra su Podman real con la etiqueta efectiva comprobada tras recrear, temporizador contra su systemd real, comprobación contra sus registros, actualización global y vuelta atrás manual y automática contra su Podman real, webhook de disponible y de vuelta contra su receptor real y limpieza sin ofrecer la anterior protegida—, ligereza
+limpieza sin tocar lo referenciado en su casa, HOME entero montado con los referenciados repartidos editables, ajustes persistidos en su HOME, webhook mudado contra su receptor real y política cambiada contra su Podman real con la etiqueta efectiva comprobada tras recrear, temporizador contra su systemd real, comprobación contra sus registros, actualización global y vuelta atrás manual y automática contra su Podman real, webhook de disponible y de vuelta contra su receptor real y limpieza sin ofrecer la anterior protegida, identidad automática en su despliegue y botón de versión contra GHCR real—, ligereza
 medida allí en reposo, mirando con el colector despierto, con la periódica armada, durante una comprobación y con vigilancia de vuelta atrás en ventana,
 tabla de `docs/ligereza.md` rellenada y aprobación expresa
 antes de `main` o release. No presentes el objetivo como si ya existiera, ni el
@@ -85,7 +89,7 @@ estado actual como si fuera el objetivo.
 | Vuelta atrás | Manual y automática sin editar el Quadlet: imagen anterior y candidata anotadas antes de descargar, reetiquetado de la anterior con la referencia efectiva y plan exacto con compartidos, reinicio solo de lo que corría y parado pendiente de arranque, marca de revertida con candidata bloqueada en comprobación y global durante el plazo de Ajustes y confirmación expresa en Update manual, descarte que reetiqueta la candidata sin reiniciar y libera la protección en limpieza; observación persistida con ventana de Ajustes y señales exactas —unidad fallida, bucle por contador y healthcheck *unhealthy* tras su periodo declarado—, servicio lento sin señal que no vuelve, cancelación a mano dicha, vigilancia acotada solo de lo observado que duerme fuera de ventana, cobertura del temporizador nativo solo con anterior conocida, webhook de vuelta una vez y registro con actor `podpot`; el temporizador nativo no obedece el bloqueo y la ficha lo dice con sus salidas | Igual | Hecho en fase 5 PR 6 y 7 |
 | Despliegue | Quadlet propio de ejemplo (`examples/podpot.container`) de despliegue completo: HOME entero en escritura y directorio de ejecución en la misma ruta dentro y fuera, generador del anfitrión montado y nunca empaquetado —rutas conocidas probadas sin declarar, declarada mandando sin caída silenciosa, sonda de versión al arrancar enseñada en volcado, editor y zona de despliegue con aviso si difiere de la del servidor y solo lectura con montaje exacto si no corre dentro—, journal y zona horaria comentados en solo lectura, sin reetiquetado SELinux por defecto con modo leído y diagnóstico en la zona, identidad propia automática que falla hacia proteger, secretos de Podman como archivos, OIDC obligatorio aunque publique en loopback, guía `docs/despliegue.md` como puerta y degradado dicho por pieza ausente; compose retirado | Igual | Hecho en fase 6 PR 1 y 2 |
 | Frontend | React + TypeScript + Ant Design, solo español | Bilingüe español/inglés, compilado e incrustado | Fase 6 |
-| Publicación | MIT, versión alineada, imagen amd64 manual, método de ligereza publicado en `docs/ligereza.md` con línea base pendiente de medir en entorno real | Igual, con línea base medida antes de release | Fase 0 PR 1 y 7; medición, puerta de release |
+| Publicación | Preparada sin ejecutar: GHCR con etiquetas por versión exacta y `latest`, solo amd64, semántico con minor por ruptura mientras la mayor sea 0, actualización manual y botón de versión de podpot solo al pulsar —digest de `latest` y etiquetas del repositorio declarado, sin descargar ni aviso automático—, vuelta atrás de podpot documentada por versión o digest fijado en `docs/publicacion.md`, workflow de release auditado en seco sin tocarlo con sus cambios listados para la interfaz web —el job de imagen construye hoy el commit anterior al bump— y ligereza por versión con método y condiciones en `docs/ligereza.md` sin cifras inventadas; versión 0.3.1 y sin release | Igual, con la primera release tras la puerta | Hecho en fase 6 PR 3; release, puerta |
 
 ## Arquitectura que no cambia
 
