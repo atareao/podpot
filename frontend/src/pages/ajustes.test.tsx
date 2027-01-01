@@ -149,7 +149,7 @@ describe('página de Ajustes', () => {
       ...vista(),
       read_only: {
         reason: 'el directorio de ajustes no es alcanzable',
-        missing_mount: 'Volume=%h/.config/podpot:%h/.config/podpot',
+        missing_mount: 'Volume=%h:%h',
       },
     })
     montar()
@@ -158,7 +158,7 @@ describe('página de Ajustes', () => {
     expect(aviso).toBeInTheDocument()
     expect(
       screen.getByText(
-        'el directorio de ajustes no es alcanzable. Monta Volume=%h/.config/podpot:%h/.config/podpot en el Quadlet de podpot para poder guardar.',
+        'el directorio de ajustes no es alcanzable. Monta Volume=%h:%h en el Quadlet de podpot para poder guardar.',
       ),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Guardar ajustes' })).toBeDisabled()

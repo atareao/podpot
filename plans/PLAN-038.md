@@ -1,0 +1,93 @@
+# PLAN-038 — Fase 6: despliegue especificado completo y bilingüismo
+
+Plan de la fase 6 de podpot: dejar el despliegue tal
+como se cerró en el grill —HOME completo y sockets— y
+el panel y la documentación en español e inglés, con la
+publicación preparada sin ejecutarla. Se ejecuta en PR
+secuenciales a `development`, cada uno con su change de
+OpenSpec antes que el código y el panel habitable tras
+cada fusión. No se fusiona nada a `main` ni se publica
+release durante la fase: la puerta sigue abierta
+—ejemplo completo probado en la máquina de Lorenzo con
+`%h` y `%t` expandiendo HOME entero, referenciados
+repartidos editables, generador montado contra su Podman
+real, journal montado leído de verdad, consumo y
+terminal contra su Podman real, limpieza sin tocar lo
+referenciado en su casa, ajustes persistidos en su HOME,
+webhook contra su receptor, política con etiqueta
+efectiva tras recrear, temporizador contra su systemd
+real, comprobación contra sus registros, actualización
+global y vuelta atrás contra su Podman real, limpieza
+sin ofrecer la anterior protegida, identidad automática
+en su despliegue y botón de versión contra GHCR real—,
+ligereza medida allí en reposo, mirando, con la
+periódica armada, durante una comprobación, con
+vigilancia en ventana y con el despliegue completo y
+los diccionarios cargados, tabla de `docs/ligereza.md`
+rellenada y aprobación expresa.
+
+## PR de la fase
+
+1. **Despliegue completo en el ejemplo.** Hecho en
+   local en `feature/full-deployment`: HOME completo en
+   escritura y directorio de ejecución en la misma ruta
+   dentro y fuera, journal, generador y zona horaria
+   comentados en solo lectura, fuera los montajes
+   mínimos de dentro de HOME, sin reetiquetado SELinux
+   por defecto dicho en ejemplo y guía, referencia fuera
+   de HOME con montaje a mano enseñado, degradados de
+   ajustes, estado y hora nombrando el montaje de HOME,
+   guía `docs/despliegue.md` como puerta con la de
+   migración de la fase 0 como histórico enlazado y
+   guardas de publicación del ejemplo completo.
+2. **Generador gobernado, SELinux e identidad propia
+   automática.** Pendiente: detección del generador con
+   versión dicha y aviso si difiere, SELinux documentado
+   con diagnóstico y salidas sin desactivarlo, e
+   identidad propia automática que falla hacia proteger.
+3. **Publicación preparada y botón de versión.**
+   Pendiente: GHCR y versionado semántico con minor por
+   ruptura escritos, workflow de release auditado sin
+   ejecutarlo, botón de comprobar versión de podpot al
+   pulsar sobre el cliente v2 y vuelta atrás de podpot
+   documentada con digest fijado. Sin publicar nada.
+4. **Cimientos de traducción.** Pendiente: archivos por
+   idioma, mecanismo propio con presupuesto medido en
+   CI, selector y preferencia en Ajustes aplicada sin
+   reiniciar, y shell bilingüe entero.
+5. **Panel entero bilingüe.** Pendiente: todas las zonas
+   y errores de usuario en español e inglés, salida
+   cruda de herramientas marcada y barrido de textos sin
+   clave.
+6. **Documentación bilingüe.** Pendiente: README en
+   inglés como puerta con español enlazado y guías vivas
+   en ambos idiomas con paridad guardada.
+7. **Cierre de la fase 6.** Pendiente: estado hecho,
+   barrido de restos, guardas con prueba negativa y este
+   plan archivado con la puerta de release anotada
+   abierta.
+
+## Criterios de salida
+
+- [ ] Ejemplo de despliegue completo con HOME en la
+  misma ruta y sockets, montajes exactos explicados,
+  degradados dichos por pieza ausente y referencia fuera
+  de HOME con montaje a mano enseñado.
+- [ ] Generador detectado con versión dicha, SELinux
+  documentado e identidad propia automática que falla
+  hacia proteger.
+- [ ] Publicación preparada sin ejecutar: GHCR, semántico
+  con minor por ruptura, solo amd64, workflow auditado,
+  botón de versión al pulsar y vuelta atrás de podpot
+  documentada.
+- [ ] Panel entero en español e inglés con selector y
+  preferencia en Ajustes, errores traducidos por código
+  y peso de diccionarios medido y guardado.
+- [ ] README en inglés como puerta con español enlazado
+  y guías vivas en ambos idiomas con paridad guardada.
+- [ ] Documentación en estado hecho con guardas de
+  publicación y prueba negativa.
+- [ ] Puerta de release: abierta, sin excepción, hasta
+  la prueba entera en la máquina de Lorenzo, la ligereza
+  medida con todas sus condiciones, la tabla rellenada y
+  su aprobación expresa antes de `main` o release.

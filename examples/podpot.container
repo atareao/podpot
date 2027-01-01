@@ -1,6 +1,7 @@
 # podpot — ejemplo Quadlet de despliegue
 #
-# Única vía documentada de despliegue. Copia este archivo a
+# Única vía documentada de despliegue: el despliegue especificado
+# completo. Copia este archivo a
 # ~/.config/containers/systemd/podpot.container, sustituye TODOS los
 # valores de ejemplo (issuer, client ID, redirect, lista permitida y
 # hosts), crea los dos secretos de Podman y recarga:
@@ -8,11 +9,10 @@
 #   systemctl --user daemon-reload
 #   systemctl --user start podpot.service
 #
-# Guía completa: docs/migracion-fase-0.md en el repositorio. El
-# guardado seguro y sus montajes mínimos: docs/editor-seguro.md. Los
-# logs de journald y su montaje: docs/logs-journald.md. Ajustes y
-# estado en HOME: docs/ajustes.md. Temporizador nativo y
-# su montaje: docs/temporizador-autoactualizacion.md.
+# Guía completa: docs/despliegue.md en el repositorio. El editor
+# seguro: docs/editor-seguro.md. Los logs de journald y su montaje:
+# docs/logs-journald.md. Ajustes y estado en HOME: docs/ajustes.md.
+# Temporizador nativo: docs/temporizador-autoactualizacion.md.
 #
 # Ojo, cerradura de exposición: dentro del contenedor podpot escucha en
 # 0.0.0.0:8080, así que OIDC completo es obligatorio aunque el puerto se
@@ -20,6 +20,13 @@
 # proxy inverso es defensa en profundidad, no una excusa para apagar la
 # cerradura. No hay variable de confianza que declare segura la
 # publicación.
+#
+# Ojo, riesgo del despliegue: HOME completo en escritura más el socket
+# de Podman es, en la práctica, actuar como tu usuario rootless. El
+# montaje no es la cerradura: la frontera real es ese usuario más OIDC
+# con lista permitida corta, tratada como administradores totales.
+# Quien entre como permitido puede todo; por eso la lista no es
+# opcional ni conviene abrirla.
 #
 # %h es el HOME del usuario y %t su directorio de ejecución
 # ($XDG_RUNTIME_DIR): especificadores de systemd que Quadlet deja pasar a
@@ -38,45 +45,36 @@ Image=ghcr.io/atareao/podpot:latest
 ContainerName=podpot
 # Imprescindible: sin keep-id el bus de usuario montado existe pero no
 # responde, porque el uid del contenedor debe coincidir con el del host.
+# Sin modo privilegiado y sin red del anfitrión: no los añadas.
 UserNS=keep-id
 # Solo loopback por defecto: delante va tu proxy inverso con TLS, que
 # debe preservar el Host público declarado en PODPOT_ALLOWED_HOSTS.
 # Publicarlo en una IP de VPN es decisión tuya y no apaga OIDC.
 PublishPort=127.0.0.1:8080:8080
 
-# Directorio de Quadlets en la misma ruta dentro y fuera: podpot lee y
-# escribe ahí con las rutas del anfitrión. Sin HOME completo.
-Volume=%h/.config/containers/systemd:%h/.config/containers/systemd
+# HOME completo en escritura y en la misma ruta dentro y fuera: los
+# Quadlets, los archivos referenciados repartidos por HOME, las copias
+# previas, Ajustes, el estado y los drop-ins del temporizador viven
+# ahí y las rutas significan lo mismo en ambos lados. Sin este montaje
+# ajustes, estado y hora degradan a solo lectura enseñando este mismo
+# montaje, sin fingir persistencia. Sin reetiquetado SELinux por
+# defecto: reetiquetar HOME entero es destructivo para el resto del
+# sistema; si tu distribución deniega el acceso por contexto, la guía
+# de despliegue dice qué pasa y qué salida hay sin desactivar SELinux.
+Volume=%h:%h
 # Directorio de ejecución completo: trae el bus de systemd de usuario y
 # el socket de Podman rootless. Ese socket equivale en la práctica a
 # actuar como tu usuario rootless; por eso OIDC con lista permitida no
-# es opcional en este despliegue.
+# es opcional en este despliegue. Sin él, systemd y Podman se enseñan
+# degradados y dichos, nunca inventados.
 Volume=%t:%t
 # Generador Quadlet del anfitrión, en solo lectura y en la misma ruta:
-# es el juez que valida al guardar. Descomenta el montaje de tu
-# distribución y su variable; sin generador alcanzable el editor de
-# Quadlets queda en solo lectura y guardar se bloquea con el motivo.
+# es el juez que valida al guardar, con la versión que realmente
+# generará las unidades. Descomenta el montaje de tu distribución y su
+# variable; sin generador alcanzable el editor de Quadlets queda en
+# solo lectura y guardar se bloquea con el motivo.
 # Volume=/usr/lib/systemd/user-generators/podman-user-generator:/usr/lib/systemd/user-generators/podman-user-generator:ro
 # Volume=/usr/libexec/podman/quadlet:/usr/libexec/podman/quadlet:ro
-# Directorio de copias previas, fuera de la raíz descubierta y en la
-# misma ruta dentro y fuera. Sin él —ni HOME— guardar se bloquea: sin
-# copia previa no hay guardado.
-Volume=%h/.local/state/podpot/backups:%h/.local/state/podpot/backups
-# Ajustes y estado de actualizaciones en HOME, en la misma ruta
-# dentro y fuera y sin HOME completo. Crea los directorios en el
-# anfitrión antes de arrancar si no existen. Sin montaje
-# alcanzable Ajustes se enseña en solo lectura con el montaje
-# exacto que falta, sin fingir persistencia.
-Volume=%h/.config/podpot:%h/.config/podpot
-Volume=%h/.local/state/podpot:%h/.local/state/podpot
-# Directorio de drop-ins del temporizador nativo, en la misma
-# ruta dentro y fuera y sin HOME completo. Crea el directorio
-# en el anfitrión antes de arrancar si no existe:
-#   mkdir -p ~/.config/systemd/user/podman-auto-update.timer.d
-# Sin este montaje la hora del temporizador se enseña en solo
-# lectura con este montaje exacto; activar, parar y lanzar la
-# inmediata van por D-Bus y no lo necesitan.
-Volume=%h/.config/systemd/user/podman-auto-update.timer.d:%h/.config/systemd/user/podman-auto-update.timer.d
 # Directorios de journal del anfitrión, en solo lectura y en la misma
 # ruta: de ahí salen los logs por tarjeta, leídos con el journalctl
 # de la imagen. Descomenta los que existan en tu máquina —volátil en
@@ -90,6 +88,10 @@ Volume=%h/.config/systemd/user/podman-auto-update.timer.d:%h/.config/systemd/use
 # lectura. Sin este montaje la hora diaria puede caer en UTC y la
 # página lo dice enseñando la zona aplicada.
 # Volume=/etc/localtime:/etc/localtime:ro
+# Una referencia fuera de HOME —en /srv, en /mnt— necesita su montaje
+# añadido a mano aquí, en la misma ruta dentro y fuera; la interfaz
+# enseña el montaje exacto que falta. Ejemplo, comentado:
+# Volume=/srv/datos:/srv/datos
 
 # Secretos de Podman montados como archivos. Créalos antes de arrancar,
 # sin escribirlos aquí ni en el historial del shell:
@@ -108,6 +110,9 @@ Environment=PODPOT_STATIC_DIR=/app/static
 # La ruta del generador montado arriba, la de tu distribución:
 # Environment=PODPOT_QUADLET_GENERATOR=/usr/lib/systemd/user-generators/podman-user-generator
 # Environment=PODPOT_QUADLET_GENERATOR=/usr/libexec/podman/quadlet
+# Copias previas del editor, dentro de HOME: con HOME completo no
+# necesitan montaje propio. La ruta se declara para que caigan donde
+# siempre, fuera de la raíz descubierta.
 Environment=PODPOT_BACKUP_DIR=%h/.local/state/podpot/backups
 # Journal de logs: por defecto el journalctl de la imagen y los dos
 # directorios conocidos si existen. Descomenta solo si tu despliegue

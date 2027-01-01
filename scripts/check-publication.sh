@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Comprobación de la línea base de publicación (fases 0 a 5).
+# Comprobación de la línea base de publicación (fases 0 a 6).
 #
 # Falla si el escaparate público vuelve a ser falso o inseguro: licencia
 # ausente o sin titular, manifiestos sin MIT, versiones desalineadas, ejemplo
@@ -18,8 +18,9 @@
 # enlazar, plan de la fase 4 sin archivar, o actualizaciones
 # gobernadas y Ajustes vendidos como no hechos, guías de la
 # fase 5 ausentes o sin enlazar, plan de la fase 5 sin
-# archivar, fase 6 vendida como hecha o release como
-# autorizada.
+# archivar, despliegue completo vendido como pendiente,
+# bilingüismo o cierre de la fase 6 vendidos como hechos
+# o release como autorizada.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -97,8 +98,8 @@ else
         '^Environment=PODPOT_SELF_QUADLET=podpot\.container$' \
         '^Secret=podpot-oidc-client-secret,' \
         '^Secret=podpot-session-secret,' \
-        '^Volume=%h/\.config/podpot:%h/\.config/podpot$' \
-        '^Volume=%h/\.local/state/podpot:%h/\.local/state/podpot$' \
+        '^Volume=%h:%h$' \
+        '^Volume=%t:%t$' \
         '^Restart=on-failure$' \
         '^WantedBy=default\.target$'; do
         grep -q "${required}" "${example}" \
@@ -112,9 +113,18 @@ else
     if grep -qE '^Environment=(PODPOT_OIDC_CLIENT_SECRET|PODPOT_SECRET)=' "${example}"; then
         fail "el ejemplo Quadlet lleva un secreto en claro por entorno"
     fi
-    # Nada de privilegiado, red del anfitrión ni HOME completo.
-    if grep -qiE '^(PodmanArgs=.*--privileged|Network=host|Volume=%h:%h)' "${example}"; then
-        fail "el ejemplo Quadlet gana privilegios, red del anfitrión o HOME completo"
+    # Nada de privilegiado, red del anfitrión ni reetiquetado
+    # SELinux por defecto; HOME completo es el despliegue.
+    if grep -qiE '^(PodmanArgs=.*--privileged|Network=host)' "${example}"; then
+        fail "el ejemplo Quadlet gana privilegios o red del anfitrión"
+    fi
+    if grep -qE '^Volume=.*:(Z|z)(,|$)' "${example}"; then
+        fail "el ejemplo Quadlet reetiqueta SELinux por defecto"
+    fi
+    # Sin montajes mínimos de dentro de HOME: HOME entero
+    # ya los trae y mantenerlos enseñaría otro despliegue.
+    if grep -qE '^Volume=%h/\.(config/containers/systemd|config/podpot|local/state/podpot|config/systemd/user/podman-auto-update\.timer\.d):' "${example}"; then
+        fail "el ejemplo Quadlet conserva un montaje mínimo de dentro de HOME"
     fi
 fi
 
@@ -332,8 +342,8 @@ else
     grep -q 'puerta de release' docs/temporizador-autoactualizacion.md \
         || fail "la guía del temporizador no dice la puerta de release abierta"
 fi
-grep -q 'podman-auto-update.timer.d:%h/.config/systemd/user/podman-auto-update.timer.d' examples/podpot.container \
-    || fail "el ejemplo no monta el directorio de drop-ins del temporizador"
+# El directorio de drop-ins vive dentro de HOME: sin
+# montaje propio desde el despliegue completo.
 
 # Fase 5 PR 5: comprobación, actualizar desde la lista
 # y periódica son el estado.
@@ -405,15 +415,38 @@ fi
 if grep -qE 'fase 5 en curso|cierre pendiente' AGENTS.md; then
     fail "AGENTS.md vende la fase 5 como en curso o con el cierre pendiente"
 fi
-if grep -qiE 'bilingual interface is in|full specified deployment is in|phase 6 is closed|release is authorized' README.md; then
-    fail "README.md vende la fase 6 como hecha o la release como autorizada"
+if grep -qiE 'bilingual interface is in|phase 6 is closed|release is authorized' README.md; then
+    fail "README.md vende el bilingüismo, el cierre de la fase 6 o la release como hechos"
 fi
-if grep -qiE 'interfaz bilingüe ya está|despliegue especificado completo ya está|fase 6 está cerrada|release está autorizada' README.es.md; then
-    fail "README.es.md vende la fase 6 como hecha o la release como autorizada"
+if grep -qiE 'interfaz bilingüe ya está|fase 6 está cerrada|release está autorizada' README.es.md; then
+    fail "README.es.md vende el bilingüismo, el cierre de la fase 6 o la release como hechos"
+fi
+
+# Fase 6 PR 1: el despliegue completo es el estado y su
+# guía es la puerta; venderlo como pendiente es el fallo.
+if [ ! -f docs/despliegue.md ]; then
+    fail "falta la guía de despliegue docs/despliegue.md"
+else
+    grep -q 'docs/despliegue\.md' README.md \
+        || fail "README.md no enlaza la guía de despliegue"
+    grep -q 'docs/despliegue\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía de despliegue"
+    grep -q 'SELinux' docs/despliegue.md \
+        || fail "la guía de despliegue no trata SELinux"
+    grep -q 'fuera de HOME' docs/despliegue.md \
+        || fail "la guía de despliegue no dice la referencia fuera de HOME"
+    grep -q 'puerta de release' docs/despliegue.md \
+        || fail "la guía de despliegue no dice la puerta de release abierta"
+fi
+if grep -qiE 'full specified deployment.*phase 6|whole HOME mounted.*not yet' README.md; then
+    fail "README.md vende el despliegue completo como pendiente"
+fi
+if grep -qiE 'despliegue especificado completo.*fase 6|HOME completo sigue siendo' README.es.md docs/ajustes.md; then
+    fail "el escaparate vende el despliegue completo como pendiente"
 fi
 
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4 y actualizaciones gobernadas con Ajustes de la fase 5 como estado, sin vender la fase 6 ni la release."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo de la fase 6 como estado, sin vender el bilingüismo, el cierre de la fase 6 ni la release."

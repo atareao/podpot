@@ -150,7 +150,7 @@ only through this page. See
 Settings are in: preferences persist in HOME
 (`~/.config/podpot/settings.toml`), apply without restarting
 and show where each value came from, with update state kept
-separately and no database; without the minimal mounts the
+separately and no database; without HOME mounted the
 page is read-only and names the exact mount. The default
 auto-update policy governs new services and can be
 applied to existing ones with an exact list; periodic
@@ -211,14 +211,24 @@ window. See
 and [`docs/vuelta-atras-automatica.md`](docs/vuelta-atras-automatica.md)
 (Spanish).
 
-What podpot is **not** yet, each with its phase:
-the full specified deployment with the whole HOME
-mounted plus bilingual interface (phase 6). Phases 0
+The full specified deployment is in too: the example
+Quadlet mounts the whole HOME read-write at the same path
+inside and out plus the user runtime directory —bus and
+Podman socket—, with journal, host generator and timezone
+commented read-only, no SELinux relabelling by default
+and every missing piece degraded and said with its exact
+remedy. See [`docs/despliegue.md`](docs/despliegue.md)
+(Spanish). What podpot is **not** yet, each with its
+phase: governed generator with its version said, SELinux
+diagnosis and automatic self identity (phase 6, next PR),
+prepared publishing with a version button (phase 6) and
+bilingual interface and guides (phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe
 editor and layered lifecycle), 3 (complete actions and
 journald logs), 4 (usage, terminal and protected
 cleanup) and 5 (governed updates and settings) are
-closed in `development` once this closing merges; see
+closed in `development`; phase 6 is under way with its
+first PR done locally. See
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`
@@ -228,7 +238,8 @@ None of this authorises a release: the example Quadlet still
 has to be proven on a real machine —mounted generator and
 mounted journal read for real, usage and terminal against
 real Podman, cleanup without touching anything referenced
-at home, settings persisted with the example mounts and
+at home, the whole HOME mounted with referenced files
+spread across it editable, settings persisted in HOME and
 policy changed against real Podman with the effective
 label checked after recreating, timer against real
 systemd, checking against real registries, global
@@ -318,8 +329,15 @@ is mandatory even though the example publishes the port only on
 `Host` declared in `PODPOT_ALLOWED_HOSTS`; publishing on a VPN address
 instead is your call and does not turn OIDC off. Pin an image version or
 digest in production and update by hand; podpot does not auto-update
-itself. The mounted Podman socket amounts in practice to acting as your
-rootless user, which is exactly why the allowlist is not optional.
+itself. The example mounts the whole HOME read-write at the same
+path inside and out plus the user runtime directory; the
+deployment guide is
+[`docs/despliegue.md`](docs/despliegue.md) (Spanish), with
+what each mount is for, what degrades without it and
+SELinux without relabelling by default. The mounted
+Podman socket plus HOME in writing amounts in practice to
+acting as your rootless user, which is exactly why the
+allowlist is not optional.
 
 Coming from compose, SQLite or optional OIDC? The migration guide is
 [`docs/migracion-fase-0.md`](docs/migracion-fase-0.md) (Spanish): stop the

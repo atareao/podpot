@@ -29,7 +29,7 @@ use crate::systemd::{
     TEMPORIZADOR_AUTOUPDATE, UnidadNativa,
 };
 use crate::temporizador::{
-    HorarioPropio, MONTAJE_DROP_INS, escribir_hora, hora_valida, leer_horario, quitar_hora,
+    HorarioPropio, MONTAJE_HOME, escribir_hora, hora_valida, leer_horario, quitar_hora,
 };
 use crate::trabajos::{ElementoTrabajo, NuevoTrabajo, Trabajo};
 
@@ -427,7 +427,7 @@ fn exigir_horario_libre(
             reason: "el directorio de drop-ins del temporizador no se pudo \
                      resolver: la hora se enseña en solo lectura"
                 .to_owned(),
-            missing_mount: MONTAJE_DROP_INS.to_owned(),
+            missing_mount: MONTAJE_HOME.to_owned(),
         });
     };
     let horario = leer_horario(Some(&directorio), &estado.timer.drop_in_paths);
@@ -436,7 +436,7 @@ fn exigir_horario_libre(
             reason: "el directorio de drop-ins del temporizador no es \
                      escribible desde podpot: la hora se enseña en solo lectura"
                 .to_owned(),
-            missing_mount: MONTAJE_DROP_INS.to_owned(),
+            missing_mount: MONTAJE_HOME.to_owned(),
         });
     }
     let bloqueos: Vec<String> = horario

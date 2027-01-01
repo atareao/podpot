@@ -454,8 +454,7 @@ describe('página de actualizaciones', () => {
       drop_ins: [],
       foreign_drop_ins: [],
       read_only: true,
-      missing_mount:
-        'Volume=%h/.config/systemd/user/podman-auto-update.timer.d:%h/.config/systemd/user/podman-auto-update.timer.d',
+      missing_mount: 'Volume=%h:%h',
       blockers: [
         {
           code: 'timer_drop_in_read_only',
@@ -470,7 +469,7 @@ describe('página de actualizaciones', () => {
       await screen.findByText('La hora se enseña en solo lectura'),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(/podman-auto-update\.timer\.d:%h/),
+      screen.getByText(/Volume=%h:%h/),
     ).toBeInTheDocument()
     const horario = screen.getByRole('region', { name: 'Hora del temporizador' })
     expect(

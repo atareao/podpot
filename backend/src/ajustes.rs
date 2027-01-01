@@ -868,21 +868,35 @@ fn escribible(ruta: &Path) -> bool {
     true
 }
 
+/// El montaje exacto que falta para un directorio: el
+/// despliegue completo monta HOME entero, así que si el
+/// directorio cuelga de un HOME reconocible el remedio es
+/// ese montaje; si XDG absoluto lo llevó a otro sitio, el
+/// remedio es el montaje exacto de ese directorio.
+fn montaje_que_falta(directorio: &Path) -> String {
+    for cola in [".config/podpot", ".local/state/podpot"] {
+        if let Some(home) = directorio
+            .to_str()
+            .and_then(|ruta| ruta.strip_suffix(cola))
+            .map(|home| home.trim_end_matches('/'))
+            .filter(|home| !home.is_empty())
+        {
+            return format!("Volume={home}:{home}");
+        }
+    }
+    format!("Volume={0}:{0}", directorio.display())
+}
+
 /// Degradado de escritura para una ruta, si lo hay.
 pub fn degradado_escritura(ruta: Option<&Path>, que: &str) -> Option<Degradado> {
     let Some(ruta) = ruta else {
-        let montaje = if que == "estado" {
-            "Volume=%h/.local/state/podpot:%h/.local/state/podpot"
-        } else {
-            "Volume=%h/.config/podpot:%h/.config/podpot"
-        };
         return Some(Degradado {
             reason: format!("no se pudo resolver dónde guardar {que}: falta HOME o XDG absoluto"),
-            missing_mount: montaje.to_owned(),
+            missing_mount: "Volume=%h:%h".to_owned(),
         });
     };
     let directorio = ruta.parent().unwrap_or(ruta);
-    let montaje = format!("Volume={}:{}", directorio.display(), directorio.display());
+    let montaje = montaje_que_falta(directorio);
     if ruta.exists() && !escribible(ruta) {
         return Some(Degradado {
             reason: format!("el archivo de {que} no se puede escribir"),
@@ -1284,11 +1298,32 @@ mod tests {
         let ajustes = AjustesEnCasa::cargar(None, None, Vec::new());
         let foto = ajustes.foto();
         let degradado = foto.solo_lectura.expect("degradado");
-        assert!(degradado.missing_mount.contains(".config/podpot"));
+        assert_eq!(degradado.missing_mount, "Volume=%h:%h");
         match ajustes.guardar(Ajustes::default(), None) {
             Err(AjustesError::SoloLectura(_)) => {}
             otro => panic!("se esperaba solo lectura: {otro:?}"),
         }
+    }
+
+    #[test]
+    fn sin_home_alcanzable_el_remedio_es_el_montaje_de_home() {
+        // El despliegue completo monta HOME entero: el
+        // degradado nombra ese montaje, no el subdirectorio
+        // mínimo que el ejemplo ya no trae.
+        let ruta = Path::new("/no-existe-podpot/.config/podpot/settings.toml");
+        let degradado = degradado_escritura(Some(ruta), "ajustes").expect("degradado");
+        assert_eq!(
+            degradado.missing_mount,
+            "Volume=/no-existe-podpot:/no-existe-podpot"
+        );
+        // XDG absoluto fuera de HOME: el remedio sigue
+        // siendo el montaje exacto de ese directorio.
+        let ruta = Path::new("/no-existe-podpot/xdg/podpot/settings.toml");
+        let degradado = degradado_escritura(Some(ruta), "ajustes").expect("degradado");
+        assert_eq!(
+            degradado.missing_mount,
+            "Volume=/no-existe-podpot/xdg/podpot:/no-existe-podpot/xdg/podpot"
+        );
     }
 
     #[test]

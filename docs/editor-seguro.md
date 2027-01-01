@@ -94,8 +94,9 @@ Renombrar archivos y unidades no se hace por esta vía.
 
 ## Qué montar
 
-El ejemplo `examples/podpot.container` trae los montajes mínimos
-comentados:
+El ejemplo `examples/podpot.container` es el despliegue
+completo —HOME entero en la misma ruta, ver
+[`docs/despliegue.md`](despliegue.md)— y trae comentado:
 
 - El generador del anfitrión en solo lectura y en la misma ruta,
   con `PODPOT_QUADLET_GENERATOR` declarando esa ruta. La ruta
@@ -103,14 +104,15 @@ comentados:
   (`podman-user-generator`), el de sistema con `--user`, o el
   binario `quadlet` de Podman. Sin variable, podpot busca esas
   rutas conocidas en el sistema de archivos visible.
-- El directorio de copias previas en la misma ruta dentro y fuera,
-  con `PODPOT_BACKUP_DIR`. Sin variable cuelga del estado del
+- El directorio de copias previas dentro de HOME, con
+  `PODPOT_BACKUP_DIR` declarando su ruta; con HOME completo no
+  necesita montaje propio. Sin variable cuelga del estado del
   usuario: `$XDG_STATE_HOME/podpot/backups` o
   `~/.local/state/podpot/backups`. Siempre fuera de la raíz
   descubierta.
 
-Esto no es el despliegue especificado completo: el HOME entero, el
-journal y la identidad automática llegan en la fase 6.
+La identidad propia automática llega en el PR siguiente de la
+fase 6; hoy la propia se declara en el ejemplo.
 
 ## Sin generador alcanzable
 
