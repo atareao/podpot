@@ -802,6 +802,7 @@ mod tests {
             update_available: false,
             update_reverted: false,
             rollback: crate::modelo::EstadoVueltaAtras::default(),
+            observation: crate::modelo::EstadoObservacion::default(),
             log_driver: None,
             file: archivo(id, "container"),
             systemd: systemd("web.service"),

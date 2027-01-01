@@ -24,8 +24,8 @@ use serde::Deserialize;
 
 use super::{
     BorradorPodman, ClaseObjeto, ContenedorReal, DescargadorPodman, FuenteInventario, ImagenReal,
-    Inventario, MedidorPodman, MuestraCruda, ObjetoBorrado, PodmanError, RedReal,
-    ReetiquetadorPodman, VolumenReal,
+    InspeccionContenedor, InspectorPodman, Inventario, MedidorPodman, MuestraCruda, ObjetoBorrado,
+    PodmanError, RedReal, ReetiquetadorPodman, VolumenReal,
 };
 
 /// La versión de la API compat con la que se habla, la misma que usa
@@ -525,6 +525,155 @@ impl ReetiquetadorPodman for PodmanReetiquetado {
             causa: Box::new(std::io::Error::other(format!(
                 "la API de Podman contestó `{estado}` a `{ruta}`"
             ))),
+        })
+    }
+}
+
+/// El inspector acotado: cliente propio sobre el mismo socket.
+///
+/// Solo inspecciona el contenedor observado, por la API compat
+/// `GET /containers/{id}/json`: contador de reinicios, salud y
+/// arranque. Nada de listar ni mutar; fuera de ventana nadie
+/// lo llama.
+pub struct PodmanInspeccion {
+    socket: PathBuf,
+    plazo: Duration,
+    cliente: ClienteUnix,
+}
+
+impl fmt::Debug for PodmanInspeccion {
+    fn fmt(&self, formateador: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formateador
+            .debug_struct("PodmanInspeccion")
+            .field("socket", &self.socket)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PodmanInspeccion {
+    /// Un inspector que habla con el socket indicado.
+    pub fn new(socket: PathBuf) -> Self {
+        Self {
+            socket,
+            plazo: PLAZO_DE_PETICION,
+            cliente: Client::builder(TokioExecutor::new()).build(UnixConnector),
+        }
+    }
+
+    /// La ruta del socket con el que habla.
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+}
+
+/// La inspección compat, recortada a lo que se juzga.
+#[derive(Debug, Default, Deserialize)]
+struct InspeccionCompat {
+    #[serde(default, rename = "Id")]
+    id: Option<String>,
+    #[serde(default, rename = "Image")]
+    image: Option<String>,
+    #[serde(default, rename = "RestartCount")]
+    restart_count: Option<i64>,
+    #[serde(default, rename = "State")]
+    state: EstadoCompat,
+    #[serde(default, rename = "Config")]
+    config: ConfigCompat,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct EstadoCompat {
+    #[serde(default, rename = "Status")]
+    status: Option<String>,
+    #[serde(default, rename = "StartedAt")]
+    started_at: Option<String>,
+    #[serde(default, rename = "Health")]
+    health: Option<SaludCompat>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct SaludCompat {
+    #[serde(default, rename = "Status")]
+    status: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct ConfigCompat {
+    #[serde(default, rename = "Healthcheck")]
+    healthcheck: Option<HealthcheckCompat>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HealthcheckCompat {
+    #[serde(default, rename = "StartPeriod")]
+    start_period: Option<i64>,
+}
+
+#[async_trait]
+impl InspectorPodman for PodmanInspeccion {
+    async fn inspeccionar(&self, contenedor: &str) -> Result<InspeccionContenedor, PodmanError> {
+        let ruta = format!(
+            "{VERSION}/containers/{}/json",
+            segmento_escapado(contenedor)
+        );
+        let uri = Uri::new(&self.socket, &ruta);
+        let peticion = Request::get(uri)
+            .body(Full::new(Bytes::new()))
+            .map_err(|causa| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(causa),
+            })?;
+        let respuesta = tokio::time::timeout(self.plazo, self.cliente.request(peticion))
+            .await
+            .map_err(|_| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!(
+                        "la API de Podman no contestó a `{ruta}` en {:?}",
+                        self.plazo
+                    ),
+                )),
+            })?
+            .map_err(|causa| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(causa),
+            })?;
+        let estado = respuesta.status();
+        let cuerpo = tokio::time::timeout(self.plazo, respuesta.into_body().collect())
+            .await
+            .map_err(|_| PodmanError::Socket {
+                socket: self.socket.display().to_string(),
+                causa: Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    format!("la API de Podman no terminó de contestar a `{ruta}`"),
+                )),
+            })?
+            .map(|recogido| recogido.to_bytes())
+            .unwrap_or_default();
+        if !estado.is_success() {
+            return Err(PodmanError::Rechazado {
+                mensaje: mensaje_de_rechazo(estado, &cuerpo),
+            });
+        }
+        let compat: InspeccionCompat =
+            serde_json::from_slice(&cuerpo).map_err(|causa| PodmanError::Respuesta {
+                causa: Box::new(causa),
+            })?;
+        Ok(InspeccionContenedor {
+            container_id: compat.id.unwrap_or_else(|| contenedor.to_owned()),
+            image_id: compat.image.filter(|valor| !valor.is_empty()),
+            estado: compat.state.status,
+            restart_count: compat.restart_count,
+            health_status: compat.state.health.and_then(|salud| salud.status),
+            // StartPeriod viaja en nanosegundos en la API compat.
+            health_start_period_ms: compat
+                .config
+                .healthcheck
+                .and_then(|healthcheck| healthcheck.start_period)
+                .filter(|valor| *valor > 0)
+                .map(|valor| valor / 1_000_000),
+            started_at_ms: compat.state.started_at.as_deref().and_then(fecha_texto_ms),
         })
     }
 }
@@ -1389,12 +1538,12 @@ mod tests {
     use tokio::net::UnixListener;
 
     use super::super::{
-        BorradorPodman, ClaseObjeto, DescargadorPodman, FuenteInventario, MedidorPodman,
-        ObjetoBorrado, PodmanError, ReetiquetadorPodman,
+        BorradorPodman, ClaseObjeto, DescargadorPodman, FuenteInventario, InspectorPodman,
+        MedidorPodman, ObjetoBorrado, PodmanError, ReetiquetadorPodman,
     };
     use super::{
-        PodmanBorrado, PodmanDescarga, PodmanInventario, PodmanMedicion, PodmanReetiquetado,
-        partir_referencia, segmento_escapado,
+        PodmanBorrado, PodmanDescarga, PodmanInspeccion, PodmanInventario, PodmanMedicion,
+        PodmanReetiquetado, partir_referencia, segmento_escapado,
     };
 
     /// Un Podman de mentira sobre socket efímero que contesta por ruta.
@@ -1783,5 +1932,25 @@ mod tests {
         let fuente = PodmanInventario::con_plazo(socket, Duration::from_secs(2));
 
         assert!(fuente.inventario().await.is_err());
+    }
+
+    /// La inspección acotada lee contador, salud, periodo de
+    /// arranque y arranque del contenedor observado.
+    #[tokio::test]
+    async fn inspeccionar_lee_contador_salud_y_arranque() {
+        let cuerpo = r#"{"Id":"c1","Image":"sha256:nueva","RestartCount":2,"State":{"Status":"running","StartedAt":"2026-01-01T00:00:00Z","Health":{"Status":"unhealthy"}},"Config":{"Healthcheck":{"StartPeriod":60000000000}}}"#;
+        let (_dir, socket, pedida) = servidor_de_borrado("200 OK", cuerpo).await;
+        let inspector = PodmanInspeccion::new(socket);
+        let inspeccion = inspector.inspeccionar("c1").await.expect("se lee");
+        let linea = pedida.lock().expect("candado").clone();
+        assert!(
+            linea.starts_with("GET /v1.40/containers/c1/json "),
+            "{linea}"
+        );
+        assert_eq!(inspeccion.restart_count, Some(2));
+        assert_eq!(inspeccion.health_status.as_deref(), Some("unhealthy"));
+        assert_eq!(inspeccion.health_start_period_ms, Some(60_000));
+        assert!(inspeccion.started_at_ms.is_some());
+        assert_eq!(inspeccion.image_id.as_deref(), Some("sha256:nueva"));
     }
 }

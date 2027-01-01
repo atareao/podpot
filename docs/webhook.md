@@ -1,10 +1,12 @@
-# Webhook de fallida y recuperación
+# Webhook de fallida, recuperación, disponible y vuelta atrás
 
 Estado: hecho en el PR 7 de la fase 3, mudado a Ajustes
 en el PR 1 de la fase 5 y con aviso de actualización
 disponible una vez por digest nuevo desde el PR 5, solo
 si se activa en Ajustes —ver
-`docs/actualizacion-global-periodica.md`—.
+`docs/actualizacion-global-periodica.md`—, y con aviso de
+vuelta atrás automática desde el PR 7 —ver
+`docs/vuelta-atras-automatica.md`—.
 
 Podpot puede avisar a una URL tuya cuando un servicio
 gobernado pasa a fallida y cuando se recupera. El receptor
@@ -53,9 +55,10 @@ acciones tampoco la lleva. Ver `docs/ajustes.md`.
 - Si la capa systemd no responde, el estado desconocido no
   fabrica transiciones: la foto anterior se conserva y la
   transición real se compara cuando la capa vuelve.
-- No avisa todavía de actualización disponible ni de
-  vuelta atrás: el aviso de disponible se guarda en
-  Ajustes y mandará cuando la comprobación exista.
+- Avisa de actualización disponible una vez por digest
+  nuevo, solo si se activa en Ajustes, y de vuelta atrás
+  automática una vez por servicio revertido, con su
+  señal.
 
 La detección no sondea: compara la instantánea del modelo
 en cada aviso del vigilante de systemd, el mismo que
@@ -79,9 +82,12 @@ Exactamente estas claves, sin logs, contenido ni secretos:
 }
 ```
 
-`event` es `unit_failed` o `unit_recovered`.
-`timestamp_ms` es la hora de la comparación en milisegundos
-desde la época.
+`event` es `unit_failed`, `unit_recovered`,
+`update_available` o `update_rolled_back`. Disponible
+lleva imagen declarada y digest nuevo en vez de estados;
+vuelta atrás lleva señal, imagen declarada y digest de la
+candidata si se conoce. `timestamp_ms` es la hora del
+aviso en milisegundos desde la época.
 
 ## Entrega y registro
 

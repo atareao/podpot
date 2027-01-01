@@ -199,14 +199,21 @@ restarts only what was running, marks the update
 reverted and blocks the candidate in checking and global
 updating until the Settings retention expires or the
 rollback is discarded, with cleanup never offering the
-protected previous image. See
+protected previous image. Automatic rollback is in too:
+after an update the service is watched for the Settings
+window and, on a failed unit, a restart loop or an
+unhealthy healthcheck after its declared start period,
+podpot rolls back on its own and notifies through the
+webhook, with bounded watching that sleeps outside the
+window. See
 [`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md),
-[`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md)
-and [`docs/vuelta-atras-manual.md`](docs/vuelta-atras-manual.md)
+[`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md),
+[`docs/vuelta-atras-manual.md`](docs/vuelta-atras-manual.md)
+and [`docs/vuelta-atras-automatica.md`](docs/vuelta-atras-automatica.md)
 (Spanish).
 
 What podpot is **not** yet, each with its phase:
-automatic rollback (rest of phase 5),
+the phase 5 closing (rest of phase 5),
 and the full specified deployment with the whole HOME
 mounted plus bilingual interface (phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe

@@ -1,4 +1,4 @@
-//! El webhook de fallida, recuperación y disponible.
+//! El webhook de fallida, recuperación, disponible y vuelta atrás.
 //!
 //! Sin URL efectiva no hay avisador y no sale ninguna
 //! llamada: cero telemetría. La URL manda desde Ajustes,
@@ -63,8 +63,8 @@ pub struct FotoAnterior {
 /// declarada y digest, y nunca los estados.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EventoWebhook {
-    /// `unit_failed`, `unit_recovered` o
-    /// `update_available`.
+    /// `unit_failed`, `unit_recovered`,
+    /// `update_available` o `update_rolled_back`.
     pub event: String,
     /// Identidad de la tarjeta del servicio.
     pub card_id: String,
@@ -86,6 +86,12 @@ pub struct EventoWebhook {
     /// Digest nuevo, en disponible.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_digest: Option<String>,
+    /// Señal que disparó la vuelta atrás automática.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    /// Digest de la candidata revertida, si se conoce.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate_digest: Option<String>,
     /// La hora del aviso, en milisegundos.
     pub timestamp_ms: i64,
 }
@@ -111,6 +117,35 @@ impl EventoWebhook {
             new_state: None,
             declared_image,
             remote_digest: Some(remote_digest),
+            signal: None,
+            candidate_digest: None,
+            timestamp_ms,
+        }
+    }
+    /// El aviso de vuelta atrás automática de un servicio.
+    #[allow(clippy::too_many_arguments)]
+    pub fn vuelta_atras(
+        card_id: String,
+        card_name: String,
+        service: String,
+        unit: String,
+        signal: String,
+        declared_image: Option<String>,
+        candidate_digest: Option<String>,
+        timestamp_ms: i64,
+    ) -> Self {
+        Self {
+            event: "update_rolled_back".to_owned(),
+            card_id,
+            card_name,
+            service,
+            unit,
+            previous_state: None,
+            new_state: None,
+            declared_image,
+            remote_digest: None,
+            signal: Some(signal),
+            candidate_digest,
             timestamp_ms,
         }
     }
@@ -174,6 +209,8 @@ impl FotoAnterior {
                         new_state: Some(nuevo.to_owned()),
                         declared_image: None,
                         remote_digest: None,
+                        signal: None,
+                        candidate_digest: None,
                         timestamp_ms,
                     });
                 }
@@ -450,6 +487,7 @@ mod tests {
                 update_available: false,
                 update_reverted: false,
                 rollback: crate::modelo::EstadoVueltaAtras::default(),
+                observation: crate::modelo::EstadoObservacion::default(),
                 log_driver: None,
                 file: CapaArchivo {
                     file_name: "web.container".to_owned(),
@@ -565,6 +603,8 @@ mod tests {
             new_state: Some("failed".to_owned()),
             declared_image: None,
             remote_digest: None,
+            signal: None,
+            candidate_digest: None,
             timestamp_ms: 1000,
         };
         let valor = serde_json::to_value(&evento).expect("el evento serializa");
@@ -623,6 +663,42 @@ mod tests {
         assert_eq!(valor["event"], "update_available");
     }
 
+    #[test]
+    fn el_payload_de_vuelta_lleva_exactamente_sus_claves() {
+        let evento = EventoWebhook::vuelta_atras(
+            "label:web".to_owned(),
+            "web".to_owned(),
+            "web.container".to_owned(),
+            "web.service".to_owned(),
+            "unit_failed".to_owned(),
+            Some("docker.io/library/nginx:latest".to_owned()),
+            Some("sha256:candidata".to_owned()),
+            1000,
+        );
+        let valor = serde_json::to_value(&evento).expect("serializa");
+        let claves: Vec<&str> = valor
+            .as_object()
+            .expect("objeto")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            claves,
+            [
+                "candidate_digest",
+                "card_id",
+                "card_name",
+                "declared_image",
+                "event",
+                "service",
+                "signal",
+                "timestamp_ms",
+                "unit"
+            ]
+        );
+        assert_eq!(valor["event"], "update_rolled_back");
+    }
+
     #[tokio::test]
     async fn un_fallo_se_reintenta_una_vez_y_el_segundo_se_registra() {
         let evento = EventoWebhook {
@@ -635,6 +711,8 @@ mod tests {
             new_state: Some("failed".to_owned()),
             declared_image: None,
             remote_digest: None,
+            signal: None,
+            candidate_digest: None,
             timestamp_ms: 1000,
         };
 

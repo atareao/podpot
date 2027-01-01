@@ -102,7 +102,18 @@ armada y aprobación expresa—.
    candidata sin reiniciar y libera la protección,
    caducidad por plazo y limpieza sin ofrecer la
    protegida; guía `docs/vuelta-atras-manual.md`.
-   Pendiente de subida, CI y fusión por orden expresa.
-7. Vuelta atrás automática y vigilancia acotada.
-   Pendiente.
+   Fusionado en el #117.
+7. **Vuelta atrás automática y vigilancia acotada.**
+   Hecho en local en `feature/rollback-auto`: observación
+   persistida armada al reiniciar con imagen cambiada o
+   al observar el cambio del temporizador nativo con
+   anterior conocida, ventana de Ajustes, señales de
+   unidad fallida, bucle por contador y healthcheck
+   *unhealthy* tras su periodo declarado, cancelación a
+   mano dicha, vigilancia que duerme fuera de ventana con
+   lecturas acotadas solo de lo observado, vuelta por el
+   mismo mecanismo del PR 6 con actor `podpot`, webhook
+   de vuelta una vez y marca en tarjeta y ficha; guía
+   `docs/vuelta-atras-automatica.md`. Pendiente de subida,
+   CI y fusión por orden expresa.
 8. Cierre de la fase 5. Pendiente.

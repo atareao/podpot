@@ -13,7 +13,8 @@ use tokio::sync::{broadcast, watch};
 use podpot::config::{Config, DEFAULT_LOG_FILTER, SystemdBackend};
 use podpot::editor::generador::GeneradorQuadlet;
 use podpot::podman::cliente::{
-    PodmanBorrado, PodmanDescarga, PodmanInventario, PodmanMedicion, PodmanReetiquetado,
+    PodmanBorrado, PodmanDescarga, PodmanInspeccion, PodmanInventario, PodmanMedicion,
+    PodmanReetiquetado,
 };
 use podpot::podman::terminal::PodmanTerminal;
 use podpot::registros::HubDeRegistros;
@@ -24,7 +25,7 @@ use podpot::systemd::dbus::DbusSystemdClient;
 use podpot::systemd::fake::FakeSystemd;
 use podpot::systemd::{SystemdClient, SystemdError, UnitWatcher};
 use podpot::trabajos::RegistroTrabajos;
-use podpot::{fanout, periodica, server};
+use podpot::{fanout, periodica, server, vigilancia};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -95,6 +96,9 @@ async fn main() -> ExitCode {
     // atrás manual pone la referencia declarada sobre la imagen
     // anterior por aquí, sin editar el Quadlet.
     let reetiquetado_podman = Arc::new(PodmanReetiquetado::new(config.podman_socket.clone()));
+    // El inspector acotado comparte socket pero no puerto: solo
+    // la vigilancia lo llama, y solo dentro de ventana.
+    let inspector_podman = Arc::new(PodmanInspeccion::new(config.podman_socket.clone()));
     // El medidor de consumo comparte socket pero no puerto: el
     // colector lo despierta solo si alguien mira el canal y
     // duerme sin suscriptores, sin peticiones que nadie verá.
@@ -130,6 +134,7 @@ async fn main() -> ExitCode {
         borrado_podman,
         descarga_podman,
         reetiquetado_podman,
+        inspector_podman,
         medidor_podman,
         terminal_podman,
         generador,
@@ -157,6 +162,10 @@ async fn main() -> ExitCode {
     // despierta con Ajustes; se apaga con el mismo canal.
     let periodica = periodica::arrancar(estado.clone());
 
+    // La vigilancia de vuelta automática duerme sin ventana y
+    // se despierta con avisos, armados y su temporizador acotado.
+    let vigilancia = vigilancia::arrancar(estado.clone());
+
     // 9. El cierre: la señal de terminación apaga el canal y con él los flujos SSE
     //     y el fan-out, **antes** de que el apagado ordenado espere a las conexiones
     //     en curso —si no, un stream perpetuo lo colgaría—.
@@ -172,6 +181,7 @@ async fn main() -> ExitCode {
     // para no dejar una tarea a la espalda.
     let _ = fanout.await;
     let _ = periodica.await;
+    let _ = vigilancia.await;
 
     match resultado {
         Ok(()) => {

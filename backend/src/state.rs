@@ -11,7 +11,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{Notify, broadcast, watch};
 
 use crate::ajustes::{AjustesEnCasa, EstadoActualizaciones};
 use crate::api::terminal::RegistroSesionesTerminal;
@@ -22,8 +22,8 @@ use crate::consumo::{ColectorConsumo, ObjetivosDelModelo};
 use crate::editor::generador::ValidadorQuadlet;
 use crate::periodica::Planificador;
 use crate::podman::{
-    BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman, ReetiquetadorPodman,
-    TerminalPodman,
+    BorradorPodman, DescargadorPodman, FuenteInventario, InspectorPodman, MedidorPodman,
+    ReetiquetadorPodman, TerminalPodman,
 };
 use crate::registros::HubDeRegistros;
 use crate::systemd::SystemdClient;
@@ -79,6 +79,13 @@ pub struct AppState {
     /// declarada sobre la anterior o la candidata por aquí, sin
     /// editar el Quadlet ni descargar nada.
     pub reetiquetado_podman: Arc<dyn ReetiquetadorPodman>,
+    /// El inspector acotado del contenedor observado, puerto
+    /// separado: solo la vigilancia de vuelta automática lo
+    /// llama, y solo dentro de ventana.
+    pub inspector_podman: Arc<dyn InspectorPodman>,
+    /// Despertador de la vigilancia: avisos del vigilante
+    /// systemd y armados la despiertan; sin ventana duerme.
+    pub despertar_vigilancia: Arc<Notify>,
     /// El puerto de validación con el generador Quadlet.
     ///
     /// Detrás de un `Arc<dyn …>` como los demás puertos: en
@@ -183,6 +190,7 @@ impl AppState {
         borrado_podman: Arc<dyn BorradorPodman>,
         descarga_podman: Arc<dyn DescargadorPodman>,
         reetiquetado_podman: Arc<dyn ReetiquetadorPodman>,
+        inspector_podman: Arc<dyn InspectorPodman>,
         medidor_podman: Arc<dyn MedidorPodman>,
         terminal_podman: Arc<dyn TerminalPodman>,
         generador: Arc<dyn ValidadorQuadlet>,
@@ -225,6 +233,8 @@ impl AppState {
             borrado_podman,
             descarga_podman,
             reetiquetado_podman,
+            inspector_podman,
+            despertar_vigilancia: Arc::new(Notify::new()),
             generador,
             terminal_podman,
             sesiones_terminal: RegistroSesionesTerminal::new(),

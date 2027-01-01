@@ -8,8 +8,8 @@
 use async_trait::async_trait;
 
 use super::{
-    DescargadorPodman, FuenteInventario, Inventario, MedidorPodman, MuestraCruda, PodmanError,
-    ReetiquetadorPodman,
+    DescargadorPodman, FuenteInventario, InspeccionContenedor, InspectorPodman, Inventario,
+    MedidorPodman, MuestraCruda, PodmanError, ReetiquetadorPodman,
 };
 
 /// Una fuente de inventario que contesta lo que se le dio, o falla.
@@ -831,5 +831,57 @@ impl super::TerminalPodman for std::sync::Arc<FakeTerminal> {
             terminada,
             fin: Some(fin),
         }))
+    }
+}
+
+/// El doble del inspector: inspecciones programadas por
+/// contenedor y cuenta de pedidos, para medir que fuera
+/// de ventana no se inspecciona nada.
+#[derive(Debug, Default)]
+pub struct FakeInspector {
+    inspecciones: std::sync::Mutex<std::collections::BTreeMap<String, InspeccionContenedor>>,
+    pedidos: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeInspector {
+    /// Un doble sin inspecciones programadas.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Programa la inspección de un contenedor.
+    pub fn programar(&self, contenedor: &str, inspeccion: InspeccionContenedor) {
+        self.inspecciones
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .insert(contenedor.to_owned(), inspeccion);
+    }
+
+    /// Contenedores inspeccionados hasta ahora, en orden.
+    pub fn pedidos(&self) -> Vec<String> {
+        self.pedidos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
+    }
+}
+
+#[async_trait]
+impl InspectorPodman for FakeInspector {
+    async fn inspeccionar(&self, contenedor: &str) -> Result<InspeccionContenedor, PodmanError> {
+        self.pedidos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .push(contenedor.to_owned());
+        Ok(self
+            .inspecciones
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .get(contenedor)
+            .cloned()
+            .unwrap_or(InspeccionContenedor {
+                container_id: contenedor.to_owned(),
+                ..InspeccionContenedor::default()
+            }))
     }
 }

@@ -61,6 +61,10 @@ const ACCIONES: Record<string, string> = {
   rollback: 'Vuelta atrás',
   'rollback-discard-plan': 'Plan de descartar la vuelta atrás',
   'rollback-discard': 'Descartar la vuelta atrás',
+  'rollback-auto': 'Vuelta atrás automática',
+  'rollback-observation-cancel': 'Observación cancelada a mano',
+  'rollback-observation-expired': 'Observación cerrada sin señal',
+  'rollback-observation-armed': 'Observación armada',
 }
 
 /** El resultado en lenguaje llano; lo desconocido, crudo. */

@@ -311,6 +311,35 @@ function MarcaRevertida({ servicios }: { servicios: number }) {
   )
 }
 
+/**
+ * La marca de observación vigente tras actualizar: en
+ * servicio, y agregada con conteo en su tarjeta.
+ */
+function MarcaObservacion({ servicios }: { servicios: number }) {
+  if (servicios === 0) return null
+  return (
+    <Tag color="blue">
+      En observación{servicios > 1 ? ` (${servicios} servicios)` : ''}
+    </Tag>
+  )
+}
+
+/** La señal de vuelta en llano. */
+function etiquetaDeSenal(senal: string): string {
+  switch (senal) {
+    case 'unit_failed':
+      return 'unidad fallida'
+    case 'restart_loop':
+      return 'bucle de reinicios'
+    case 'health_unhealthy':
+      return 'healthcheck unhealthy'
+    case 'manual':
+      return 'cancelada a mano'
+    default:
+      return senal
+  }
+}
+
 interface AccionesProps {
   unidad: QuadletUnit
   /** Tipo del modelo: container, volume, network, image o build. */
@@ -1186,6 +1215,7 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
         />
         <MarcaDisponible servicios={tarjeta.update_available_services.length} />
         <MarcaRevertida servicios={tarjeta.reverted_services.length} />
+        <MarcaObservacion servicios={tarjeta.observed_services.length} />
         <AccionesDeTarjeta
           tarjeta={tarjeta}
           servicios={modelo.services.filter((servicio) => servicio.card_id === tarjeta.id)}
@@ -1453,6 +1483,26 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
       )}
       {servicio !== null && (
         <MarcaRevertida servicios={servicio.update_reverted ? 1 : 0} />
+      )}
+      {servicio !== null && (
+        <MarcaObservacion
+          servicios={servicio.observation.status === 'watching' ? 1 : 0}
+        />
+      )}
+      {servicio !== null && servicio.observation.status !== 'none' && (
+        <div style={{ marginTop: 8 }}>
+          <Typography.Text strong>Observación tras actualizar</Typography.Text>
+          <Typography.Paragraph type="secondary">
+            {servicio.observation.status === 'watching' &&
+              servicio.observation.until_ms !== undefined &&
+              `En ventana hasta las ${new Date(servicio.observation.until_ms).toLocaleTimeString()}: si la imagen nueva rompe el servicio, podpot volverá atrás solo. `}
+            {servicio.observation.status === 'cancelled' &&
+              'Observación cancelada a mano: parar o reiniciar durante la ventana deja la vuelta atrás en manos de la persona. '}
+            {servicio.observation.status === 'reverted_auto' &&
+              `Revertida automática${servicio.observation.signal !== undefined ? ` por ${etiquetaDeSenal(servicio.observation.signal)}` : ''}. `}
+            {servicio.observation.message}
+          </Typography.Paragraph>
+        </div>
       )}
       {servicio !== null && onVueltaAtrasServicio !== undefined && (
         <div style={{ marginTop: 8 }}>
@@ -1811,6 +1861,7 @@ export function PanelDelModelo({
                         servicios={tarjeta.update_available_services.length}
                       />
                       <MarcaRevertida servicios={tarjeta.reverted_services.length} />
+                      <MarcaObservacion servicios={tarjeta.observed_services.length} />
                       <AccionesDeTarjeta
                         tarjeta={tarjeta}
                         servicios={modelo.services.filter(
@@ -1988,6 +2039,11 @@ export function PanelDelModelo({
                             />
                             <MarcaRevertida
                               servicios={servicio.update_reverted ? 1 : 0}
+                            />
+                            <MarcaObservacion
+                              servicios={
+                                servicio.observation.status === 'watching' ? 1 : 0
+                              }
                             />
                             {consumo !== undefined && (
                               <ConsumoDeContenedor

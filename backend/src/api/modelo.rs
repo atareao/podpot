@@ -24,7 +24,7 @@ use tokio::sync::{broadcast, watch};
 use serde::Serialize;
 
 use crate::api::response::ApiResponse;
-use crate::api::{avisar_modelo, registrar_accion};
+use crate::api::{avisar_modelo, cancelar_observacion_manual, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::error::AppError;
 use crate::modelo::{self, Discrepancia, InstantaneaModelo, Recurso, Servicio};
@@ -468,6 +468,16 @@ fn accionar(
         });
     }
 
+    // Parar o reiniciar a mano durante la ventana cancela
+    // la observación antes de accionar, dicho en registro.
+    if matches!(accion, UnitAction::Stop | UnitAction::Restart) {
+        let ids: Vec<String> = elementos
+            .iter()
+            .map(|elemento| elemento.id.clone())
+            .filter(|id| id.ends_with(".container"))
+            .collect();
+        cancelar_observacion_manual(state, identidad.as_ref(), &ids);
+    }
     let actor = identidad
         .as_ref()
         .map(|identidad| identidad.sub.clone())

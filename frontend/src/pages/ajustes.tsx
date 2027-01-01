@@ -406,7 +406,7 @@ export default function Ajustes() {
                   }
                 />
                 <Typography.Text type="secondary">
-                  Entre 1 y 60. Se guarda ya; manda cuando la vuelta atrás exista.
+                  Entre 1 y 60. Manda al armar la observación tras actualizar: si la imagen nueva rompe el servicio dentro de la ventana, podpot vuelve atrás solo. Cambiarla no reescribe ventanas abiertas.
                 </Typography.Text>
                 {errorDe('rollback_window_minutes')}
               </div>
@@ -429,7 +429,7 @@ export default function Ajustes() {
                   }
                 />
                 <Typography.Text type="secondary">
-                  Entre 1 y 90. Se guarda ya; manda cuando la vuelta atrás exista.
+                  Entre 1 y 90. Manda en la protección de la anterior y en el bloqueo de la candidata revertida.
                 </Typography.Text>
                 {errorDe('rollback_retention_days')}
               </div>

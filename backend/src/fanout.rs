@@ -129,6 +129,10 @@ pub async fn ejecutar(estado: AppState, mut avisos: broadcast::Receiver<()>) {
 
         // Sin suscriptores el envío falla, y no es un error: nadie mira.
         let _ = estado.avisos_modelo.send(());
+        // La vigilancia de vuelta automática se despierta
+        // con el mismo aviso: sin ventana vuelve a dormir
+        // sin inspeccionar nada.
+        estado.despertar_vigilancia.notify_one();
 
         if let (Some(foto), Some(avisador)) = (&mut foto, estado.webhook.actual()) {
             let instantanea = modelo::construir(
