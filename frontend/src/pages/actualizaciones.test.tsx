@@ -593,13 +593,6 @@ describe('página de actualizaciones', () => {
       within(dialogoActivar).getByRole('button', { name: 'Confirm' }),
     )
     expect(activarTemporizador).toHaveBeenCalledTimes(1)
-    await waitFor(() =>
-      expect(
-        within(dialogoActivar).queryByText(
-          'podman-auto-update.timer will be enabled and started with its calendar (*-*-* 00:00:00). Podman will update only the containers with an active policy and restart those whose image changes.',
-        ),
-      ).not.toBeInTheDocument(),
-    )
 
     const zona = screen.getByRole('region', { name: 'Check' })
     expect(

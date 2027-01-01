@@ -140,7 +140,7 @@ describe('Consumo', () => {
       ),
     ).toBeInTheDocument()
     const grafica = within(grupo).getByRole('img', {
-      name: 'Usage for the web card over the last 2 minutes: CPU now 12.3 %; CPU maximum 20.0 %; memory now 26.0 MiB; memory maximum 26.0 MiB; partial, 2 of 3 running services with a sample, 2 with CPU',
+      name: 'Usage for the web card over the last 2 minutes; CPU now 12.3 %; CPU maximum 20.0 %; memory now 26.0 MiB; memory maximum 26.0 MiB; partial, 2 of 3 running services with a sample, 2 with CPU',
     })
     expect(grafica).toBeInTheDocument()
   })

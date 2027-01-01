@@ -156,7 +156,7 @@ export const cards = {
   'cards.card.rename': 'Renombrar tarjeta',
   'cards.usage.noneRunning': 'Sin consumo: ningún servicio en marcha.',
   'cards.usage.label': 'Consumo de {context}',
-  'cards.usage.summaryStart': 'Consumo de {context} en los últimos 2 minutos:',
+  'cards.usage.summaryStart': 'Consumo de {context} en los últimos 2 minutos',
   'cards.usage.cpuNow': 'CPU ahora {value}',
   'cards.usage.cpuNoSample': 'CPU sin muestra ahora',
   'cards.usage.cpuMax': 'máximo de CPU {value}',

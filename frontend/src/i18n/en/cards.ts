@@ -157,7 +157,7 @@ export const cards: Diccionario<typeof cardsEs> = {
   'cards.card.rename': 'Rename card',
   'cards.usage.noneRunning': 'No usage: no service is running.',
   'cards.usage.label': 'Usage for {context}',
-  'cards.usage.summaryStart': 'Usage for {context} over the last 2 minutes:',
+  'cards.usage.summaryStart': 'Usage for {context} over the last 2 minutes',
   'cards.usage.cpuNow': 'CPU now {value}',
   'cards.usage.cpuNoSample': 'CPU with no sample now',
   'cards.usage.cpuMax': 'CPU maximum {value}',
