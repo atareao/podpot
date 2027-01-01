@@ -58,31 +58,47 @@ export function DialogoPolitica({
   const [politica, setPolitica] = useState<PoliticaDestino>(() =>
     destinoValido(politicaActual),
   )
-  const [plan, setPlan] = useState<PlanDePolitica | null>(null)
   const [resultado, setResultado] = useState<ResultadoDePolitica | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [cargando, setCargando] = useState(true)
   const [ejecutando, setEjecutando] = useState(false)
+  // El plan pedido se guarda etiquetado con la identidad de la
+  // petición —destino, id y política elegida— y cargando, plan
+  // y error se derivan en el render: al cambiar el selector la
+  // etiqueta deja de casar y se enseña cargando sin plan viejo
+  // ejecutable, sin limpiar estado dentro del efecto.
+  const clave = `${destino}:${id}:${politica}`
+  const [estadoPlan, setEstadoPlan] = useState<{
+    clave: string
+    plan: PlanDePolitica | null
+    error: string | null
+  } | null>(null)
+  const [errorEjecucion, setErrorEjecucion] = useState<{
+    clave: string
+    mensaje: string
+  } | null>(null)
+  const estadoVigente =
+    estadoPlan !== null && estadoPlan.clave === clave ? estadoPlan : null
+  const cargando = estadoVigente === null
+  const plan = estadoVigente?.plan ?? null
+  const error =
+    errorEjecucion !== null && errorEjecucion.clave === clave
+      ? errorEjecucion.mensaje
+      : (estadoVigente?.error ?? null)
 
   useEffect(() => {
     let vigente = true
-    setCargando(true)
-    setError(null)
+    const clavePedida = clave
     planPolitica(destino, id, destino === 'defecto' ? undefined : politica)
       .then((nuevoPlan) => {
-        if (vigente) setPlan(nuevoPlan)
+        if (vigente) setEstadoPlan({ clave: clavePedida, plan: nuevoPlan, error: null })
       })
       .catch((fallo: unknown) => {
         if (!vigente) return
         if (esErrorDeReautenticacion(fallo)) {
+          setEstadoPlan({ clave: clavePedida, plan: null, error: null })
           alReautenticar()
           return
         }
-        setPlan(null)
-        setError(mensajeDeError(fallo))
-      })
-      .finally(() => {
-        if (vigente) setCargando(false)
+        setEstadoPlan({ clave: clavePedida, plan: null, error: mensajeDeError(fallo) })
       })
     return () => {
       vigente = false
@@ -97,12 +113,12 @@ export function DialogoPolitica({
   const ejecutar = async () => {
     if (plan === null) return
     setEjecutando(true)
-    setError(null)
+    setErrorEjecucion(null)
     try {
       const desenlace = await ejecutarPolitica(destino, id, plan)
       if (desenlace.partial) {
         setResultado(desenlace)
-        setPlan(null)
+        setEstadoPlan({ clave, plan: null, error: null })
       } else {
         alTerminar(desenlace, nombre)
       }
@@ -111,8 +127,10 @@ export function DialogoPolitica({
         alReautenticar()
         return
       }
-      setPlan(null)
-      setError(mensajeDeError(fallo))
+      // El plan ya no vale tras un bloqueo: se descarta y se
+      // vuelve a pedir cambiando el selector o reabriendo.
+      setEstadoPlan({ clave, plan: null, error: null })
+      setErrorEjecucion({ clave, mensaje: mensajeDeError(fallo) })
     } finally {
       setEjecutando(false)
     }
