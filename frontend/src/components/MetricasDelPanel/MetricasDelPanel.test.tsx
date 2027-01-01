@@ -11,6 +11,12 @@ import { act, render, screen, within } from '@testing-library/react'
 import { ConfigProvider, theme } from 'antd'
 import { unidad } from '../../../tests/fixtures'
 import { MetricasDelPanel } from './MetricasDelPanel'
+import { ConIdioma } from '../../../tests/idioma'
+import type { ReactNode } from 'react'
+
+function pintar(ui: ReactNode) {
+  return render(<ConIdioma>{ui}</ConIdioma>)
+}
 
 const CONSULTA_MOVIL = '(max-width: 767px)'
 const TARJETAS = ['Total', 'En ejecución', 'Paradas', 'Fallidas'] as const
@@ -76,7 +82,7 @@ function simularMovil(coincide: boolean) {
 
 describe('MetricasDelPanel', () => {
   it('muestra cuatro tarjetas con el recuento de la instantánea', () => {
-    render(
+    pintar(
       <MetricasDelPanel
         unidades={[
           unidad({ name: 'web.service', active_state: 'active' }),
@@ -99,24 +105,26 @@ describe('MetricasDelPanel', () => {
   })
 
   it('muestra cero en las cuatro tarjetas cuando la instantánea está vacía', () => {
-    render(<MetricasDelPanel unidades={[]} />)
+    pintar(<MetricasDelPanel unidades={[]} />)
 
     for (const tarjeta of TARJETAS) expect(valorEn(tarjeta)).toBe('0')
   })
 
   it('actualiza los recuentos con la siguiente instantánea', () => {
-    const vista = render(
+    const vista = pintar(
       <MetricasDelPanel unidades={[unidad({ name: 'web.service', active_state: 'active' })]} />,
     )
     expect(valorEn('Total')).toBe('1')
 
     vista.rerender(
-      <MetricasDelPanel
+      <ConIdioma>
+        <MetricasDelPanel
         unidades={[
           unidad({ name: 'web.service', active_state: 'failed' }),
           unidad({ name: 'db.service', active_state: 'inactive' }),
         ]}
-      />,
+        />
+      </ConIdioma>,
     )
 
     expect(valorEn('Total')).toBe('2')
@@ -126,14 +134,14 @@ describe('MetricasDelPanel', () => {
   })
 
   it('no inventa la métrica de actualizaciones', () => {
-    render(<MetricasDelPanel unidades={[unidad({ name: 'web.service' })]} />)
+    pintar(<MetricasDelPanel unidades={[unidad({ name: 'web.service' })]} />)
 
     expect(screen.queryByText(/actualizaciones/i)).not.toBeInTheDocument()
     expect(screen.getAllByRole('group')).toHaveLength(4)
   })
 
   it('en tema oscuro deriva los colores de los tokens y nunca usa blanco fijo', () => {
-    render(
+    pintar(
       <ConfigProvider theme={{ algorithm: theme.darkAlgorithm }}>
         <CapturarTokens />
         <MetricasDelPanel unidades={[]} />
@@ -162,7 +170,7 @@ describe('MetricasDelPanel', () => {
 
   it('reduce padding y etiquetas por debajo de 768 px y reacciona a cambios de matchMedia', () => {
     const movil = simularMovil(true)
-    const vista = render(<MetricasDelPanel unidades={[]} />)
+    const vista = pintar(<MetricasDelPanel unidades={[]} />)
 
     const tarjeta = screen.getByRole('group', { name: 'Total' })
     const etiqueta = within(tarjeta).getByText('Total')

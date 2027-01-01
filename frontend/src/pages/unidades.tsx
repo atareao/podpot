@@ -19,10 +19,10 @@ import { unidadDeServicio } from '../lib/unidadDelModelo'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
 import { useConsumoEnVivo } from '../hooks/useConsumoEnVivo'
 import { cancelarTrabajo } from '../api/modelo'
-import { mensajeDeError } from '../api/errores'
 import { esErrorDeReautenticacion } from '../api/envelope'
 import { irAReautenticar } from '../api/sesion'
-import { VERBOS } from '../acciones'
+import { useIdioma } from '../i18n/Idioma'
+import type { Clave } from '../i18n/tipos'
 import type { AccionDeUnidad, QuadletUnit } from '../types/api'
 import type {
   ResultadoDeAccionDelModelo,
@@ -67,6 +67,7 @@ type TipoDeAviso = 'success' | 'error'
  * más. Un servicio parado no se levanta por aplicar.
  */
 export default function Unidades() {
+  const { t, mensajeError } = useIdioma()
   const { notification } = App.useApp()
   const navegar = useNavigate()
   const queryClient = useQueryClient()
@@ -153,13 +154,10 @@ export default function Unidades() {
     if (creada === null && parametros.get('reautenticado') === null) return
     window.history.replaceState(null, '', window.location.pathname)
     if (creada !== null) {
-      avisar('success', `Quadlet «${creada}» creada. No se ha arrancado nada.`)
+      avisar('success', t('home.created', { file: creada }))
       return
     }
-    avisar(
-      'success',
-      'Reautenticación completada: confirma de nuevo la acción delicada.',
-    )
+    avisar('success', t('home.reauthDone'))
     // `avisar` se recrea en cada render; el efecto solo debe correr al
     // cargar el listado, y la URL limpia impide repetirlo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -201,23 +199,23 @@ export default function Unidades() {
     }
     invalidarAcciones()
     if (resultado.outcome === 'ok') {
-      avisar('success', `«${nombre}» ${VERBOS[tipo]}.`)
+      avisar('success', t('home.actionOk', { name: nombre, verb: t(`home.verb.${tipo}` as Clave) }))
       return
     }
     const detalle = elementos
       .map((elemento) =>
         elemento.status === 'ok'
-          ? `${elemento.id}: bien`
+          ? t('home.elementOk', { id: elemento.id })
           : `${elemento.id}: ${elemento.message ?? elemento.status}`,
       )
       .join('; ')
     avisar(
       'error',
       resultado.outcome === 'partial'
-        ? `«${nombre}» quedó a medias: ${detalle}.`
+        ? t('home.actionPartial', { name: nombre, detail: detalle })
         : resultado.outcome === 'cancelled'
-          ? `«${nombre}» se canceló en cola: ${detalle}.`
-          : `«${nombre}» no se accionó: ${detalle}.`,
+          ? t('home.actionCancelled', { name: nombre, detail: detalle })
+          : t('home.actionNotActed', { name: nombre, detail: detalle }),
     )
   }
 
@@ -237,7 +235,7 @@ export default function Unidades() {
         irAReautenticar('/?reautenticado=1')
         return
       }
-      avisar('error', mensajeDeError(error))
+      avisar('error', mensajeError(error))
     }
   }
 
@@ -251,13 +249,13 @@ export default function Unidades() {
       const resultado = esTrabajo(respuesta)
         ? await esperarTrabajo(respuesta)
         : respuesta
-      ensenarResultado(resultado, `Tarjeta ${tarjeta.name}`, tipo)
+      ensenarResultado(resultado, t('home.cardName', { name: tarjeta.name }), tipo)
     } catch (error) {
       if (esErrorDeReautenticacion(error)) {
         irAReautenticar('/?reautenticado=1')
         return
       }
-      avisar('error', mensajeDeError(error))
+      avisar('error', mensajeError(error))
     }
   }
 
@@ -291,7 +289,7 @@ export default function Unidades() {
         }
         desenlaces.push(
           resultado.outcome === 'ok'
-            ? `${servicio}: bien`
+            ? t('home.elementOk', { id: servicio })
             : `${servicio}: ${elementos[0]?.message ?? resultado.outcome}`,
         )
       } catch (error) {
@@ -299,15 +297,18 @@ export default function Unidades() {
           irAReautenticar('/?reautenticado=1')
           return
         }
-        desenlaces.push(`${servicio}: ${mensajeDeError(error)}`)
+        desenlaces.push(`${servicio}: ${mensajeError(error)}`)
       }
     }
-    const todoBien = desenlaces.every((desenlace) => desenlace.endsWith(': bien'))
+    const todoBien = desenlaces.every(
+      (desenlace, indice) =>
+        desenlace === t('home.elementOk', { id: servicios[indice] ?? '' }),
+    )
     avisar(
       todoBien ? 'success' : 'error',
       todoBien
-        ? `Cambio pendiente de ${contexto} aplicado: ${desenlaces.join('; ')}.`
-        : `Aplicar el cambio pendiente de ${contexto} quedó a medias: ${desenlaces.join('; ')}.`,
+        ? t('home.pendingApplied', { context: contexto, detail: desenlaces.join('; ') })
+        : t('home.pendingPartial', { context: contexto, detail: desenlaces.join('; ') }),
     )
   }
 
@@ -362,7 +363,7 @@ export default function Unidades() {
    */
   const alTerminarDown = async (trabajo: TrabajoDeAccion, nombre: string) => {
     const resultado = await esperarTrabajo(trabajo)
-    ensenarResultado(resultado, `Tarjeta ${nombre}`, 'down')
+    ensenarResultado(resultado, t('home.cardName', { name: nombre }), 'down')
     void queryClient.invalidateQueries({ queryKey: claves.modelo })
   }
 
@@ -401,14 +402,19 @@ export default function Unidades() {
     if (fallidos.length > 0) {
       avisar(
         'error',
-        `Política de ${nombre}: ${cambiados} archivo(s) cambiado(s) y ${fallidos.length} fallido(s): ${fallidos.map((a) => a.file_name).join(', ')}.`,
+        t('home.policyFailed', {
+          name: nombre,
+          changed: cambiados,
+          count: fallidos.length,
+          files: fallidos.map((a) => a.file_name).join(', '),
+        }),
       )
     } else if (resultado.unchanged) {
-      avisar('success', `Política de ${nombre}: sin cambios.`)
+      avisar('success', t('home.policyUnchanged', { name: nombre }))
     } else {
       avisar(
         'success',
-        `Política de ${nombre} aplicada en ${cambiados} archivo(s), recargada y sin reiniciar nada: pendiente hasta recrear cada contenedor.`,
+        t('home.policyApplied', { name: nombre, count: cambiados }),
       )
     }
   }
@@ -418,9 +424,9 @@ export default function Unidades() {
     try {
       await cancelarTrabajo(id)
       invalidarAcciones()
-      avisar('success', 'Trabajo cancelado en cola.')
+      avisar('success', t('home.jobCancelled'))
     } catch (error) {
-      avisar('error', mensajeDeError(error))
+      avisar('error', mensajeError(error))
     }
   }
 
@@ -428,19 +434,19 @@ export default function Unidades() {
     <section className="podpot-pagina" aria-labelledby="titulo-de-la-pantalla">
       <div className="podpot-cabecera-de-pagina">
         <Typography.Title id="titulo-de-la-pantalla" level={1} style={{ marginTop: 0 }}>
-          Quadlets
+          {t('shell.quadletsTitle')}
         </Typography.Title>
         <Link to="/crear" className="podpot-enlace-boton">
-          Crear quadlet
+          {t('shell.createQuadlet')}
         </Link>
         <Link to="/limpieza" className="podpot-enlace-boton">
-          Limpieza protegida
+          {t('shell.protectedCleanup')}
         </Link>
         <Link to="/actualizaciones" className="podpot-enlace-boton">
-          Actualizaciones
+          {t('shell.updates')}
         </Link>
         <Link to="/ajustes" className="podpot-enlace-boton">
-          Ajustes
+          {t('shell.settings')}
         </Link>
       </div>
 
@@ -452,11 +458,11 @@ export default function Unidades() {
         <Alert
           type="error"
           showIcon
-          message="No se pudieron cargar las quadlets"
-          description={mensajeDeError(modelo.error)}
+          message={t('shell.loadQuadletsError')}
+          description={mensajeError(modelo.error)}
           action={
             <Button size="small" onClick={() => void modelo.refetch()}>
-              Reintentar
+              {t('shell.retry')}
             </Button>
           }
           style={{ marginBottom: 16 }}
@@ -515,7 +521,7 @@ export default function Unidades() {
           abierto
           unidad={enInspeccion}
           detalle={inspeccion.data ?? null}
-          error={inspeccion.error !== null ? mensajeDeError(inspeccion.error) : null}
+          error={inspeccion.error !== null ? mensajeError(inspeccion.error) : null}
           onCerrar={() => setEnInspeccion(null)}
         />
       )}

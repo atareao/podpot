@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 import { theme } from 'antd'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 import type { QuadletUnit } from '../../types/api'
+import { useIdioma } from '../../i18n/Idioma'
 
 export interface MetricasDelPanelProps {
   /** Instantánea actual de quadlets: los recuentos se derivan de ella en cada render. */
@@ -32,21 +33,22 @@ const CONSULTA_MOVIL = '(max-width: 767px)'
 export function MetricasDelPanel({ unidades }: MetricasDelPanelProps) {
   const { token } = theme.useToken()
   const movil = useMediaQuery(CONSULTA_MOVIL)
+  const { t, formatoNumero } = useIdioma()
 
   const tarjetas: Tarjeta[] = [
-    { titulo: 'Total', valor: unidades.length, color: token.colorPrimary },
+    { titulo: t('shell.metricsTotal'), valor: unidades.length, color: token.colorPrimary },
     {
-      titulo: 'En ejecución',
+      titulo: t('shell.metricsRunning'),
       valor: unidades.filter((unidad) => unidad.active_state === 'active').length,
       color: token.colorSuccessText,
     },
     {
-      titulo: 'Paradas',
+      titulo: t('shell.metricsStopped'),
       valor: unidades.filter((unidad) => unidad.active_state === 'inactive').length,
       color: token.colorTextTertiary,
     },
     {
-      titulo: 'Fallidas',
+      titulo: t('shell.metricsFailed'),
       valor: unidades.filter((unidad) => unidad.active_state === 'failed').length,
       color: token.colorErrorText,
     },
@@ -64,7 +66,7 @@ export function MetricasDelPanel({ unidades }: MetricasDelPanelProps) {
   }
 
   return (
-    <section style={estiloContenedor} aria-label="Recuentos de servicios">
+    <section style={estiloContenedor} aria-label={t('shell.metricsLabel')}>
       {tarjetas.map((tarjeta) => (
         <section
           key={tarjeta.titulo}
@@ -83,7 +85,7 @@ export function MetricasDelPanel({ unidades }: MetricasDelPanelProps) {
         >
           <div style={estiloEtiqueta}>{tarjeta.titulo}</div>
           <div style={{ color: tarjeta.color, fontSize: movil ? 24 : 28, fontWeight: 600, lineHeight: 1.3 }}>
-            {tarjeta.valor}
+            {formatoNumero(tarjeta.valor)}
           </div>
         </section>
       ))}

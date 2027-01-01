@@ -7,10 +7,12 @@ import { guardarAjustes, obtenerAjustes } from '../api/ajustes'
 import { ErrorDeApi } from '../api/envelope'
 import type { Ajustes } from '../types/ajustes'
 import PaginaAjustes from './ajustes'
+import { ConIdioma } from '../../tests/idioma'
 
 vi.mock('../api/ajustes', () => ({
   obtenerAjustes: vi.fn(),
   guardarAjustes: vi.fn(),
+  guardarIdioma: vi.fn(),
 }))
 
 function vista(): Ajustes {
@@ -24,6 +26,7 @@ function vista(): Ajustes {
     webhook_legacy_tapped: false,
     rollback_window_minutes: 10,
     rollback_retention_days: 7,
+    language: 'auto',
     origins: {
       default_auto_update: 'default',
       check_frequency: 'default',
@@ -32,6 +35,7 @@ function vista(): Ajustes {
       webhook_url: 'legacy_env',
       rollback_window_minutes: 'default',
       rollback_retention_days: 'default',
+      language: 'default',
     },
     unknown_keys: [],
     file_error: null,
@@ -48,7 +52,7 @@ function vista(): Ajustes {
   }
 }
 
-function montar() {
+function montar(idioma: 'es' | 'en' = 'es') {
   const cliente = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -58,11 +62,13 @@ function montar() {
   return render(
     <QueryClientProvider client={cliente}>
       <AppDeAntd>
-        <MemoryRouter initialEntries={['/ajustes']}>
-          <Routes>
-            <Route path="/ajustes" element={<PaginaAjustes />} />
-          </Routes>
-        </MemoryRouter>
+        <ConIdioma idioma={idioma}>
+          <MemoryRouter initialEntries={['/ajustes']}>
+            <Routes>
+              <Route path="/ajustes" element={<PaginaAjustes />} />
+            </Routes>
+          </MemoryRouter>
+        </ConIdioma>
       </AppDeAntd>
     </QueryClientProvider>,
   )
@@ -114,6 +120,7 @@ describe('página de Ajustes', () => {
       webhook_url: 'https://example.test/heredado',
       rollback_window_minutes: 10,
       rollback_retention_days: 7,
+      language: 'auto',
       fingerprint: null,
     })
     expect(
@@ -134,7 +141,7 @@ describe('página de Ajustes', () => {
     // Igual que arriba: el botón solo existe con los ajustes cargados.
     await usuario.click(await screen.findByRole('button', { name: 'Guardar ajustes' }))
     expect(
-      await screen.findByText('se esperaba una hora HH:MM de 24 horas'),
+      await screen.findByText('Se esperaba una hora HH:MM de 24 horas.'),
     ).toBeInTheDocument()
 
     vi.mocked(guardarAjustes).mockRejectedValue(
@@ -164,5 +171,18 @@ describe('página de Ajustes', () => {
     expect(screen.getByRole('button', { name: 'Guardar ajustes' })).toBeDisabled()
     const webhook = screen.getByLabelText('URL del webhook')
     expect(webhook).toHaveValue('https://example.test/heredado')
+  })
+  it('la página entera se enseña en inglés con su campo de idioma', async () => {
+    montar('en')
+
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(await screen.findByText('legacy Quadlet variable')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Panel language' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Apply to existing' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save settings' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Webhook URL')).toBeInTheDocument()
+    expect(screen.getByLabelText('Rollback window (minutes)')).toBeInTheDocument()
   })
 })

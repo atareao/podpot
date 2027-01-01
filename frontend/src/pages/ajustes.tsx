@@ -15,7 +15,8 @@ import {
 } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { guardarAjustes, obtenerAjustes } from '../api/ajustes'
-import { mensajeDeError } from '../api/errores'
+import { useIdioma } from '../i18n/Idioma'
+import type { Clave, PreferenciaIdioma } from '../i18n/tipos'
 import { ErrorDeApi, esErrorDeReautenticacion } from '../api/envelope'
 import { irAReautenticar } from '../api/sesion'
 import { claves } from '../hooks/claves'
@@ -23,11 +24,18 @@ import { DialogoPolitica } from '../components/PanelDelModelo/DialogoPolitica'
 import type { ResultadoDePolitica } from '../types/modelo'
 import type { Ajustes as VistaAjustes, GuardarAjustes } from '../types/ajustes'
 
-const ORIGENES: Record<string, string> = {
-  default: 'valor seguro por defecto',
-  file: 'archivo de Ajustes',
-  legacy_env: 'variable heredada del Quadlet',
-}
+const ORIGENES = new Set(['default', 'file', 'legacy_env'])
+const ERRORES_CONOCIDOS = new Set([
+  'default_auto_update',
+  'check_frequency',
+  'check_time',
+  'webhook_update_available',
+  'webhook_url',
+  'rollback_window_minutes',
+  'rollback_retention_days',
+  'language',
+  'fingerprint',
+])
 
 interface Borrador {
   default_auto_update: string
@@ -74,6 +82,15 @@ function erroresPorClave(error: unknown): Record<string, string> {
  * este guardado; el webhook también.
  */
 export default function Ajustes() {
+  const {
+    t,
+    mensajeError,
+    preferencia,
+    cambiarPreferencia,
+    puedeCambiar,
+    guardandoIdioma,
+    errorIdioma,
+  } = useIdioma()
   const { notification } = App.useApp()
   const queryClient = useQueryClient()
   const [parametros] = useSearchParams()
@@ -94,7 +111,7 @@ export default function Ajustes() {
     onSuccess: (nueva) => {
       queryClient.setQueryData(claves.ajustes, nueva)
       setBorradorGuardado(null)
-      notification.success({ message: 'Ajustes guardados y aplicados sin reiniciar.' })
+      notification.success({ message: t('settings.saved') })
     },
   })
 
@@ -123,7 +140,7 @@ export default function Ajustes() {
   function origen(clave: string) {
     const valor = vista?.origins[clave]
     if (valor === undefined) return null
-    return <Tag>{ORIGENES[valor] ?? valor}</Tag>
+    return <Tag>{ORIGENES.has(valor) ? t(`settings.origin.${valor}` as Clave) : valor}</Tag>
   }
 
   function errorDe(clave: string) {
@@ -131,7 +148,7 @@ export default function Ajustes() {
     if (mensaje === undefined) return null
     return (
       <Typography.Text type="danger" role="alert" style={{ display: 'block' }}>
-        {mensaje}
+        {ERRORES_CONOCIDOS.has(clave) ? t(`settings.error.${clave}` as Clave) : mensaje}
       </Typography.Text>
     )
   }
@@ -146,6 +163,7 @@ export default function Ajustes() {
       webhook_url: url === '' ? null : url,
       rollback_window_minutes: ventana,
       rollback_retention_days: plazo,
+      language: preferencia,
       fingerprint: vista.fingerprint,
     })
   }
@@ -154,22 +172,21 @@ export default function Ajustes() {
     <section className="podpot-pagina" aria-labelledby="titulo-ajustes">
       <div className="podpot-cabecera-de-pagina">
         <Typography.Title id="titulo-ajustes" level={1} style={{ marginTop: 0 }}>
-          Ajustes
+          {t('settings.title')}
         </Typography.Title>
         <Link to="/" className="podpot-enlace-boton">
-          Volver a Quadlets
+          {t('shell.backToQuadlets')}
         </Link>
       </div>
       <Typography.Paragraph type="secondary">
-        Preferencias guardadas en HOME y aplicadas sin reiniciar. El puerto, los
-        hosts permitidos y OIDC siguen en el Quadlet y no se tocan desde aquí.
+        {t('settings.intro')}
       </Typography.Paragraph>
 
       {parametros.get('reautenticado') !== null && (
         <Alert
           type="info"
           showIcon
-          message="Reautenticación hecha: revisa los ajustes y guarda de nuevo; nada se guardó solo y el borrador anterior no sobrevivió al salto."
+          message={t('settings.reauthDone')}
           style={{ marginBottom: 16 }}
         />
       )}
@@ -177,12 +194,12 @@ export default function Ajustes() {
         <Alert
           type="error"
           showIcon
-          message="No se pudieron guardar los ajustes"
-          description={mensajeDeError(error)}
+          message={t('settings.saveError')}
+          description={mensajeError(error)}
           action={
             necesitaReauth ? (
               <Button size="small" onClick={() => irAReautenticar('/ajustes?reautenticado=1')}>
-                Reautenticarse
+                {t('settings.reauthenticate')}
               </Button>
             ) : (
               <Button
@@ -192,7 +209,7 @@ export default function Ajustes() {
                   void consulta.refetch()
                 }}
               >
-                Recargar
+                {t('settings.reload')}
               </Button>
             )
           }
@@ -202,7 +219,7 @@ export default function Ajustes() {
       {consulta.isPending && (
         <Space size="small">
           <Spin size="small" aria-hidden="true" />
-          <span role="status">Cargando los ajustes…</span>
+          <span role="status">{t('settings.loading')}</span>
         </Space>
       )}
 
@@ -212,54 +229,80 @@ export default function Ajustes() {
             <Alert
               type="warning"
               showIcon
-              message="Ajustes en solo lectura"
-              description={`${soloLectura.reason}. Monta ${soloLectura.missing_mount} en el Quadlet de podpot para poder guardar.`}
+              message={t('settings.readOnly')}
+              description={t('settings.readOnlyHint', { reason: soloLectura.reason, mount: soloLectura.missing_mount })}
             />
           )}
           {vista.file_error !== null && (
             <Alert
               type="warning"
               showIcon
-              message="El archivo de ajustes no se pudo leer"
-              description={`${vista.file_error}. Al guardar se conservará una copia del archivo corrupto junto a él.`}
+              message={t('settings.fileUnreadable')}
+              description={t('settings.fileUnreadableHint', { error: vista.file_error })}
             />
           )}
           {vista.unknown_keys.length > 0 && (
             <Alert
               type="info"
               showIcon
-              message={`Claves desconocidas conservadas: ${vista.unknown_keys.join(', ')}`}
-              description="podpot no las conoce y no las borra al guardar."
+              message={t('settings.unknownKeys', { keys: vista.unknown_keys.join(', ') })}
+              description={t('settings.unknownKeysHint')}
             />
           )}
           {vista.path_warnings.map((aviso) => (
             <Alert key={aviso} type="warning" showIcon message={aviso} />
           ))}
 
-          <Card title="Actualizaciones" size="small">
+          <Card title={t('settings.languageCard')} size="small">
+            <div>
+              <label htmlFor="idioma-panel">{t('settings.language')}</label>{' '}
+              {origen('language')}
+              <Select<PreferenciaIdioma>
+                id="idioma-panel"
+                aria-label={t('settings.language')}
+                style={{ width: 320, display: 'block', marginTop: 8 }}
+                value={preferencia}
+                disabled={!puedeCambiar || guardandoIdioma}
+                loading={guardandoIdioma}
+                options={[
+                  { value: 'auto', label: t('shell.languageAuto') },
+                  { value: 'es', label: t('shell.languageSpanish') },
+                  { value: 'en', label: t('shell.languageEnglish') },
+                ]}
+                onChange={cambiarPreferencia}
+              />
+              <Typography.Text type="secondary">{t('settings.languageHint')}</Typography.Text>
+              {errorIdioma !== null && (
+                <Typography.Text type="danger" role="alert" style={{ display: 'block' }}>
+                  {t('settings.languageError', { error: mensajeError(errorIdioma) })}
+                </Typography.Text>
+              )}
+              {errorDe('language')}
+            </div>
+          </Card>
+
+          <Card title={t('settings.updatesCard')} size="small">
             <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
               <div>
-                <label htmlFor="politica-por-defecto">Política por defecto de servicios nuevos</label>{' '}
+                <label htmlFor="politica-por-defecto">{t('settings.defaultPolicy')}</label>{' '}
                 {origen('default_auto_update')}
                 <Select<string>
                   id="politica-por-defecto"
-                  aria-label="Política por defecto de servicios nuevos"
+                  aria-label={t('settings.defaultPolicy')}
                   style={{ width: 320, display: 'block', marginTop: 8 }}
                   value={borrador.default_auto_update}
                   disabled={soloLectura !== null}
                   options={[
-                    { value: 'none', label: 'Sin autoactualización' },
-                    { value: 'registry', label: 'Registro (AutoUpdate=registry)' },
-                    { value: 'local', label: 'Local (AutoUpdate=local)' },
+                    { value: 'none', label: t('settings.policyNone') },
+                    { value: 'registry', label: t('settings.policyRegistry') },
+                    { value: 'local', label: t('settings.policyLocal') },
                   ]}
                   onChange={(valor) =>
                     setBorradorGuardado({ ...borrador, default_auto_update: valor })
                   }
                 />
                 <Typography.Text type="secondary">
-                  Manda en la plantilla de cada servicio nuevo, enseñada en el editor
-                  antes de guardar. A los existentes solo se aplica con el botón, con
-                  la lista exacta y confirmación; nada se reinicia ni se descarga.
+                  {t('settings.defaultPolicyHint')}
                 </Typography.Text>
                 <div style={{ marginTop: 8 }}>
                   <Button
@@ -270,47 +313,45 @@ export default function Ajustes() {
                     }
                     onClick={() => setAplicandoDefecto(true)}
                   >
-                    Aplicar a existentes
+                    {t('settings.applyToExisting')}
                   </Button>
                   {vista !== undefined &&
                     borrador !== null &&
                     borrador.default_auto_update !== vista.default_auto_update && (
                       <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
-                        Guarda primero la política nueva: el botón aplica la guardada,
-                        no el borrador.
+                        {t('settings.applySavedFirst')}
                       </Typography.Text>
                     )}
                 </div>
                 {errorDe('default_auto_update')}
               </div>
               <div>
-                <label htmlFor="frecuencia-comprobacion">Comprobación periódica</label>{' '}
+                <label htmlFor="frecuencia-comprobacion">{t('settings.checkFrequency')}</label>{' '}
                 {origen('check_frequency')}
                 <Select<string>
                   id="frecuencia-comprobacion"
-                  aria-label="Comprobación periódica"
+                  aria-label={t('settings.checkFrequency')}
                   style={{ width: 320, display: 'block', marginTop: 8 }}
                   value={borrador.check_frequency}
                   disabled={soloLectura !== null}
                   options={[
-                    { value: 'off', label: 'Apagada' },
-                    { value: 'hourly', label: 'Cada hora' },
-                    { value: 'every_6_hours', label: 'Cada 6 horas' },
-                    { value: 'daily', label: 'Diaria' },
-                    { value: 'weekly', label: 'Semanal (lunes)' },
+                    { value: 'off', label: t('settings.frequencyOff') },
+                    { value: 'hourly', label: t('settings.frequencyHourly') },
+                    { value: 'every_6_hours', label: t('settings.frequencyEvery6') },
+                    { value: 'daily', label: t('settings.frequencyDaily') },
+                    { value: 'weekly', label: t('settings.frequencyWeekly') },
                   ]}
                   onChange={(valor) =>
                     setBorradorGuardado({ ...borrador, check_frequency: valor })
                   }
                 />
                 <Typography.Text type="secondary">
-                  Manda al guardar, sin reiniciar: la próxima comprobación se
-                  recalcula y la página de actualizaciones enseña cuándo cae.
+                  {t('settings.checkFrequencyHint')}
                 </Typography.Text>
                 {errorDe('check_frequency')}
               </div>
               <div>
-                <label htmlFor="hora-comprobacion">Hora de comprobación</label>{' '}
+                <label htmlFor="hora-comprobacion">{t('settings.checkTime')}</label>{' '}
                 {origen('check_time')}
                 <Input
                   id="hora-comprobacion"
@@ -324,7 +365,7 @@ export default function Ajustes() {
                   }
                 />
                 <Typography.Text type="secondary">
-                  Para la diaria y para la semanal del lunes, en hora local.
+                  {t('settings.checkTimeHint')}
                 </Typography.Text>
                 {errorDe('check_time')}
               </div>
@@ -339,21 +380,21 @@ export default function Ajustes() {
                     })
                   }
                 >
-                  Avisar por webhook de actualización disponible
+                  {t('settings.webhookAvailable')}
                 </Checkbox>{' '}
                 {origen('webhook_update_available')}
                 <Typography.Text type="secondary" style={{ display: 'block' }}>
-                  Apagado por defecto; avisa una vez por digest nuevo, sin repetir en cada comprobación.
+                  {t('settings.webhookAvailableHint')}
                 </Typography.Text>
                 {errorDe('webhook_update_available')}
               </div>
             </Space>
           </Card>
 
-          <Card title="Webhook" size="small">
+          <Card title={t('settings.webhookCard')} size="small">
             <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
               <div>
-                <label htmlFor="url-webhook">URL del webhook</label> {origen('webhook_url')}
+                <label htmlFor="url-webhook">{t('settings.webhookUrl')}</label> {origen('webhook_url')}
                 <Input
                   id="url-webhook"
                   style={{ width: 480, maxWidth: '100%', display: 'block', marginTop: 8 }}
@@ -366,18 +407,16 @@ export default function Ajustes() {
                   }
                 />
                 <Typography.Text type="secondary">
-                  Vacía apaga el webhook. Manda al guardar, sin reiniciar: avisa de unidad
-                  fallida y de recuperación. Cambiarla pide reautenticación reciente.
+                  {t('settings.webhookUrlHint')}
                 </Typography.Text>
                 {vista.webhook_state === 'legacy' && (
                   <Typography.Text type="secondary" style={{ display: 'block' }}>
-                    Hoy manda la variable heredada del Quadlet; el primer guardado desde
-                    aquí escribe el valor o el apagado y la variable deja de mandar.
+                    {t('settings.webhookLegacy')}
                   </Typography.Text>
                 )}
                 {vista.webhook_legacy_tapped && (
                   <Typography.Text type="secondary" style={{ display: 'block' }}>
-                    La variable heredada del Quadlet queda tapada por Ajustes.
+                    {t('settings.webhookLegacyTapped')}
                   </Typography.Text>
                 )}
                 {errorDe('webhook_url')}
@@ -385,10 +424,10 @@ export default function Ajustes() {
             </Space>
           </Card>
 
-          <Card title="Vuelta atrás" size="small">
+          <Card title={t('settings.rollbackCard')} size="small">
             <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
               <div>
-                <label htmlFor="ventana-vuelta-atras">Ventana de vuelta atrás (minutos)</label>{' '}
+                <label htmlFor="ventana-vuelta-atras">{t('settings.rollbackWindow')}</label>{' '}
                 {origen('rollback_window_minutes')}
                 <Input
                   id="ventana-vuelta-atras"
@@ -406,12 +445,12 @@ export default function Ajustes() {
                   }
                 />
                 <Typography.Text type="secondary">
-                  Entre 1 y 60. Manda al armar la observación tras actualizar: si la imagen nueva rompe el servicio dentro de la ventana, podpot vuelve atrás solo. Cambiarla no reescribe ventanas abiertas.
+                  {t('settings.rollbackWindowHint')}
                 </Typography.Text>
                 {errorDe('rollback_window_minutes')}
               </div>
               <div>
-                <label htmlFor="plazo-vuelta-atras">Plazo de protección de la imagen anterior (días)</label>{' '}
+                <label htmlFor="plazo-vuelta-atras">{t('settings.rollbackRetention')}</label>{' '}
                 {origen('rollback_retention_days')}
                 <Input
                   id="plazo-vuelta-atras"
@@ -429,7 +468,7 @@ export default function Ajustes() {
                   }
                 />
                 <Typography.Text type="secondary">
-                  Entre 1 y 90. Manda en la protección de la anterior y en el bloqueo de la candidata revertida.
+                  {t('settings.rollbackRetentionHint')}
                 </Typography.Text>
                 {errorDe('rollback_retention_days')}
               </div>
@@ -437,13 +476,15 @@ export default function Ajustes() {
           </Card>
 
           <Typography.Paragraph type="secondary">
-            Archivo: {vista.path ?? 'sin resolver'}. Estado de actualizaciones:{' '}
-            {vista.update_state.path ?? 'sin resolver'},{' '}
-            {vista.update_state.services} servicio(s) anotado(s)
-            {vista.update_state.file_error !== null
-              ? `; ${vista.update_state.file_error}`
-              : ''}
-            .
+            {t('settings.fileState', {
+              path: vista.path ?? t('settings.unresolved'),
+              statePath: vista.update_state.path ?? t('settings.unresolved'),
+              count: vista.update_state.services,
+              error:
+                vista.update_state.file_error !== null
+                  ? `; ${vista.update_state.file_error}`
+                  : '',
+            })}
           </Typography.Paragraph>
 
           <div>
@@ -453,7 +494,7 @@ export default function Ajustes() {
               loading={guardar.isPending}
               onClick={alGuardar}
             >
-              Guardar ajustes
+              {t('settings.save')}
             </Button>
           </div>
         </Space>
@@ -462,7 +503,7 @@ export default function Ajustes() {
         <DialogoPolitica
           destino="defecto"
           id=""
-          nombre="los existentes"
+          nombre={t('settings.existingName')}
           alCerrar={() => setAplicandoDefecto(false)}
           alTerminar={(resultado: ResultadoDePolitica) => {
             setAplicandoDefecto(false)
@@ -473,8 +514,8 @@ export default function Ajustes() {
             ).length
             notification.success({
               message: resultado.unchanged
-                ? 'Política por defecto: sin cambios en los existentes.'
-                : `Política por defecto aplicada en ${cambiados} archivo(s), recargada y sin reiniciar nada: pendiente hasta recrear cada contenedor.`,
+                ? t('settings.policyNoChanges')
+                : t('settings.policyApplied', { count: cambiados }),
             })
           }}
           alReautenticar={() => {

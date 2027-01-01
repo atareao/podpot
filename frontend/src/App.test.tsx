@@ -29,6 +29,11 @@ vi.mock('./hooks/useSesion', () => ({
 
 // Las pantallas se doblan: estos tests son de cabecera y rutas, no de
 // datos ni de SSE.
+vi.mock('./api/ajustes', () => ({
+  obtenerAjustes: vi.fn().mockResolvedValue({ language: 'auto', read_only: null }),
+  guardarAjustes: vi.fn(),
+  guardarIdioma: vi.fn(),
+}))
 vi.mock('./pages/unidades', () => ({ default: () => 'Panel de quadlets' }))
 vi.mock('./pages/crear', () => ({ default: () => 'Página de creación' }))
 vi.mock('./pages/editor', () => ({ default: () => 'Editor de texto' }))
@@ -58,19 +63,23 @@ describe('App — cabecera del panel', () => {
     const usuario = userEvent.setup()
     montar()
 
+    const salida = await screen.findByRole('button', { name: 'Cerrar sesión' })
     const marca = screen.getByText('podpot')
     expect(marca.closest('header')).not.toBeNull()
-    expect(screen.getByText(/ana@example\.com/)).toBeInTheDocument()
+    expect(screen.getByText('ana@example.com')).toBeInTheDocument()
+    expect(
+      screen.getByRole('combobox', { name: 'Idioma' }),
+    ).toBeInTheDocument()
 
-    const salidas = screen.getAllByRole('button', { name: /cerrar sesión|salir/i })
+    const salidas = [salida]
     await usuario.click(salidas[0]!)
     expect(cerrarSesion).toHaveBeenCalled()
   })
 
-  it('la creación vive en su propia ruta /crear', () => {
+  it('la creación vive en su propia ruta /crear', async () => {
     montar('/crear')
 
-    expect(screen.getByText('Página de creación')).toBeInTheDocument()
+    expect(await screen.findByText('Página de creación')).toBeInTheDocument()
     expect(screen.queryByText('Panel de quadlets')).not.toBeInTheDocument()
   })
 
@@ -88,9 +97,10 @@ describe('App — cabecera del panel', () => {
     expect(screen.queryByText('Panel de quadlets')).not.toBeInTheDocument()
   })
 
-  it('no muestra barra lateral', () => {
+  it('no muestra barra lateral', async () => {
     montar()
 
+    expect(await screen.findByText('Panel de quadlets')).toBeInTheDocument()
     expect(screen.queryByRole('complementary')).not.toBeInTheDocument()
     expect(document.querySelector('aside')).toBeNull()
   })

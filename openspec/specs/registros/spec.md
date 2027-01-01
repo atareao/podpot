@@ -339,3 +339,9 @@ URL del registro y sin credenciales. La vista de
   registro o falla
 - **THEN** últimas acciones SHALL enseñar la
   comprobación con su resultado, sin digest completo
+
+### Requirement: Cambio de idioma registrado
+
+Cada cambio de idioma guardado SHALL quedar en el
+registro de acciones con su etiqueta en llano en ambos
+idiomas, sin registrar textos enseñados ni secretos.

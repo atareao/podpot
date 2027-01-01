@@ -10,7 +10,7 @@ desde el PR 5; el plazo de vuelta atrás manda desde el
 PR 6 —ver `docs/vuelta-atras-manual.md`— y la ventana
 automática manda desde el PR 7 —ver
 `docs/vuelta-atras-automatica.md`—; el webhook manda desde
-el PR 1.
+el PR 1. El idioma manda desde el PR 4 de la fase 6.
 
 Las preferencias de funcionamiento viven en la página
 *Ajustes* del panel, guardadas en
@@ -52,6 +52,15 @@ persistencia en memoria ni dentro del contenedor.
   apagado por defecto.
 - URL del webhook de fallida y recuperación, vacía para
   apagar. Manda al guardar, sin reiniciar.
+- Idioma del panel: automático, español o inglés.
+  Automático sigue al navegador solo como nacimiento;
+  lo expreso manda desde el guardado, al instante y sin
+  reiniciar, desde el selector de la cabecera o desde
+  esta página, sobre la misma preferencia. Cambiarlo no
+  pide reautenticación y queda en el registro. El shell,
+  la principal sin tarjetas y esta página ya son
+  bilingües; el resto del panel sigue en español hasta
+  el PR siguiente.
 - Ventana de vuelta atrás automática, de 1 a 60
   minutos —manda al armar la observación, sin reescribir
   ventanas abiertas—, y plazo de protección de
@@ -60,8 +69,8 @@ persistencia en memoria ni dentro del contenedor.
 
 Valores seguros de nacimiento: sin autoactualización
 por defecto, comprobación diaria a las 04:00, aviso de
-disponible apagado, ventana de 10 minutos y plazo de
-7 días.
+disponible apagado, idioma automático, ventana de 10
+minutos y plazo de 7 días.
 
 ## Guardado seguro
 

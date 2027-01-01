@@ -7,6 +7,7 @@ import { modeloDesdeUnidades, unidad } from '../../tests/fixtures'
 import { obtenerModelo } from '../api/modelo'
 import type { UnidadDePrueba } from '../../tests/fixtures'
 import Unidades from './unidades'
+import { ConIdioma } from '../../tests/idioma'
 
 // La capa de red se dobla entera: esta prueba solo ejercita el canal SSE.
 vi.mock('../api/modelo', () => ({
@@ -107,9 +108,11 @@ function montar() {
   return render(
     <QueryClientProvider client={cliente}>
       <AppDeAntd>
-        <MemoryRouter>
-          <Unidades />
-        </MemoryRouter>
+        <ConIdioma>
+          <MemoryRouter>
+            <Unidades />
+          </MemoryRouter>
+        </ConIdioma>
       </AppDeAntd>
     </QueryClientProvider>,
   )

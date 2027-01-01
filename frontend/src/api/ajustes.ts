@@ -10,3 +10,11 @@ export function obtenerAjustes(signal?: AbortSignal): Promise<Ajustes> {
 export function guardarAjustes(cuerpo: GuardarAjustes): Promise<Ajustes> {
   return peticion<Ajustes>('/settings', { method: 'PUT', cuerpo })
 }
+
+/** `PUT /api/v1/settings/language`: solo el idioma, al instante. */
+export function guardarIdioma(language: string): Promise<Ajustes> {
+  return peticion<Ajustes>('/settings/language', {
+    method: 'PUT',
+    cuerpo: { language },
+  })
+}

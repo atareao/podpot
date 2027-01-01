@@ -10,9 +10,13 @@ const UMBRAL_RAW = 500 * 1024
 // La terminal diferida: el módulo ESM publicado de xterm.js pesa unos
 // 345 kB sin minificar; el chunk minificado debe quedar bajo 400 KiB.
 const UMBRAL_TERMINAL_RAW = 400 * 1024
+// Cada idioma diferido —diccionario por zonas y locale de Ant Design—
+// debe quedar bajo 96 KiB raw: el peso se mide en el build de CI.
+const UMBRAL_LOCALE_RAW = 96 * 1024
 
 const esChunkDeAntd = (nombre: string): boolean => /^vendor-antd/.test(nombre)
 const esChunkDeTerminal = (nombre: string): boolean => /^vendor-terminal/.test(nombre)
+const esChunkDeLocale = (nombre: string): boolean => /^locale-(es|en)/.test(nombre)
 
 // `build()` puede devolver un watcher: solo los resultados con `output`
 // contienen ficheros. Tipado mínimo para no depender de `rollup` como
@@ -151,5 +155,58 @@ it('informa del nombre y tamaño si el chunk de terminal alcanza el umbral', () 
 
   expect(() => verificarPresupuesto([chunkEnElLimite], UMBRAL_TERMINAL_RAW)).toThrow(
     /vendor-terminal.*kB/,
+  )
+})
+
+it('cada idioma va diferido, con presupuesto y fuera de la primera carga', async () => {
+  const chunks = chunksDe(await construir())
+  const locales = chunks.filter((f) => esChunkDeLocale(nombreLogico(f.fileName)))
+
+  // Un chunk por idioma, ni uno solo con los dos diccionarios.
+  expect(locales.some((f) => nombreLogico(f.fileName).startsWith('locale-es'))).toBe(true)
+  expect(locales.some((f) => nombreLogico(f.fileName).startsWith('locale-en'))).toBe(true)
+  verificarPresupuesto(locales, UMBRAL_LOCALE_RAW)
+
+  const porNombre = new Map(chunks.map((f) => [f.fileName, f]))
+  const alcanzados = new Set<string>()
+  const cola = chunks.filter((f) => f.isEntry === true).map((f) => f.fileName)
+  while (cola.length > 0) {
+    const nombre = cola.pop() as string
+    if (alcanzados.has(nombre)) continue
+    alcanzados.add(nombre)
+    for (const importado of porNombre.get(nombre)?.imports ?? []) {
+      cola.push(importado)
+    }
+  }
+  for (const chunk of locales) {
+    expect(alcanzados.has(chunk.fileName), `${chunk.fileName} en la primera carga`).toBe(false)
+  }
+  const alcanzadosEnDiferido = new Set<string>()
+  const colaDiferida = chunks.flatMap((f) => f.dynamicImports ?? [])
+  while (colaDiferida.length > 0) {
+    const nombre = colaDiferida.pop() as string
+    if (alcanzadosEnDiferido.has(nombre)) continue
+    alcanzadosEnDiferido.add(nombre)
+    for (const importado of porNombre.get(nombre)?.imports ?? []) {
+      colaDiferida.push(importado)
+    }
+  }
+  for (const chunk of locales) {
+    expect(
+      alcanzadosEnDiferido.has(chunk.fileName),
+      `${chunk.fileName} cuelga de una importación dinámica`,
+    ).toBe(true)
+  }
+})
+
+it('informa del nombre y tamaño si un chunk de idioma alcanza el umbral', () => {
+  const chunkEnElLimite: ChunkSalida = {
+    type: 'chunk',
+    fileName: 'assets/locale-es-Grande.js',
+    code: 'x'.repeat(UMBRAL_LOCALE_RAW),
+  }
+
+  expect(() => verificarPresupuesto([chunkEnElLimite], UMBRAL_LOCALE_RAW)).toThrow(
+    /locale-es.*kB/,
   )
 })

@@ -16,8 +16,8 @@ use axum::extract::{Extension, State};
 use serde::Serialize;
 
 use crate::ajustes::{
-    Ajustes, AjustesError, Degradado, FotoAjustes, FrecuenciaComprobacion, Origen, PoliticaDefecto,
-    ResumenEstado, WebhookAjuste, hora_valida, url_webhook_valida,
+    Ajustes, AjustesError, Degradado, FotoAjustes, FrecuenciaComprobacion, IdiomaAjuste, Origen,
+    PoliticaDefecto, ResumenEstado, WebhookAjuste, hora_valida, url_webhook_valida,
 };
 use crate::api::registrar_accion;
 use crate::api::response::ApiResponse;
@@ -47,6 +47,8 @@ pub struct VistaAjustes {
     pub rollback_window_minutes: u32,
     /// Plazo de protección, en días.
     pub rollback_retention_days: u32,
+    /// Preferencia de idioma: `auto`, `es` o `en`.
+    pub language: String,
     /// Origen por clave.
     pub origins: BTreeMap<String, Origen>,
     /// Claves desconocidas conservadas.
@@ -84,6 +86,7 @@ fn vista(state: &AppState, foto: FotoAjustes) -> VistaAjustes {
         webhook_legacy_tapped,
         rollback_window_minutes: ajustes.rollback_window_minutes,
         rollback_retention_days: ajustes.rollback_retention_days,
+        language: ajustes.language.as_str().to_owned(),
         origins: foto.origenes,
         unknown_keys: foto.desconocidas,
         file_error: foto.error_archivo,
@@ -102,7 +105,7 @@ pub async fn obtener_ajustes(
     Ok(ApiResponse::new(vista(&state, state.ajustes.foto())))
 }
 
-const CAMPOS: [&str; 8] = [
+const CAMPOS: [&str; 9] = [
     "default_auto_update",
     "check_frequency",
     "check_time",
@@ -110,6 +113,7 @@ const CAMPOS: [&str; 8] = [
     "webhook_url",
     "rollback_window_minutes",
     "rollback_retention_days",
+    "language",
     "fingerprint",
 ];
 
@@ -221,6 +225,19 @@ fn candidato(bytes: &[u8]) -> Result<(Ajustes, Option<Huella>), AppError> {
             );
         }
     }
+    match objeto
+        .get("language")
+        .and_then(|v| v.as_str())
+        .and_then(IdiomaAjuste::parse)
+    {
+        Some(idioma) => ajustes.language = idioma,
+        None => {
+            errores.insert(
+                "language".to_owned(),
+                "se esperaba auto, es o en".to_owned(),
+            );
+        }
+    }
     let huella = match objeto.get("fingerprint") {
         None | Some(serde_json::Value::Null) => None,
         Some(valor) => match serde_json::from_value::<Huella>(valor.clone()) {
@@ -295,6 +312,86 @@ pub async fn guardar_ajustes(
     }
 }
 
+/// `PUT /api/v1/settings/language` — solo el idioma.
+///
+/// La cabecera y el campo de Ajustes guardan al instante
+/// sin arrastrar el conjunto entero: cambiar de idioma no
+/// es un destino de salida nuevo y no pide reautenticación.
+pub async fn guardar_idioma(
+    State(state): State<AppState>,
+    identidad: Option<Extension<SessionIdentity>>,
+    cuerpo: Bytes,
+) -> Result<ApiResponse<VistaAjustes>, AppError> {
+    let identidad = identidad.as_ref().map(|Extension(i)| i);
+    let idioma = idioma_de_cuerpo(&cuerpo);
+    let idioma = match idioma {
+        Ok(idioma) => idioma,
+        Err(error) => {
+            registrar_accion(identidad, "settings-language", "settings", "error");
+            return Err(error);
+        }
+    };
+    match state.ajustes.guardar_idioma(idioma) {
+        Ok(foto) => {
+            registrar_accion(identidad, "settings-language", "settings", "ok");
+            Ok(ApiResponse::new(vista(&state, foto)))
+        }
+        Err(AjustesError::Invalidos(errores)) => {
+            registrar_accion(identidad, "settings-language", "settings", "error");
+            Err(AppError::SettingsInvalid(errores))
+        }
+        Err(AjustesError::Conflicto) => {
+            registrar_accion(identidad, "settings-language", "settings", "error");
+            Err(AppError::SettingsConflict(
+                "el archivo de ajustes cambió en disco desde que se leyó: recarga antes de guardar"
+                    .to_owned(),
+            ))
+        }
+        Err(AjustesError::SoloLectura(degradado)) => {
+            registrar_accion(identidad, "settings-language", "settings", "blocked");
+            Err(AppError::SettingsReadOnly {
+                reason: degradado.reason,
+                missing_mount: degradado.missing_mount,
+            })
+        }
+        Err(AjustesError::Escritura(motivo)) => {
+            registrar_accion(identidad, "settings-language", "settings", "error");
+            Err(AppError::Internal(motivo))
+        }
+    }
+}
+
+fn idioma_de_cuerpo(bytes: &[u8]) -> Result<IdiomaAjuste, AppError> {
+    let valor: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| {
+        AppError::BadRequest("el cuerpo de idioma no es el objeto esperado".to_owned())
+    })?;
+    let Some(objeto) = valor.as_object() else {
+        return Err(AppError::BadRequest(
+            "el cuerpo de idioma no es el objeto esperado".to_owned(),
+        ));
+    };
+    let mut errores: BTreeMap<String, String> = BTreeMap::new();
+    for clave in objeto.keys() {
+        if clave != "language" {
+            errores.insert(clave.clone(), "clave no conocida".to_owned());
+        }
+    }
+    let idioma = objeto
+        .get("language")
+        .and_then(|v| v.as_str())
+        .and_then(IdiomaAjuste::parse);
+    if idioma.is_none() {
+        errores.insert(
+            "language".to_owned(),
+            "se esperaba auto, es o en".to_owned(),
+        );
+    }
+    match (idioma, errores.is_empty()) {
+        (Some(idioma), true) => Ok(idioma),
+        _ => Err(AppError::SettingsInvalid(errores)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use axum::http::{Method, StatusCode};
@@ -315,6 +412,7 @@ mod tests {
             "webhook_url": webhook_url,
             "rollback_window_minutes": 10,
             "rollback_retention_days": 7,
+            "language": "auto",
             "fingerprint": null
         })
     }
@@ -447,5 +545,43 @@ mod tests {
         assert_eq!(guardado["data"]["webhook_state"], "disabled");
         assert_eq!(guardado["data"]["webhook_legacy_tapped"], true);
         assert!(!entorno.state().webhook.activo());
+    }
+
+    #[tokio::test]
+    async fn idioma_se_guarda_solo_sin_reauth_ni_arrastrar_webhook() {
+        let entorno =
+            entorno_oidc_con_extra(std::sync::Arc::new(FakeSystemd::demo()), EMISOR_CAIDO, &[])
+                .await;
+        let vieja = cookie_de_sesion_con_auth_time_hace(16 * 60);
+        let (status, respuesta) = peticion_json_con_cookie(
+            &entorno.app(),
+            Method::PUT,
+            "/api/v1/settings/language",
+            &vieja,
+            json!({"language": "en"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{respuesta}");
+        assert_eq!(respuesta["data"]["language"], "en");
+        assert_eq!(respuesta["data"]["origins"]["language"], "file");
+        assert_eq!(respuesta["data"]["webhook_state"], "unset");
+
+        let (status, respuesta) = peticion_json_con_cookie(
+            &entorno.app(),
+            Method::PUT,
+            "/api/v1/settings/language",
+            &vieja,
+            json!({"language": "fr", "webhook_url": "https://example.test/x"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{respuesta}");
+        assert!(respuesta["error"]["details"]["fields"]["language"].is_string());
+        assert!(respuesta["error"]["details"]["fields"]["webhook_url"].is_string());
+        assert!(!entorno.state().webhook.activo());
+        assert!(
+            crate::acciones::ventana()
+                .iter()
+                .any(|a| a.action == "settings-language" && a.result == "ok")
+        );
     }
 }

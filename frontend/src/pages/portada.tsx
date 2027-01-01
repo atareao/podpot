@@ -1,4 +1,5 @@
 import { Alert, Button, Flex, Typography } from 'antd'
+import { useIdioma } from '../i18n/Idioma'
 
 /**
  * Portada pública: la primera pantalla que ve quien no tiene sesión.
@@ -14,6 +15,7 @@ export interface PortadaProps {
 }
 
 export default function Portada({ accesoDenegado = false }: PortadaProps) {
+  const { t } = useIdioma()
   // La vuelta del callback denegado llega con `?acceso=denegado`: el aviso se
   // enseña igual que cuando la consulta de sesión contesta `403`.
   const denegado =
@@ -34,17 +36,16 @@ export default function Portada({ accesoDenegado = false }: PortadaProps) {
         <Alert
           type="warning"
           showIcon
-          message="Esta identidad no tiene acceso a podpot"
-          description="Te has autenticado, pero tu usuario o tu grupo no está en la lista permitida. Si entras por grupo, concede el permiso de grupos al iniciar sesión; si no, pide acceso a quien administra podpot."
+          message={t('shell.coverDeniedTitle')}
+          description={t('shell.coverDeniedBody')}
           style={{ maxWidth: 480, textAlign: 'left' }}
         />
       )}
       <Typography.Paragraph style={{ maxWidth: 480, margin: 0 }}>
-        Gestiona tus quadlets de Podman: consulta el estado de tus contenedores y créalos desde el
-        panel. Entra con tu proveedor de identidad para continuar.
+        {t('shell.coverBody')}
       </Typography.Paragraph>
       <Button type="primary" size="large" href="/api/v1/auth/login">
-        Entrar
+        {t('shell.coverEnter')}
       </Button>
     </Flex>
   )

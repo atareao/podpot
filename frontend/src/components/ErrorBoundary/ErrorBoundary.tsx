@@ -3,6 +3,8 @@ import type { ErrorInfo, ReactNode } from 'react'
 
 export interface ErrorBoundaryProps {
   children: ReactNode
+  /** Textos en el idioma vigente, pasados desde el shell. */
+  textos?: { titulo: string; reintentar: string }
 }
 
 interface ErrorBoundaryState {
@@ -31,9 +33,9 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (this.state.error !== null) {
       return (
         <div role="alert" style={{ padding: 24 }}>
-          <p>No se pudo mostrar esta vista. Puede volver a intentarlo.</p>
+          <p>{this.props.textos?.titulo ?? 'No se pudo mostrar esta vista. Puede volver a intentarlo.'}</p>
           <button type="button" onClick={this.reintentar}>
-            Reintentar
+            {this.props.textos?.reintentar ?? 'Reintentar'}
           </button>
         </div>
       )

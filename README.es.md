@@ -238,14 +238,22 @@ el procedimiento manual de actualización y vuelta atrás
 está escrito, con el workflow de release auditado en
 seco y los cambios que pide listados para la interfaz
 web. Ver [`docs/publicacion.md`](docs/publicacion.md).
-Lo que podpot **todavía no es**, cada cosa con su fase:
-interfaz y guías bilingües (fase 6). Las fases 0
+Los cimientos de traducción están dentro: diccionarios
+por idioma y por zona con claves tipadas, preferencia de
+idioma en Ajustes y selector en la cabecera aplicados al
+instante sin reiniciar, y el shell, las zonas de la
+principal y la página de Ajustes entera en español e
+inglés. Lo que podpot **todavía no es**, cada cosa con
+su fase: el panel entero bilingüe —tarjetas, editor,
+limpieza, actualizaciones y terminal siguen en español
+hasta el PR siguiente— y las guías bilingües (fase 6).
+Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
 seguro y ciclo de vida por capas), 3 (acciones completas y
 logs de journald), 4 (consumo, terminal y limpieza
 protegida) y 5 (actualizaciones gobernadas y ajustes)
 están cerradas en `development`; la fase 6 está en curso
-con sus PR 1, 2 y 3 hechos; ver
+con sus PR 1, 2, 3 y 4 hechos; ver
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`

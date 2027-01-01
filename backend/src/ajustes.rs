@@ -28,7 +28,7 @@ use crate::editor::Huella;
 pub const SCHEMA_VERSION: i64 = 1;
 
 /// Las claves conocidas de Ajustes.
-const CLAVES: [&str; 9] = [
+const CLAVES: [&str; 10] = [
     "schema_version",
     "default_auto_update",
     "check_frequency",
@@ -38,6 +38,7 @@ const CLAVES: [&str; 9] = [
     "webhook_disabled",
     "rollback_window_minutes",
     "rollback_retention_days",
+    "language",
 ];
 
 /// Política por defecto para servicios nuevos.
@@ -114,6 +115,39 @@ impl FrecuenciaComprobacion {
     }
 }
 
+/// Preferencia de idioma del panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IdiomaAjuste {
+    /// Según el navegador, solo como nacimiento.
+    Auto,
+    /// Español expreso.
+    Es,
+    /// Inglés expreso.
+    En,
+}
+
+impl IdiomaAjuste {
+    /// El valor en el cable y en el archivo.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Es => "es",
+            Self::En => "en",
+        }
+    }
+
+    /// Parsea el valor del archivo o del cable.
+    pub fn parse(valor: &str) -> Option<Self> {
+        match valor {
+            "auto" => Some(Self::Auto),
+            "es" => Some(Self::Es),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+}
+
 /// Qué dice Ajustes del webhook.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebhookAjuste {
@@ -142,6 +176,8 @@ pub struct Ajustes {
     pub rollback_window_minutes: u32,
     /// Plazo de protección de la imagen anterior, en días.
     pub rollback_retention_days: u32,
+    /// Preferencia de idioma del panel.
+    pub language: IdiomaAjuste,
 }
 
 impl Default for Ajustes {
@@ -154,6 +190,7 @@ impl Default for Ajustes {
             webhook: WebhookAjuste::SinDecir,
             rollback_window_minutes: 10,
             rollback_retention_days: 7,
+            language: IdiomaAjuste::Auto,
         }
     }
 }
@@ -354,6 +391,18 @@ impl AjustesEnCasa {
             && self.semilla_webhook.is_none())
     }
 
+    /// Guarda solo el idioma sobre el conjunto vigente.
+    ///
+    /// La cabecera cambia de idioma sin arrastrar el
+    /// resto de Ajustes ni el webhook heredado: el
+    /// candidato es el conjunto actual con esa clave, y
+    /// pasa por la misma atomicidad, huella y degradado.
+    pub fn guardar_idioma(&self, idioma: IdiomaAjuste) -> Result<FotoAjustes, AjustesError> {
+        let mut candidato = self.actuales();
+        candidato.language = idioma;
+        self.guardar(candidato, None)
+    }
+
     /// Guarda el conjunto entero y lo aplica en caliente.
     pub fn guardar(
         &self,
@@ -409,6 +458,7 @@ fn origenes_por_defecto(semilla: Option<&str>) -> BTreeMap<String, Origen> {
         "webhook_update_available",
         "rollback_window_minutes",
         "rollback_retention_days",
+        "language",
     ] {
         origenes.insert(clave.to_owned(), Origen::Default);
     }
@@ -658,6 +708,19 @@ fn ajustes_desde_tabla(
         }
     }
 
+    if let Some(valor) = tabla.get("language") {
+        presentes.push("language".to_owned());
+        match valor.as_str().and_then(IdiomaAjuste::parse) {
+            Some(idioma) => ajustes.language = idioma,
+            None => {
+                errores.insert(
+                    "language".to_owned(),
+                    "se esperaba auto, es o en".to_owned(),
+                );
+            }
+        }
+    }
+
     if errores.is_empty() {
         Ok((ajustes, presentes))
     } else {
@@ -703,6 +766,10 @@ fn serializar_ajustes(ajustes: &Ajustes, desconocidas: &toml::Table) -> String {
     tabla.insert(
         "rollback_retention_days".to_owned(),
         toml::Value::Integer(i64::from(ajustes.rollback_retention_days)),
+    );
+    tabla.insert(
+        "language".to_owned(),
+        toml::Value::String(ajustes.language.as_str().to_owned()),
     );
     toml::to_string(&tabla).expect("la tabla de ajustes serializa")
 }
@@ -1291,6 +1358,32 @@ mod tests {
         let releido = AjustesEnCasa::cargar(Some(ruta), semilla, Vec::new());
         assert_eq!(releido.webhook_efectivo(), None);
         assert_eq!(releido.foto().origenes["webhook_url"], Origen::File);
+    }
+
+    #[test]
+    fn idioma_sobrevive_y_valor_invalido_manda_seguro() {
+        let dir = tempfile::tempdir().expect("temporal");
+        let ruta = ruta_en(&dir, "settings.toml");
+        let ajustes = AjustesEnCasa::cargar(Some(ruta.clone()), None, Vec::new());
+        assert_eq!(ajustes.foto().ajustes.language, IdiomaAjuste::Auto);
+        assert_eq!(ajustes.foto().origenes["language"], Origen::Default);
+
+        let foto = ajustes
+            .guardar_idioma(IdiomaAjuste::En)
+            .expect("guardar idioma");
+        assert_eq!(foto.origenes["language"], Origen::File);
+        let releido = AjustesEnCasa::cargar(Some(ruta.clone()), None, Vec::new());
+        assert_eq!(releido.foto().ajustes.language, IdiomaAjuste::En);
+        assert!(
+            fs::read_to_string(&ruta)
+                .expect("archivo")
+                .contains("language = \"en\"")
+        );
+
+        fs::write(&ruta, "schema_version = 1\nlanguage = \"fr\"\n").expect("inválido");
+        let releido = AjustesEnCasa::cargar(Some(ruta), None, Vec::new());
+        assert_eq!(releido.foto().ajustes, Ajustes::default());
+        assert!(releido.foto().error_archivo.is_some());
     }
 
     #[test]
