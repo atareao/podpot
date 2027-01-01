@@ -303,3 +303,10 @@ La comprobación manual y la en seco SHALL registrarse con actor, origen y resum
 #### Scenario: Comprobación terminada
 - **WHEN** una comprobación manual termina
 - **THEN** últimas acciones SHALL enseñar una entrada con su resumen
+
+### Requirement: Periódica y global registradas
+La comprobación periódica SHALL registrarse con actor `podpot`, origen y resumen por conteos incluidas las omitidas por temporizador, sin una línea por servicio. La actualización global SHALL registrarse por servicio con actor, servicio y resultado. Ningún registro SHALL llevar URL de webhook, credenciales ni contenido.
+
+#### Scenario: Periódica terminada
+- **WHEN** una comprobación periódica termina
+- **THEN** últimas acciones SHALL enseñar una entrada con actor `podpot` y su resumen

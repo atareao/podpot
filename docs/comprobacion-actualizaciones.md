@@ -1,8 +1,9 @@
 # Comprobación de actualizaciones sin descargar
 
-Estado: hecho en el PR 4 de la fase 5. Actualizar
-seleccionados o todo y la comprobación periódica son el
-PR 5; la vuelta atrás manual el PR 6 y la automática el
+Estado: hecho en el PR 4 de la fase 5, con actualizar
+desde la lista y la comprobación periódica en el PR 5
+—ver `docs/actualizacion-global-periodica.md`—; la
+vuelta atrás manual es el PR 6 y la automática el
 PR 7; el cierre el PR 8. La puerta de release sigue
 abierta sin excepción: nada de esto autoriza fusionar a
 `main` ni publicar release hasta probar el ejemplo en
@@ -16,8 +17,10 @@ descargar: el botón *Comprobar actualizaciones* lista
 cada servicio como *actualización disponible*, *al día*
 o *no comprobable* con motivo y salida. Comprobar no
 descarga capas, no ejecuta unidades `.image`, no
-construye `.build` y no reinicia nada. La lista nace sin
-botón de actualizar: eso es el PR 5. No pide
+construye `.build` y no reinicia nada. Desde la lista se
+actualiza lo seleccionado o todo lo disponible con plan
+exacto, y la periódica repite la comprobación según
+Ajustes. No pide
 reautenticación, porque no toca nada.
 
 ## Cómo se comprueba cada vía

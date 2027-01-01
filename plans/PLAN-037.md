@@ -71,11 +71,25 @@ armada y aprobación expresa—.
    sin reautenticación con lista agrupada, marca que
    caduca, estado anotado y en seco sobre políticas
    efectivas; guía
-   `docs/comprobacion-actualizaciones.md`. Pendiente
+   `docs/comprobacion-actualizaciones.md`. Fusionado en
+   el #114.
+5. **Actualizar seleccionados o todo y comprobación
+   periódica.** Hecho en local en
+   `feature/update-global-periodic`: motor de Update
+   generalizado a selección de varias tarjetas con plan
+   exacto, fuentes deduplicadas, propia solo expresa,
+   parada sin levantar y resumen por servicio; imagen
+   anterior y candidata anotadas antes de descargar y
+   protegidas en limpieza adelantando esa pieza del
+   PR 6; planificador que duerme según Ajustes con
+   recuperación sin ráfaga, coordinación con el
+   temporizador nativo la misma noche, webhook de
+   disponible una vez por digest y página con selección,
+   todo, resumen y estado de la periódica; guía
+   `docs/actualizacion-global-periodica.md`. Pendiente
    de subida, CI y fusión por orden expresa.
-5. Actualizar seleccionados o todo y comprobación
-   periódica. Pendiente.
-6. Vuelta atrás manual y protección en limpieza.
+6. Vuelta atrás manual; la protección en limpieza se
+   adelantó al PR 5.
    Pendiente.
 7. Vuelta atrás automática y vigilancia acotada.
    Pendiente.

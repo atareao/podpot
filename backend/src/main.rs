@@ -22,7 +22,7 @@ use podpot::systemd::dbus::DbusSystemdClient;
 use podpot::systemd::fake::FakeSystemd;
 use podpot::systemd::{SystemdClient, SystemdError, UnitWatcher};
 use podpot::trabajos::RegistroTrabajos;
-use podpot::{fanout, server};
+use podpot::{fanout, periodica, server};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -146,6 +146,10 @@ async fn main() -> ExitCode {
     //    para que ningún cambio entre el arranque y la primera petición se pierda.
     let fanout = fanout::arrancar(estado.clone(), vigilante.as_ref());
 
+    // La comprobación periódica duerme hasta su hora y
+    // despierta con Ajustes; se apaga con el mismo canal.
+    let periodica = periodica::arrancar(estado.clone());
+
     // 9. El cierre: la señal de terminación apaga el canal y con él los flujos SSE
     //     y el fan-out, **antes** de que el apagado ordenado espere a las conexiones
     //     en curso —si no, un stream perpetuo lo colgaría—.
@@ -160,6 +164,7 @@ async fn main() -> ExitCode {
     // El fan-out mira el mismo canal de cierre, así que termina solo; se espera
     // para no dejar una tarea a la espalda.
     let _ = fanout.await;
+    let _ = periodica.await;
 
     match resultado {
         Ok(()) => {

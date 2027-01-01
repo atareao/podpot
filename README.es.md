@@ -184,14 +184,20 @@ usuario montado, comparación local para `local`,
 `.image` y `.build` sin ejecutar nada—, marca en
 tarjeta y servicio que caduca sola, última
 comprobación anotada en el estado persistente y en
-seco del temporizador sobre políticas efectivas, sin
-reautenticación y sin botón de actualizar desde la
-lista todavía. Ver
-[`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md).
+seco del temporizador sobre políticas efectivas y sin
+reautenticación. Actualizar seleccionados o todo lo
+disponible desde esa lista también está, con plan exacto
+confirmado, la propia solo expresa, lo parado sin
+levantarse y la imagen anterior anotada y protegida en
+limpieza; la comprobación periódica se repite según
+Ajustes, se coordina con el temporizador nativo y puede
+avisar una vez por digest nuevo. Ver
+[`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md)
+y
+[`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md).
 
 Lo que podpot **todavía no es**, cada cosa con su fase:
-actualizar desde la lista, la comprobación periódica
-y la vuelta atrás (resto de la fase 5),
+la vuelta atrás (resto de la fase 5),
 y el despliegue especificado completo con el HOME
 entero montado e interfaz bilingüe (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
@@ -209,8 +215,8 @@ contra Podman real, limpieza sin tocar lo referenciado en
 casa, ajustes persistidos con los montajes del ejemplo y
 política cambiada contra Podman real con la etiqueta
 efectiva comprobada tras recrear, temporizador contra
-systemd real y comprobación contra registros reales
-incluidos—, la ligereza
+systemd real, comprobación contra registros reales y
+actualización global contra Podman real incluidos—, la ligereza
 medirse allí en reposo y mirando y
 la release aprobarse expresamente.
 

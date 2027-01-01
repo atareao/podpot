@@ -86,6 +86,10 @@ Volume=%h/.config/systemd/user/podman-auto-update.timer.d:%h/.config/systemd/use
 # usuario se lee con keep-id; el del sistema puede pedir grupo.
 # Volume=/run/log/journal:/run/log/journal:ro
 # Volume=/var/log/journal:/var/log/journal:ro
+# Zona horaria del sistema para la comprobación periódica, en solo
+# lectura. Sin este montaje la hora diaria puede caer en UTC y la
+# página lo dice enseñando la zona aplicada.
+# Volume=/etc/localtime:/etc/localtime:ro
 
 # Secretos de Podman montados como archivos. Créalos antes de arrancar,
 # sin escribirlos aquí ni en el historial del shell:

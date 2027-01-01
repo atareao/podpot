@@ -166,6 +166,14 @@ export default function Limpieza() {
           showIcon
           message="La limpieza está bloqueada por foto incompleta"
           description={plan.blockers.map((b) => b.message).join(' ')}
+        />
+      )}
+      {(plan?.image_blockers?.length ?? 0) > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message="Imágenes no ofrecidas"
+          description={plan?.image_blockers?.map((b) => b.message).join(' ')}
           style={{ marginBottom: 16 }}
         />
       )}

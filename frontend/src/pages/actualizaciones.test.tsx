@@ -15,6 +15,8 @@ import {
 import {
   comprobarActualizaciones,
   comprobacionEnSeco,
+  ejecutarUpdateGlobal,
+  planUpdateGlobal,
   vistaComprobacion,
 } from '../api/comprobacion'
 import type { VistaTemporizador } from '../types/temporizador'
@@ -25,6 +27,8 @@ vi.mock('../api/comprobacion', () => ({
   vistaComprobacion: vi.fn(),
   comprobarActualizaciones: vi.fn(),
   comprobacionEnSeco: vi.fn(),
+  planUpdateGlobal: vi.fn(),
+  ejecutarUpdateGlobal: vi.fn(),
 }))
 
 vi.mock('../api/temporizador', () => ({
@@ -98,7 +102,29 @@ function comprobacion(): VistaComprobacion {
       up_to_date: 1,
       not_checkable: 1,
       annotated: true,
+      skipped: 1,
+      skipped_services: ['cron.container'],
     },
+    periodic: {
+      frequency: 'daily',
+      time: '04:00',
+      next_check_at_ms: 1800000000000,
+      timezone: 'Europe/Madrid',
+      skipped_services: ['cron.container'],
+    },
+    previous_images: [
+      {
+        service_id: 'web.container',
+        service_name: 'web',
+        card_id: 'label:web',
+        card_name: 'web',
+        unit: 'web.service',
+        previous_image_id: 'sha256:vieja',
+        candidate_image_id: 'sha256:nueva',
+        updated_at_ms: 1800000000000,
+        origin: 'selected',
+      },
+    ],
     services: [
       {
         service_id: 'web.container',
@@ -112,6 +138,7 @@ function comprobacion(): VistaComprobacion {
         code: 'new_digest',
         message: 'hay digest nuevo en el registro sobre la imagen local',
         checked_at_ms: 1800000000000,
+        previous_image_saved: true,
       },
       {
         service_id: 'db.container',
@@ -181,6 +208,66 @@ beforeEach(() => {
     output_truncated: false,
     created_at_ms: 1800000000000,
   }
+  vi.mocked(planUpdateGlobal).mockResolvedValue({
+    mode: 'selected',
+    target_type: 'auto-update',
+    target_id: 'selected',
+    target_name: 'seleccionados',
+    executable: true,
+    requires_reauth: false,
+    services: [
+      {
+        service_id: 'web.container',
+        card_id: 'label:web',
+        card_name: 'web',
+        unit: 'web.service',
+        source_kind: 'registry',
+        source_id: 'registry:nginx',
+        running: true,
+        state: 'running',
+        protected: false,
+        previous_image_saved: true,
+      },
+    ],
+    sources: [
+      {
+        id: 'registry:nginx',
+        kind: 'registry',
+        image: 'nginx',
+        shared: true,
+        shared_with: ['otra.container'],
+        affected_cards: [
+          { id: 'label:web', name: 'web' },
+          { id: 'label:otra', name: 'otra' },
+        ],
+        affected_services: ['web.container', 'otra.container'],
+      },
+    ],
+    excluded: [
+      {
+        service_id: 'podpot.container',
+        card_id: 'label:podpot',
+        card_name: 'podpot',
+        code: 'self_not_dragged',
+        message: 'la propia no entra arrastrada por un todo',
+      },
+    ],
+    blockers: [],
+    warnings: [],
+  })
+  vi.mocked(ejecutarUpdateGlobal).mockResolvedValue({
+    id: 'job-3',
+    kind: 'update',
+    actor: 'sin-sesion',
+    target_type: 'auto-update',
+    target_id: 'selected',
+    card_ids: ['label:web'],
+    state: 'queued',
+    elements: [],
+    output: [],
+    output_truncated: false,
+    created_at_ms: 1800000000000,
+  })
   vi.mocked(comprobarActualizaciones).mockResolvedValue(trabajoComprobacion)
   vi.mocked(comprobacionEnSeco).mockResolvedValue(trabajoComprobacion)
   vi.mocked(activarTemporizador).mockResolvedValue(vista())
@@ -256,7 +343,24 @@ describe('página de actualizaciones', () => {
       within(zona).getByText(/Salida: monta el archivo en el Quadlet/),
     ).toBeInTheDocument()
     expect(
-      within(zona).queryByRole('button', { name: /Actualizar/ }),
+      within(zona).getByRole('button', { name: 'Actualizar seleccionados' }),
+    ).toBeDisabled()
+    expect(
+      within(zona).getByRole('button', {
+        name: 'Actualizar todo lo disponible',
+      }),
+    ).toBeEnabled()
+    expect(
+      within(zona).getByText(/Comprobación periódica: daily a las 04:00/),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getByText(/Omitidas por temporizador nativo: cron.container/),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getAllByText(/imagen anterior guardada/).length,
+    ).toBeGreaterThan(0)
+    expect(
+      within(zona).queryByRole('button', { name: /vuelta atrás/i }),
     ).not.toBeInTheDocument()
     await usuario.click(
       within(zona).getByRole('button', { name: 'Comprobar actualizaciones' }),
@@ -372,5 +476,35 @@ describe('página de actualizaciones', () => {
     expect(
       within(horario).getByRole('button', { name: 'Cambiar la hora' }),
     ).toBeDisabled()
+  })
+
+  it('selecciona entre tarjetas, confirma plan exacto y ejecuta', async () => {
+    const usuario = userEvent.setup()
+    montar()
+    const zona = await screen.findByRole('region', { name: 'Comprobación' })
+    const casilla = await within(zona).findByLabelText(
+      'Seleccionar web.container',
+    )
+    await usuario.click(casilla)
+    await usuario.click(
+      within(zona).getByRole('button', { name: 'Actualizar seleccionados' }),
+    )
+    expect(planUpdateGlobal).toHaveBeenCalledWith('selected', ['web.container'])
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText(/Plan exacto: 1 servicios y 1 fuentes/),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByText(/compartida por web, otra/),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByText(/la propia no entra arrastrada/),
+    ).toBeInTheDocument()
+    await usuario.click(
+      within(dialogo).getByRole('button', {
+        name: 'Confirmar actualización',
+      }),
+    )
+    expect(ejecutarUpdateGlobal).toHaveBeenCalled()
   })
 })

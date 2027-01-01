@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Alert, Button, Input, Modal, Space, Tag, Typography } from 'antd'
+import { Alert, Button, Checkbox, Input, Modal, Space, Tag, Typography } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   activarTemporizador,
@@ -13,6 +13,8 @@ import {
 import {
   comprobarActualizaciones,
   comprobacionEnSeco,
+  ejecutarUpdateGlobal,
+  planUpdateGlobal,
   vistaComprobacion,
 } from '../api/comprobacion'
 import { mensajeDeError } from '../api/errores'
@@ -25,6 +27,7 @@ import type {
   ResultadoDeComprobacion,
   VistaComprobacion,
 } from '../types/comprobacion'
+import type { PlanDeUpdate } from '../types/modelo'
 
 type Confirmacion = 'activar' | 'parar' | 'inmediata' | 'hora' | 'quitar-hora' | null
 
@@ -54,9 +57,10 @@ function podaEnLlano(vista: VistaTemporizador): string {
  * Página de actualizaciones: gobierna el temporizador
  * nativo de Podman sin reinventarlo. Estado, calendario,
  * políticas activas sin temporizador, activar o parar,
- * hora propia con drop-in e inmediata como trabajo, y
- * la comprobación sin descargar con su lista y la en
- * seco del temporizador sobre políticas efectivas.
+ * hora propia con drop-in e inmediata como trabajo, la
+ * comprobación sin descargar con selección y todo lo
+ * disponible de plan exacto, la periódica según Ajustes
+ * y la en seco sobre políticas efectivas.
  */
 const GRUPOS: { status: string; titulo: string }[] = [
   { status: 'available', titulo: 'Actualización disponible' },
@@ -64,7 +68,15 @@ const GRUPOS: { status: string; titulo: string }[] = [
   { status: 'not_checkable', titulo: 'No comprobable' },
 ]
 
-function ListaDeComprobacion({ vista }: { vista: VistaComprobacion }) {
+function ListaDeComprobacion({
+  vista,
+  seleccionados,
+  alCambiar,
+}: {
+  vista: VistaComprobacion
+  seleccionados: string[]
+  alCambiar: (id: string, marcado: boolean) => void
+}) {
   if (vista.services.length === 0) {
     return (
       <Typography.Paragraph>
@@ -86,8 +98,21 @@ function ListaDeComprobacion({ vista }: { vista: VistaComprobacion }) {
             <ul>
               {servicios.map((servicio: ResultadoDeComprobacion) => (
                 <li key={servicio.service_id}>
+                  {servicio.status !== 'up_to_date' && (
+                    <Checkbox
+                      aria-label={`Seleccionar ${servicio.service_id}`}
+                      checked={seleccionados.includes(servicio.service_id)}
+                      onChange={(evento) =>
+                        alCambiar(servicio.service_id, evento.target.checked)
+                      }
+                      style={{ marginRight: 8 }}
+                    />
+                  )}
                   {servicio.card_name} / {servicio.service_name}{' '}
                   <Tag>{servicio.service_id}</Tag>
+                  {servicio.previous_image_saved === true && (
+                    <Tag color="blue">imagen anterior guardada</Tag>
+                  )}
                   {servicio.declared_image !== undefined
                     ? ` ${servicio.declared_image}`
                     : ''}
@@ -109,6 +134,15 @@ export default function Actualizaciones() {
   const queryClient = useQueryClient()
   const [parametros] = useSearchParams()
   const [confirmando, setConfirmando] = useState<Confirmacion>(null)
+  const [seleccionGuardada, setSeleccionGuardada] = useState<{
+    identidad: string
+    ids: string[]
+  }>({ identidad: '', ids: [] })
+  const [planGlobal, setPlanGlobal] = useState<{
+    mode: 'selected' | 'all_available'
+    requested: string[]
+    plan: PlanDeUpdate
+  } | null>(null)
   const [trabajoId, setTrabajoId] = useState<string | null>(null)
   const [horaGuardada, setHoraGuardada] = useState<{ identidad: string; valor: string } | null>(
     null,
@@ -131,6 +165,29 @@ export default function Actualizaciones() {
     refetchOnWindowFocus: false,
   })
   const comprobacion: VistaComprobacion | undefined = consultaComprobacion.data
+  // Selección derivada en el render sobre la identidad de
+  // la lista enseñada; sin limpiar en efecto.
+  const identidadLista =
+    comprobacion === undefined
+      ? ''
+      : comprobacion.services.map((servicio) => servicio.service_id).join(',')
+  const seleccionados =
+    seleccionGuardada.identidad === identidadLista
+      ? seleccionGuardada.ids.filter((id) =>
+          comprobacion?.services.some(
+            (servicio) => servicio.service_id === id && servicio.status !== 'up_to_date',
+          ),
+        )
+      : []
+  const disponibles =
+    comprobacion?.services.filter((servicio) => servicio.status === 'available') ?? []
+  const alCambiarSeleccion = (id: string, marcado: boolean) =>
+    setSeleccionGuardada({
+      identidad: identidadLista,
+      ids: marcado
+        ? [...seleccionados, id]
+        : seleccionados.filter((otro) => otro !== id),
+    })
 
   // La hora del campo se deriva de la vista: lo tecleado
   // solo cuenta sobre la huella que se enseñó, sin
@@ -165,6 +222,22 @@ export default function Actualizaciones() {
     mutationFn: comprobarActualizaciones,
     onSuccess: alLanzarComprobacion,
   })
+  const pedirPlanGlobal = useMutation({
+    mutationFn: (entrada: { mode: 'selected' | 'all_available'; services: string[] }) =>
+      planUpdateGlobal(entrada.mode, entrada.services),
+    onSuccess: (plan, entrada) =>
+      setPlanGlobal({ mode: entrada.mode, requested: entrada.services, plan }),
+  })
+  const ejecutarGlobal = useMutation({
+    mutationFn: () => {
+      if (planGlobal === null) throw new Error('sin plan confirmado')
+      return ejecutarUpdateGlobal(planGlobal.mode, planGlobal.requested, planGlobal.plan)
+    },
+    onSuccess: (creado) => {
+      setTrabajoId(creado.id)
+      setPlanGlobal(null)
+    },
+  })
   const enSeco = useMutation({
     mutationFn: comprobacionEnSeco,
     onSuccess: alLanzarComprobacion,
@@ -191,6 +264,8 @@ export default function Actualizaciones() {
     parar.error ??
     inmediata.error ??
     comprobar.error ??
+    pedirPlanGlobal.error ??
+    ejecutarGlobal.error ??
     enSeco.error ??
     consultaComprobacion.error ??
     guardarHora.error ??
@@ -202,6 +277,8 @@ export default function Actualizaciones() {
     parar.isPending ||
     inmediata.isPending ||
     comprobar.isPending ||
+    pedirPlanGlobal.isPending ||
+    ejecutarGlobal.isPending ||
     enSeco.isPending ||
     guardarHora.isPending ||
     retirarHora.isPending
@@ -474,9 +551,10 @@ export default function Actualizaciones() {
             <Typography.Paragraph type="secondary">
               Pregunta a cada registro por el digest de su etiqueta y compara
               en local lo demás: no descarga capas, no ejecuta unidades
-              .image ni construye .build, y no reinicia nada. Actualizar
-              desde esta lista todavía no existe: de momento la lista dice
-              qué hay y la marca vive en cada tarjeta.
+              .image ni construye .build, y no reinicia nada. Desde esta
+              lista se actualiza lo seleccionado o todo lo disponible, con
+              plan exacto confirmado; la propia solo entra si se selecciona
+              expresamente y lo parado se queda parado.
             </Typography.Paragraph>
             <Space wrap style={{ marginBottom: 16 }}>
               <Button
@@ -491,17 +569,39 @@ export default function Actualizaciones() {
               >
                 Refrescar la lista
               </Button>
+              <Button
+                disabled={ocupado || seleccionados.length === 0}
+                onClick={() =>
+                  pedirPlanGlobal.mutate({ mode: 'selected', services: seleccionados })
+                }
+              >
+                Actualizar seleccionados
+              </Button>
+              <Button
+                disabled={ocupado || disponibles.length === 0}
+                onClick={() =>
+                  pedirPlanGlobal.mutate({ mode: 'all_available', services: [] })
+                }
+              >
+                Actualizar todo lo disponible
+              </Button>
             </Space>
             {comprobacion?.last_check !== undefined && (
               <Typography.Paragraph>
                 Última comprobación{' '}
                 {comprobacion.last_check.origin === 'dry_run'
                   ? 'en seco'
-                  : 'manual'}{' '}
+                  : comprobacion.last_check.origin === 'periodic'
+                    ? 'periódica'
+                    : 'manual'}{' '}
                 el {fecha(comprobacion.last_check.checked_at_ms)}:{' '}
                 {comprobacion.last_check.available} disponibles,{' '}
                 {comprobacion.last_check.up_to_date} al día,{' '}
-                {comprobacion.last_check.not_checkable} no comprobables.
+                {comprobacion.last_check.not_checkable} no comprobables
+                {(comprobacion.last_check.skipped ?? 0) > 0
+                  ? `, ${comprobacion.last_check.skipped} omitidas por temporizador nativo`
+                  : ''}
+                .
               </Typography.Paragraph>
             )}
             {comprobacion?.last_check !== undefined &&
@@ -518,8 +618,39 @@ export default function Actualizaciones() {
                   style={{ marginBottom: 16 }}
                 />
               )}
+            {comprobacion?.periodic !== undefined && (
+              <Typography.Paragraph>
+                Comprobación periódica: {comprobacion.periodic.frequency} a las{' '}
+                {comprobacion.periodic.time} ({comprobacion.periodic.timezone});
+                próxima{' '}
+                {comprobacion.periodic.next_check_at_ms === undefined
+                  ? 'sin programar'
+                  : fecha(comprobacion.periodic.next_check_at_ms)}
+                .
+                {comprobacion.periodic.skipped_services.length > 0
+                  ? ` Omitidas por temporizador nativo: ${comprobacion.periodic.skipped_services.join(', ')}.`
+                  : ''}
+              </Typography.Paragraph>
+            )}
+            {(comprobacion?.previous_images?.length ?? 0) > 0 && (
+              <ul aria-label="Imágenes anteriores guardadas">
+                {comprobacion?.previous_images?.map((anterior) => (
+                  <li key={anterior.service_id}>
+                    {anterior.service_id}: imagen anterior guardada{' '}
+                    <Tag>{anterior.previous_image_id ?? anterior.previous_image_digest}</Tag>
+                    {anterior.candidate_image_id !== undefined && (
+                      <span> candidata {anterior.candidate_image_id}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
             {comprobacion !== undefined && (
-              <ListaDeComprobacion vista={comprobacion} />
+              <ListaDeComprobacion
+                vista={comprobacion}
+                seleccionados={seleccionados}
+                alCambiar={alCambiarSeleccion}
+              />
             )}
           </section>
 
@@ -532,12 +663,13 @@ export default function Actualizaciones() {
           </section>
 
           {trabajo !== undefined && (
-            <section aria-label="Resultado de la inmediata" style={{ marginBottom: 24 }}>
-              <Typography.Title level={2}>Actualización inmediata</Typography.Title>
+            <section aria-label="Resultado del trabajo" style={{ marginBottom: 24 }}>
+              <Typography.Title level={2}>Resumen del trabajo</Typography.Title>
               <ul>
                 {trabajo.elements.map((elemento) => (
                   <li key={elemento.id}>
-                    {elemento.unit}: {elemento.status}
+                    {elemento.id}: {elemento.status}
+                    {elemento.code !== undefined ? ` (${elemento.code})` : ''}
                     {elemento.message !== undefined ? ` — ${elemento.message}` : ''}
                   </li>
                 ))}
@@ -546,6 +678,78 @@ export default function Actualizaciones() {
           )}
         </>
       )}
+      <Modal
+        title={
+          planGlobal?.mode === 'all_available'
+            ? 'Actualizar todo lo disponible'
+            : 'Actualizar seleccionados'
+        }
+        open={planGlobal !== null}
+        onCancel={() => setPlanGlobal(null)}
+        onOk={() => ejecutarGlobal.mutate()}
+        okText="Confirmar actualización"
+        cancelText="Cancelar"
+        confirmLoading={ejecutarGlobal.isPending}
+        okButtonProps={{ disabled: planGlobal?.plan.executable !== true }}
+      >
+        {planGlobal !== null && (
+          <>
+            <Typography.Paragraph>
+              Plan exacto: {planGlobal.plan.services.length} servicios y{' '}
+              {planGlobal.plan.sources.length} fuentes; antes de descargar se
+              anota la imagen anterior de cada servicio y queda protegida en
+              limpieza.
+            </Typography.Paragraph>
+            <ul>
+              {planGlobal.plan.services.map((servicio) => (
+                <li key={servicio.service_id}>
+                  {servicio.card_name ?? ''} / {servicio.service_id}:{' '}
+                  {servicio.source_kind}
+                  {servicio.running ? ' en marcha' : ' parado, se queda parado'}
+                  {servicio.blocker !== undefined
+                    ? ` — bloqueado: ${servicio.blocker.message}`
+                    : ''}
+                  {servicio.previous_image_saved === true
+                    ? ' — imagen anterior guardada'
+                    : ''}
+                </li>
+              ))}
+            </ul>
+            {planGlobal.plan.sources.length > 0 && (
+              <ul aria-label="Fuentes del plan">
+                {planGlobal.plan.sources.map((fuente) => (
+                  <li key={fuente.id}>
+                    {fuente.id}: {fuente.kind}
+                    {fuente.affected_cards.length > 1
+                      ? ` — compartida por ${fuente.affected_cards.map((tarjeta) => tarjeta.name).join(', ')}`
+                      : ''}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(planGlobal.plan.excluded?.length ?? 0) > 0 && (
+              <ul aria-label="Excluidos del plan">
+                {planGlobal.plan.excluded?.map((excluido) => (
+                  <li key={excluido.service_id}>
+                    {excluido.service_id}: {excluido.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {planGlobal.plan.warnings.map((aviso) => (
+              <Alert key={aviso} type="warning" showIcon message={aviso} />
+            ))}
+            {planGlobal.plan.blockers.map((bloqueo) => (
+              <Alert
+                key={bloqueo.code}
+                type="error"
+                showIcon
+                message={bloqueo.message}
+              />
+            ))}
+          </>
+        )}
+      </Modal>
       <Modal
         title={confirmando === null ? '' : tituloConfirmacion[confirmando]}
         open={confirmando !== null}

@@ -54,6 +54,9 @@ const ACCIONES: Record<string, string> = {
   'timer-run': 'Actualización inmediata',
   'update-check': 'Comprobar actualizaciones',
   'update-check-dry-run': 'Comprobación en seco',
+  'update-check-periodic': 'Comprobación periódica',
+  'update-global-plan': 'Plan de actualización global',
+  'update-global': 'Actualización global',
 }
 
 /** El resultado en lenguaje llano; lo desconocido, crudo. */

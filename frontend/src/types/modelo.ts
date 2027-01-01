@@ -406,6 +406,10 @@ export interface PlanDeBuild {
 /** Un servicio dentro del plan de Update, con su vía y bloqueo. */
 export interface ServicioDelPlanDeUpdate {
   service_id: string
+  card_id?: string
+  card_name?: string
+  protected?: boolean
+  previous_image_saved?: boolean
   unit: string
   /** Imagen declarada en `Image=`, si la hay. */
   image?: string
@@ -444,7 +448,17 @@ export interface FuenteDelPlanDeUpdate {
  * si la propia en marcha pide reautenticación. Ejecutar
  * devuelve las listas y el servidor bloquea si cambiaron.
  */
+export interface ExcluidoDelPlanDeUpdate {
+  service_id: string
+  card_id: string
+  card_name: string
+  code: string
+  message: string
+}
+
 export interface PlanDeUpdate {
+  mode?: string
+  excluded?: ExcluidoDelPlanDeUpdate[]
   target_type: string
   target_id: string
   target_name: string

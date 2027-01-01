@@ -1268,15 +1268,22 @@ La creación SHALL aplicar el defecto de Ajustes a la plantilla de servicio y de
 - **THEN** la página SHALL decir que el defecto se aplica a los servicios nuevos y ofrecer aplicarlo a los existentes
 
 ### Requirement: Página de actualizaciones con temporizador
-La página diferida de actualizaciones, enlazada desde la principal, SHALL enseñar estado y calendario del temporizador, próxima y último disparo, políticas activas sin temporizador avisadas, degradados con remedio, hora propia y confirmaciones que dicen qué se programa, qué se para y la poda leída o desconocida. La comprobación en seco SHALL decirse pendiente sin botón muerto y el resultado de la inmediata SHALL seguirse como trabajo.
+La página diferida de actualizaciones, enlazada desde la principal, SHALL enseñar estado y calendario del temporizador, próxima y último disparo, políticas activas sin temporizador avisadas, degradados con remedio, hora propia y confirmaciones que dicen qué se programa, qué se para y la poda leída o desconocida. La comprobación en seco SHALL ofrecerse sobre políticas efectivas y el resultado de la inmediata SHALL seguirse como trabajo.
 
 #### Scenario: Políticas activas sin temporizador
 - **WHEN** hay política activa y el temporizador está parado
 - **THEN** la página SHALL listar los servicios afectados y ofrecer activarlo
 
 ### Requirement: Lista de comprobación con motivos
-La página de actualizaciones SHALL ofrecer comprobar y en seco, enseñar la última comprobación con resumen y listar disponible, al día y no comprobable con motivo y salida por servicio. NO SHALL ofrecer actualizar desde la lista en este paso. La marca de disponible SHALL verse en tarjeta y servicio.
+La página de actualizaciones SHALL ofrecer comprobar y en seco, enseñar la última comprobación con resumen y listar disponible, al día y no comprobable con motivo y salida por servicio. Desde la lista SHALL poderse seleccionar y actualizar con plan exacto, sin botón de vuelta atrás en este paso. La marca de disponible SHALL verse en tarjeta y servicio.
 
 #### Scenario: No comprobable con salida
 - **WHEN** un servicio no se puede comprobar por credencial no alcanzable
 - **THEN** la lista SHALL decir el motivo y la salida junto a su nombre
+
+### Requirement: Selección, todo lo disponible y estado de la periódica
+La página de actualizaciones SHALL ofrecer seleccionar servicios de la lista, actualizar seleccionados y actualizar todo lo disponible, con confirmación que enseña la lista exacta, fuentes compartidas, excluidos con motivo y aviso de corte si la propia entra expresa. SHALL enseñar el resumen final por servicio y el estado de la periódica: frecuencia y hora de Ajustes, última comprobación con origen, próxima calculada y omitidas por temporizador. NO SHALL ofrecer botón de vuelta atrás en este paso.
+
+#### Scenario: Confirmar todo lo disponible
+- **WHEN** se pide actualizar todo lo disponible
+- **THEN** la confirmación SHALL listar los servicios y excluidos exactos antes de ejecutar

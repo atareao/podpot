@@ -39,6 +39,7 @@ pub mod error;
 pub mod fanout;
 pub mod limpieza;
 pub mod modelo;
+pub mod periodica;
 pub mod podman;
 pub mod quadlet;
 pub mod registros;

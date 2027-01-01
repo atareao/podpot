@@ -69,9 +69,9 @@ function erroresPorClave(error: unknown): Record<string, string> {
  * Arranque y cerradura no se tocan desde aquí: puerto,
  * hosts y OIDC siguen en el Quadlet. La política por
  * defecto manda ya al crear servicios y se puede aplicar
- * a los existentes con plan exacto; la comprobación se
- * guarda ya y empieza a mandar cuando llegue su pieza de
- * la fase 5; el webhook manda desde este guardado.
+ * a los existentes con plan exacto; la frecuencia y hora
+ * de comprobación y el aviso de disponible mandan desde
+ * este guardado; el webhook también.
  */
 export default function Ajustes() {
   const { notification } = App.useApp()
@@ -304,8 +304,8 @@ export default function Ajustes() {
                   }
                 />
                 <Typography.Text type="secondary">
-                  Se guarda ya; la comprobación empieza a mandar cuando llegue su pieza
-                  de la fase 5.
+                  Manda al guardar, sin reiniciar: la próxima comprobación se
+                  recalcula y la página de actualizaciones enseña cuándo cae.
                 </Typography.Text>
                 {errorDe('check_frequency')}
               </div>
@@ -343,7 +343,7 @@ export default function Ajustes() {
                 </Checkbox>{' '}
                 {origen('webhook_update_available')}
                 <Typography.Text type="secondary" style={{ display: 'block' }}>
-                  Apagado por defecto; manda cuando la comprobación exista.
+                  Apagado por defecto; avisa una vez por digest nuevo, sin repetir en cada comprobación.
                 </Typography.Text>
                 {errorDe('webhook_update_available')}
               </div>

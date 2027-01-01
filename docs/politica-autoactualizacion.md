@@ -3,9 +3,9 @@
 Estado: hecho en el PR 2 de la fase 5, con el
 temporizador nativo gobernado y la página de
 actualizaciones hechos en el PR 3 y la comprobación
-manual sin descargar en el PR 4. Actualizar
-seleccionados o todo y la comprobación periódica el
-PR 5; la vuelta atrás manual el PR 6 y la automática el
+manual sin descargar en el PR 4 y actualizar desde la
+lista con comprobación periódica en el PR 5. La vuelta
+atrás manual es el PR 6 y la automática el
 PR 7; el cierre el PR 8. La puerta de release sigue
 abierta sin excepción: nada de esto autoriza fusionar a
 `main` ni publicar release hasta probar el ejemplo en
