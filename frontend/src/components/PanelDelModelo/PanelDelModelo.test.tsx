@@ -426,9 +426,21 @@ describe('panel del modelo', () => {
     await usuario.click(
       within(ficha).getByRole('button', { name: 'Volver atrás web.container' }),
     )
-    const dialogo = await screen.findByRole('dialog', {
-      name: 'Vuelta atrás de web',
-    })
+    // El título del Modal de Ant Design no es el nombre accesible
+    // del diálogo —patrón de la casa: diálogo sin nombre y título
+    // por texto— y la ficha sigue abierta debajo, así que el
+    // diálogo se elige por el título exacto que contiene.
+    await screen.findByText('Vuelta atrás de web')
+    const dialogo = screen
+      .getAllByRole('dialog')
+      .find(
+        (candidato) =>
+          within(candidato).queryByText('Vuelta atrás de web') !== null,
+      )
+    if (dialogo === undefined) {
+      throw new Error('el diálogo de vuelta atrás no contiene su título')
+    }
+    expect(dialogo).not.toBe(ficha)
     await within(dialogo).findByText(/Referencia que se reetiqueta: nginx/)
     expect(
       within(dialogo).getByText(/se reinicia con la imagen anterior/),
