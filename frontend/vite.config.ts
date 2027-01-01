@@ -27,8 +27,8 @@ const REACT_PACKAGES = [
 // Diccionarios por idioma en chunk diferido propio, con el locale de
 // Ant Design del mismo idioma: la primera carga no paga el idioma que
 // no se enseña, y cambiar de idioma baja solo su chunk.
-const RE_LOCALE_ES = /(?:src\/i18n\/es\/|antd\/(?:es\/)?locale\/es_ES\.js$)/
-const RE_LOCALE_EN = /(?:src\/i18n\/en\/|antd\/(?:es\/)?locale\/en_US\.js$)/
+const RE_LOCALE_ES = /src\/i18n\/es\//
+const RE_LOCALE_EN = /src\/i18n\/en\//
 
 const vendorChunk = (id: string): string | undefined => {
   if (RE_LOCALE_ES.test(id)) return 'locale-es'
