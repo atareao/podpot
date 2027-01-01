@@ -31,6 +31,7 @@ pub mod acciones;
 pub mod ajustes;
 pub mod api;
 pub mod auth;
+pub mod comprobacion;
 pub mod config;
 pub mod consumo;
 pub mod editor;

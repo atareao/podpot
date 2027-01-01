@@ -15,6 +15,8 @@ use http_body_util::BodyExt;
 use tokio::sync::{broadcast, watch};
 use tower::ServiceExt;
 
+use crate::comprobacion::ComprobadorRegistro;
+use crate::comprobacion::fake::FakeComprobador;
 use crate::config::Config;
 use crate::editor::generador::ValidadorQuadlet;
 use crate::editor::generador::fake::FakeGenerador;
@@ -192,6 +194,18 @@ pub async fn entorno_con_modelo(
         Arc::new(FakeGenerador::valida()),
     )
     .await
+}
+
+/// Un entorno con el comprobador de registro inyectado:
+/// ninguna prueba de comprobación sale a la red.
+pub async fn entorno_con_comprobacion(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<dyn FuenteInventario>,
+    comprobador: Arc<FakeComprobador>,
+) -> Entorno {
+    let mut entorno = entorno_con_modelo(systemd, inventario).await;
+    entorno.state.comprobador = comprobador as Arc<dyn ComprobadorRegistro>;
+    entorno
 }
 
 /// Un entorno para el borrado por capas: systemd, inventario y

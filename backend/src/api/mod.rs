@@ -13,6 +13,7 @@ pub mod ajustes;
 pub mod auth;
 pub mod borrado;
 pub mod build;
+pub mod comprobacion;
 pub mod consumo;
 pub mod down;
 pub mod editor;
@@ -121,6 +122,10 @@ pub fn router(state: AppState) -> Router {
             "/auto-update/timer",
             get(temporizador::obtener_temporizador),
         )
+        .route(
+            "/auto-update/check",
+            get(comprobacion::obtener_comprobacion),
+        )
         .route("/jobs/{id}", get(jobs::obtener))
         .route("/quadlets/{name}", get(quadlets::leer))
         .route("/editor/generator", get(editor::estado_generador))
@@ -199,6 +204,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/auto-update/timer/run",
             post(temporizador::lanzar_inmediata),
+        )
+        .route("/auto-update/check", post(comprobacion::comprobar_manual))
+        .route(
+            "/auto-update/timer/dry-run",
+            post(comprobacion::comprobacion_en_seco),
         )
         .route(
             "/auto-update/timer/schedule",

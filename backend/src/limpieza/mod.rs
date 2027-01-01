@@ -750,6 +750,7 @@ mod tests {
             image: imagen.map(str::to_owned),
             auto_update: None,
             auto_update_policy: Default::default(),
+            update_available: false,
             log_driver: None,
             file: archivo(id, "container"),
             systemd: systemd("web.service"),

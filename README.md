@@ -175,10 +175,23 @@ the policy on itself from the panel. See
 [`docs/politica-autoactualizacion.md`](docs/politica-autoactualizacion.md)
 and
 [`docs/temporizador-autoactualizacion.md`](docs/temporizador-autoactualizacion.md)
+(Spanish). Checking without downloading is in too: it
+lists available, up to date and not checkable with
+reason and remedy —registry through the direct v2 API
+with token flow and credentials only from a reachable
+declared `AuthFile=` or the mounted user auth file,
+local comparison for `local`, `.image` and `.build`
+executing nothing—, a mark on card and service that
+expires on its own, the last check recorded in the
+persistent state and the timer dry run over effective
+policies, with no reauthentication and no update
+button on the list yet. See
+[`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md)
 (Spanish).
 
 What podpot is **not** yet, each with its phase:
-update checking and rollback (rest of phase 5),
+updating from the list, periodic checking and
+rollback (rest of phase 5),
 and the full specified deployment with the whole HOME
 mounted plus bilingual interface (phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe
@@ -196,7 +209,9 @@ mounted journal read for real, usage and terminal against
 real Podman, cleanup without touching anything referenced
 at home, settings persisted with the example mounts and
 policy changed against real Podman with the effective
-label checked after recreating included—, lightness
+label checked after recreating, timer against real
+systemd and checking against real registries
+included—, lightness
 measured there at rest and while
 watching, and a release approved expressly.
 

@@ -381,6 +381,9 @@ pub struct Servicio {
     pub auto_update: Option<String>,
     /// Política declarada, efectiva y pendiente.
     pub auto_update_policy: PoliticaServicio,
+    /// Marca de actualización disponible de la última
+    /// comprobación anotada, si sigue vigente.
+    pub update_available: bool,
     /// `LogDriver=` declarado, en crudo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_driver: Option<String>,
@@ -468,6 +471,8 @@ pub struct Tarjeta {
     pub shared_resource_ids: Vec<String>,
     /// Resumen de política, mezclada dicha mezclada.
     pub auto_update_policy: PoliticaTarjeta,
+    /// Servicios con actualización disponible vigente.
+    pub update_available_services: Vec<String>,
     /// Cambio guardado aún no aplicado en la tarjeta.
     pub pending_change: CambioPendiente,
     /// Discrepancias de sus servicios, agregadas.
@@ -2627,6 +2632,7 @@ fn construir_servicio(
         image: preparado.datos.imagen.clone(),
         auto_update: preparado.datos.auto_update.clone(),
         auto_update_policy: politica,
+        update_available: false,
         log_driver: preparado.datos.log_driver.clone(),
         file: capa_archivo(&preparado),
         systemd,
@@ -3047,6 +3053,7 @@ fn construir_tarjetas(servicios: &[Servicio], recursos: &[Recurso]) -> Vec<Tarje
                 resource_ids,
                 shared_resource_ids,
                 auto_update_policy: politica_tarjeta,
+                update_available_services: Vec::new(),
                 pending_change: pendiente,
                 discrepancies: discrepancias,
             }

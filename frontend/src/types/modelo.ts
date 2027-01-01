@@ -130,6 +130,8 @@ export interface ServicioDelModelo {
   image?: string
   auto_update?: string
   auto_update_policy: PoliticaDeServicio
+  /** Marca de la última comprobación anotada, si sigue vigente. */
+  update_available: boolean
   log_driver?: string
   file: CapaArchivo
   systemd: CapaSystemd
@@ -178,6 +180,8 @@ export interface TarjetaDelModelo {
   resource_ids: string[]
   shared_resource_ids: string[]
   auto_update_policy: PoliticaDeTarjeta
+  /** Servicios con actualización disponible vigente. */
+  update_available_services: string[]
   pending_change: CambioPendiente
   discrepancies: Discrepancia[]
 }

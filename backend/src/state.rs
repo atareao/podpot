@@ -16,6 +16,7 @@ use tokio::sync::{broadcast, watch};
 use crate::ajustes::{AjustesEnCasa, EstadoActualizaciones};
 use crate::api::terminal::RegistroSesionesTerminal;
 use crate::auth::AuthState;
+use crate::comprobacion::{ClienteRegistro, ComprobadorRegistro};
 use crate::config::Config;
 use crate::consumo::{ColectorConsumo, ObjetivosDelModelo};
 use crate::editor::generador::ValidadorQuadlet;
@@ -135,6 +136,12 @@ pub struct AppState {
     /// Reconstruible en caliente desde Ajustes: sin URL
     /// efectiva no hay avisador y el fan-out ni compara.
     pub webhook: Arc<WebhookVivo>,
+    /// El comprobador de registro sin descargar.
+    ///
+    /// Puerto separado: en producción el cliente v2
+    /// directo y en pruebas el doble, para que ninguna
+    /// prueba salga a la red.
+    pub comprobador: Arc<dyn ComprobadorRegistro>,
 }
 
 impl AppState {
@@ -215,6 +222,7 @@ impl AppState {
             ajustes,
             estado_actualizaciones,
             webhook,
+            comprobador: Arc::new(ClienteRegistro::new()),
         }
     }
 

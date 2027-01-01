@@ -2,8 +2,8 @@
 
 Estado: hecho en el PR 2 de la fase 5, con el
 temporizador nativo gobernado y la página de
-actualizaciones hechos en el PR 3. La comprobación
-manual es el PR 4; actualizar
+actualizaciones hechos en el PR 3 y la comprobación
+manual sin descargar en el PR 4. Actualizar
 seleccionados o todo y la comprobación periódica el
 PR 5; la vuelta atrás manual el PR 6 y la automática el
 PR 7; el cierre el PR 8. La puerta de release sigue

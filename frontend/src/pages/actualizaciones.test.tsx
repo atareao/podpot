@@ -12,8 +12,20 @@ import {
   quitarHora,
   vistaTemporizador,
 } from '../api/temporizador'
+import {
+  comprobarActualizaciones,
+  comprobacionEnSeco,
+  vistaComprobacion,
+} from '../api/comprobacion'
 import type { VistaTemporizador } from '../types/temporizador'
+import type { VistaComprobacion } from '../types/comprobacion'
 import Actualizaciones from './actualizaciones'
+
+vi.mock('../api/comprobacion', () => ({
+  vistaComprobacion: vi.fn(),
+  comprobarActualizaciones: vi.fn(),
+  comprobacionEnSeco: vi.fn(),
+}))
 
 vi.mock('../api/temporizador', () => ({
   vistaTemporizador: vi.fn(),
@@ -73,7 +85,61 @@ function vista(): VistaTemporizador {
     warning:
       'el temporizador de autoactualización está parado: la política no se aplicará sola; actívalo en Actualizaciones',
     dry_run:
-      'la comprobación en seco llega con el motor de comprobación del siguiente paso; de momento no hay botón que fingir',
+      'la comprobación en seco mira solo los servicios con política efectiva registry o local, sin descargar nada; lo declarado pendiente de aplicar no entra, porque el temporizador aplica la etiqueta del contenedor',
+  }
+}
+
+function comprobacion(): VistaComprobacion {
+  return {
+    last_check: {
+      checked_at_ms: 1800000000000,
+      origin: 'manual',
+      available: 1,
+      up_to_date: 1,
+      not_checkable: 1,
+      annotated: true,
+    },
+    services: [
+      {
+        service_id: 'web.container',
+        service_name: 'web',
+        card_id: 'label:web',
+        card_name: 'web',
+        unit: 'web.service',
+        declared_image: 'docker.io/library/nginx:latest',
+        source_kind: 'registry',
+        status: 'available',
+        code: 'new_digest',
+        message: 'hay digest nuevo en el registro sobre la imagen local',
+        checked_at_ms: 1800000000000,
+      },
+      {
+        service_id: 'db.container',
+        service_name: 'db',
+        card_id: 'label:web',
+        card_name: 'web',
+        unit: 'db.service',
+        declared_image: 'docker.io/library/postgres:latest',
+        source_kind: 'registry',
+        status: 'up_to_date',
+        message: 'el digest del registro casa con la imagen en uso',
+        checked_at_ms: 1800000000000,
+      },
+      {
+        service_id: 'privado.container',
+        service_name: 'privado',
+        card_id: 'label:privado',
+        card_name: 'privado',
+        unit: 'privado.service',
+        declared_image: 'registro.example.test/app:latest',
+        source_kind: 'registry',
+        status: 'not_checkable',
+        code: 'auth_file_unreachable',
+        message: 'el AuthFile= declarado no es alcanzable desde podpot',
+        remedy: 'monta el archivo en el Quadlet de podpot o declara un .image',
+        checked_at_ms: 1800000000000,
+      },
+    ],
   }
 }
 
@@ -101,6 +167,22 @@ beforeEach(() => {
   vi.resetAllMocks()
   EventSourceFalso.reset()
   vi.mocked(vistaTemporizador).mockResolvedValue(vista())
+  vi.mocked(vistaComprobacion).mockResolvedValue(comprobacion())
+  const trabajoComprobacion = {
+    id: 'job-2',
+    kind: 'update-check',
+    actor: 'sin-sesion',
+    target_type: 'auto-update',
+    target_id: 'check',
+    card_ids: ['label:web'],
+    state: 'queued' as const,
+    elements: [],
+    output: [],
+    output_truncated: false,
+    created_at_ms: 1800000000000,
+  }
+  vi.mocked(comprobarActualizaciones).mockResolvedValue(trabajoComprobacion)
+  vi.mocked(comprobacionEnSeco).mockResolvedValue(trabajoComprobacion)
   vi.mocked(activarTemporizador).mockResolvedValue(vista())
   vi.mocked(pararTemporizador).mockResolvedValue(vista())
   vi.mocked(cambiarHora).mockResolvedValue(vista())
@@ -127,7 +209,7 @@ beforeEach(() => {
 })
 
 describe('página de actualizaciones', () => {
-  it('enseña estado, aviso real, políticas y en seco sin botón muerto', async () => {
+  it('enseña estado, aviso real, políticas y en seco con botón', async () => {
     montar()
     expect(
       await screen.findByText('Política activa sin temporizador'),
@@ -145,11 +227,46 @@ describe('página de actualizaciones', () => {
     expect(within(politicas).getByText(/web \/ web: registry/)).toBeInTheDocument()
     const seco = screen.getByRole('region', { name: 'Comprobación en seco' })
     expect(
-      within(seco).getByText(/la comprobación en seco llega con el motor/),
+      within(seco).getByText(/política efectiva registry o local/),
     ).toBeInTheDocument()
     expect(
-      within(seco).queryByRole('button'),
+      within(seco).getByRole('button', { name: 'Comprobación en seco' }),
+    ).toBeInTheDocument()
+  })
+
+  it('la lista agrupa disponible, al día y no comprobable con salida', async () => {
+    const usuario = userEvent.setup()
+    montar()
+    const zona = await screen.findByRole('region', { name: 'Comprobación' })
+    expect(
+      await within(zona).findByRole('heading', {
+        name: 'Actualización disponible (1)',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getByRole('heading', { name: 'Al día (1)' }),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getByRole('heading', { name: 'No comprobable (1)' }),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getByText(/hay digest nuevo en el registro/),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getByText(/Salida: monta el archivo en el Quadlet/),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).queryByRole('button', { name: /Actualizar/ }),
     ).not.toBeInTheDocument()
+    await usuario.click(
+      within(zona).getByRole('button', { name: 'Comprobar actualizaciones' }),
+    )
+    expect(comprobarActualizaciones).toHaveBeenCalledTimes(1)
+    const seco = screen.getByRole('region', { name: 'Comprobación en seco' })
+    await usuario.click(
+      within(seco).getByRole('button', { name: 'Comprobación en seco' }),
+    )
+    expect(comprobacionEnSeco).toHaveBeenCalledTimes(1)
   })
 
   it('activar pide confirmación que dice qué se programa', async () => {

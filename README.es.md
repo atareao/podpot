@@ -176,9 +176,22 @@ no se activa la política a sí mismo desde el panel. Ver
 [`docs/politica-autoactualizacion.md`](docs/politica-autoactualizacion.md)
 y
 [`docs/temporizador-autoactualizacion.md`](docs/temporizador-autoactualizacion.md).
+La comprobación sin descargar ya está también: lista
+disponible, al día y no comprobable con motivo y salida
+—registro por la API v2 directa con token y credencial
+solo del `AuthFile=` alcanzable o del archivo del
+usuario montado, comparación local para `local`,
+`.image` y `.build` sin ejecutar nada—, marca en
+tarjeta y servicio que caduca sola, última
+comprobación anotada en el estado persistente y en
+seco del temporizador sobre políticas efectivas, sin
+reautenticación y sin botón de actualizar desde la
+lista todavía. Ver
+[`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md).
 
 Lo que podpot **todavía no es**, cada cosa con su fase:
-la comprobación y la vuelta atrás (resto de la fase 5),
+actualizar desde la lista, la comprobación periódica
+y la vuelta atrás (resto de la fase 5),
 y el despliegue especificado completo con el HOME
 entero montado e interfaz bilingüe (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
@@ -195,7 +208,9 @@ journal montado y leído de verdad, consumo y terminal
 contra Podman real, limpieza sin tocar lo referenciado en
 casa, ajustes persistidos con los montajes del ejemplo y
 política cambiada contra Podman real con la etiqueta
-efectiva comprobada tras recrear incluidos—, la ligereza
+efectiva comprobada tras recrear, temporizador contra
+systemd real y comprobación contra registros reales
+incluidos—, la ligereza
 medirse allí en reposo y mirando y
 la release aprobarse expresamente.
 

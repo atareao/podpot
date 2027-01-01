@@ -555,3 +555,10 @@ Una política declarada activa SHALL avisar según el estado real del temporizad
 #### Scenario: Política activa con temporizador activo
 - **WHEN** un servicio declara política activa y el temporizador corre
 - **THEN** NO SHALL llevar aviso de temporizador
+
+### Requirement: Marca de actualización disponible que caduca
+Servicio y tarjeta SHALL enseñar marca de actualización disponible solo con resultado anotado vigente: misma imagen declarada y ni imagen del contenedor ni resuelta cambiadas desde la comprobación. Comprobar al día, actualizar o cambiar la imagen declarada SHALL hacer caducar la marca sin enseñar disponible viejo.
+
+#### Scenario: Actualizado tras la marca
+- **WHEN** la imagen del contenedor cambia después de comprobar disponible
+- **THEN** la marca SHALL desaparecer hasta la siguiente comprobación

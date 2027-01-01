@@ -278,6 +278,33 @@ describe('panel del modelo', () => {
     ).toBeInTheDocument()
   })
 
+  it('la marca de disponible vive en tarjeta y servicio', () => {
+    const web = servicioDelModelo({
+      id: 'web.container',
+      card_id: 'label:atareao',
+      card_name: 'atareao',
+      update_available: true,
+    })
+    const db = servicioDelModelo({
+      id: 'db.container',
+      card_id: 'label:atareao',
+      card_name: 'atareao',
+      update_available: true,
+    })
+    montar(modeloDelPanel({ services: [web, db] }))
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    const webFila = within(atareao).getByRole('listitem', {
+      name: 'Servicio web.container',
+    })
+    expect(
+      within(webFila).getByText('Actualización disponible'),
+    ).toBeInTheDocument()
+    expect(
+      within(atareao).getByText('Actualización disponible (2 servicios)'),
+    ).toBeInTheDocument()
+  })
+
   it('el botón de logs de la tarjeta abre su visor', async () => {
     const usuario = userEvent.setup()
     const { onVerRegistrosTarjeta } = montar()
