@@ -6,8 +6,9 @@
 //! mismo socket que ya usan los registros. El inventario es de solo
 //! lectura, el borrado de objeto real vive en un puerto separado
 //! —[`BorradorPodman`]— y la descarga de imágenes de registro en
-//! otro —[`DescargadorPodman`]—, para no convertir la foto en un
-//! cliente que todo lo puede. El consumo vive en otro puerto
+//! otro —[`DescargadorPodman`]— y reetiquetar una imagen en
+//! otro —[`ReetiquetadorPodman`]—, para no convertir la foto en
+//! un cliente que todo lo puede. El consumo vive en otro puerto
 //! —[`MedidorPodman`]— y la terminal en otro
 //! —[`TerminalPodman`]—: cada capacidad que muta o entra en un
 //! contenedor tiene su puerta, y la foto no gana poderes por
@@ -241,6 +242,20 @@ pub trait DescargadorPodman: Send + Sync + fmt::Debug {
         imagen: &str,
         salida: tokio::sync::mpsc::Sender<String>,
     ) -> Result<(), PodmanError>;
+}
+
+/// El puerto de reetiquetado de imágenes, separado del
+/// inventario, del borrador y del descargador.
+///
+/// Solo sabe poner una referencia declarada sobre una imagen
+/// que el modelo y el estado ya resolvieron por identificador:
+/// es el mecanismo de la vuelta atrás manual y del descarte, sin
+/// editar el Quadlet. No descarga, no borra y no acepta destinos
+/// que vengan del cliente sin resolver.
+#[async_trait]
+pub trait ReetiquetadorPodman: Send + Sync + fmt::Debug {
+    /// Reetiqueta la imagen `imagen_id` como `referencia`.
+    async fn reetiquetar(&self, imagen_id: &str, referencia: &str) -> Result<(), PodmanError>;
 }
 
 /// Una muestra cruda de consumo de un contenedor.

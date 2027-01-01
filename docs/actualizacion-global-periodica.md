@@ -1,7 +1,9 @@
 # Actualización global y comprobación periódica
 
-Estado: hecho en el PR 5 de la fase 5. La vuelta atrás
-manual es el PR 6 y la automática el PR 7; el cierre el
+Estado: hecho en el PR 5 de la fase 5, con la vuelta
+atrás manual en el PR 6 —ver
+`docs/vuelta-atras-manual.md`— y la automática en el
+PR 7; el cierre el
 PR 8. La puerta de release sigue abierta sin excepción:
 nada de esto autoriza fusionar a `main` ni publicar
 release hasta probar el ejemplo en la máquina de
@@ -52,11 +54,11 @@ y en la ficha de un `.image`. La página lo enseña como
 
 La protección en limpieza se adelantó a este PR: la
 imagen anterior y la candidata anotadas no se ofrecen
-en limpieza. Si el estado de actualizaciones es
-ilegible, limpieza no ofrece imágenes ni caché y lo
-dice, dejando el resto de categorías. Todavía no hay
-botón de vuelta atrás: eso es el PR 6 y no se vende por
-adelantado.
+en limpieza mientras el plazo o el bloqueo de revertida
+vigan. Si el estado de actualizaciones es ilegible,
+limpieza no ofrece imágenes ni caché y lo dice, dejando
+el resto de categorías. El botón de vuelta atrás vive
+en la ficha del servicio desde el PR 6.
 
 Sin estado escribible no hay descarga: el plan bloquea
 dicho con el montaje que falta, porque descargar sin

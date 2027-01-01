@@ -26,6 +26,10 @@ import {
   planDownTarjeta,
   planUpdate,
 } from '../../api/modelo'
+import {
+  ejecutarVueltaAtras,
+  planVueltaAtras,
+} from '../../api/comprobacion'
 import { PanelDelModelo } from './PanelDelModelo'
 
 // Las copias previas de la ficha hablan con la API del editor.
@@ -53,6 +57,13 @@ vi.mock('../../api/editor', () => ({
 vi.mock('../../api/politica', () => ({
   planPolitica: vi.fn(),
   ejecutarPolitica: vi.fn(),
+}))
+
+vi.mock('../../api/comprobacion', () => ({
+  planVueltaAtras: vi.fn(),
+  ejecutarVueltaAtras: vi.fn(),
+  planDescarteVueltaAtras: vi.fn(),
+  ejecutarDescarteVueltaAtras: vi.fn(),
 }))
 
 vi.mock('../../api/modelo', () => ({
@@ -303,6 +314,141 @@ describe('panel del modelo', () => {
     expect(
       within(atareao).getByText('Actualización disponible (2 servicios)'),
     ).toBeInTheDocument()
+  })
+
+  it('la marca revertida vive en tarjeta y servicio y la ficha ofrece descarte', async () => {
+    const usuario = userEvent.setup()
+    const web = servicioDelModelo({
+      id: 'web.container',
+      card_id: 'label:atareao',
+      card_name: 'atareao',
+      update_reverted: true,
+      rollback: {
+        status: 'reverted',
+        message:
+          'actualización revertida: la candidata queda bloqueada hasta que caduque el plazo o se descarte la vuelta atrás',
+        candidate_digest: 'sha256:digest-nueva',
+      },
+      auto_update_policy: {
+        declared: 'registry',
+        effective: 'registry',
+        pending: false,
+        warnings: [],
+      },
+    })
+    montar(modeloDelPanel({ services: [web] }))
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    const webFila = within(atareao).getByRole('listitem', {
+      name: 'Servicio web.container',
+    })
+    expect(within(webFila).getByText('Actualización revertida')).toBeInTheDocument()
+    expect(within(atareao).getAllByText('Actualización revertida')).toHaveLength(2)
+
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Ficha del servicio web.container' }),
+    )
+    const ficha = await screen.findByRole('dialog')
+    await within(ficha).findByText('Ficha de web.container')
+    expect(
+      within(ficha).getByText(/la candidata queda bloqueada/),
+    ).toBeInTheDocument()
+    expect(
+      within(ficha).getByText(/no obedece el bloqueo de podpot/),
+    ).toBeInTheDocument()
+    expect(
+      within(ficha).getByRole('button', { name: 'Volver atrás web.container' }),
+    ).toBeDisabled()
+    expect(
+      within(ficha).getByRole('button', {
+        name: 'Descartar la vuelta atrás de web.container',
+      }),
+    ).toBeEnabled()
+  })
+
+  it('el diálogo de vuelta atrás enseña el plan exacto y ejecuta la lista', async () => {
+    const usuario = userEvent.setup()
+    const web = servicioDelModelo({
+      id: 'web.container',
+      card_id: 'label:atareao',
+      card_name: 'atareao',
+      rollback: {
+        status: 'available',
+        message: 'la imagen anterior sigue en disco y protegida en limpieza',
+        candidate_digest: 'sha256:digest-nueva',
+      },
+    })
+    vi.mocked(planVueltaAtras).mockResolvedValue({
+      target_type: 'entity',
+      target_id: 'web.container',
+      target_name: 'web',
+      mode: 'rollback',
+      reference: 'nginx',
+      previous_image_id: 'sha256:vieja',
+      candidate_digest: 'sha256:digest-nueva',
+      services: [
+        {
+          service_id: 'web.container',
+          service_name: 'web',
+          card_id: 'label:atareao',
+          card_name: 'atareao',
+          unit: 'web.service',
+          running: true,
+          protected: false,
+          state: 'running',
+        },
+      ],
+      warnings: [],
+      blockers: [],
+      executable: true,
+      requires_reauth: true,
+    })
+    vi.mocked(ejecutarVueltaAtras).mockResolvedValue({
+      id: 'job-1',
+      kind: 'rollback',
+      actor: 'sin-sesion',
+      target_type: 'entity',
+      target_id: 'web.container',
+      card_ids: ['label:atareao'],
+      state: 'queued',
+      elements: [],
+      output: [],
+      output_truncated: false,
+      created_at_ms: 1,
+    })
+    montar(modeloDelPanel({ services: [web] }))
+
+    await usuario.click(
+      screen.getByRole('button', { name: 'Ficha del servicio web.container' }),
+    )
+    const ficha = await screen.findByRole('dialog')
+    await within(ficha).findByText('Ficha de web.container')
+    await usuario.click(
+      within(ficha).getByRole('button', { name: 'Volver atrás web.container' }),
+    )
+    // El título del Modal de Ant Design no es el nombre accesible
+    // del diálogo —patrón de la casa: diálogo sin nombre y título
+    // por texto— y la ficha sigue abierta debajo, así que el
+    // diálogo se elige por el título exacto que contiene.
+    await screen.findByText('Vuelta atrás de web')
+    const dialogo = screen
+      .getAllByRole('dialog')
+      .find(
+        (candidato) =>
+          within(candidato).queryByText('Vuelta atrás de web') !== null,
+      )
+    if (dialogo === undefined) {
+      throw new Error('el diálogo de vuelta atrás no contiene su título')
+    }
+    expect(dialogo).not.toBe(ficha)
+    await within(dialogo).findByText(/Referencia que se reetiqueta: nginx/)
+    expect(
+      within(dialogo).getByText(/se reinicia con la imagen anterior/),
+    ).toBeInTheDocument()
+    await usuario.click(
+      within(dialogo).getByRole('button', { name: 'Sí, volver atrás' }),
+    )
+    expect(ejecutarVueltaAtras).toHaveBeenCalledTimes(1)
   })
 
   it('el botón de logs de la tarjeta abre su visor', async () => {

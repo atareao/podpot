@@ -26,7 +26,7 @@ use serde::Deserialize;
 use crate::api::response::ApiResponse;
 use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
-use crate::comprobacion::anotaciones;
+use crate::comprobacion::{ahora_ms, anotaciones, proteccion_vigente};
 use crate::error::AppError;
 use crate::limpieza::{
     CATEGORIAS, ElementoLimpieza, PlanLimpieza, ProteccionActualizaciones,
@@ -81,7 +81,15 @@ async fn plan_reconstruido(state: &AppState) -> (PlanLimpieza, Vec<String>) {
         ilegible: state.estado_actualizaciones.ilegible(),
         ..ProteccionActualizaciones::default()
     };
-    for anotacion in anotaciones(&state.estado_actualizaciones).values() {
+    // Solo protege la anotación vigente: descartada o
+    // caducada, anterior y candidata vuelven a ser
+    // huérfanas ofrecibles si nada más las protege.
+    let plazo = state.ajustes.actuales().rollback_retention_days;
+    let ahora = ahora_ms();
+    for anotacion in anotaciones(&state.estado_actualizaciones)
+        .values()
+        .filter(|anotacion| proteccion_vigente(anotacion, plazo, ahora))
+    {
         if let Some(id) = &anotacion.previous_image_id {
             proteccion.ids.insert(id.clone());
         }

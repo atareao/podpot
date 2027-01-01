@@ -57,6 +57,10 @@ const ACCIONES: Record<string, string> = {
   'update-check-periodic': 'Comprobación periódica',
   'update-global-plan': 'Plan de actualización global',
   'update-global': 'Actualización global',
+  'rollback-plan': 'Plan de vuelta atrás',
+  rollback: 'Vuelta atrás',
+  'rollback-discard-plan': 'Plan de descartar la vuelta atrás',
+  'rollback-discard': 'Descartar la vuelta atrás',
 }
 
 /** El resultado en lenguaje llano; lo desconocido, crudo. */

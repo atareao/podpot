@@ -356,6 +356,51 @@ pub fn normalizar_politica_efectiva(valor: Option<&str>) -> String {
     }
 }
 
+/// Estado de vuelta atrás de un servicio, derivado del
+/// estado persistente y del inventario: la ficha ofrece el
+/// botón o dice por qué no, sin fingir una anterior que ya
+/// no está.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EstadoVueltaAtras {
+    /// `none`, `available`, `reverted`, `previous_missing`,
+    /// `expired` o `state_unreadable`.
+    pub status: String,
+    /// Motivo en llano cuando no se ofrece, o aviso si se ofrece.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Identificador de la imagen anterior anotada.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous_image_id: Option<String>,
+    /// Identificador de la candidata anotada.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate_image_id: Option<String>,
+    /// Digest de la candidata bloqueada, si se conoce.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate_digest: Option<String>,
+    /// Bloqueo de reintento vigente hasta, si está revertido.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked_until_ms: Option<i64>,
+    /// Protección en limpieza hasta, si hay anotación vigente.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protection_until_ms: Option<i64>,
+}
+
+impl Default for EstadoVueltaAtras {
+    fn default() -> Self {
+        Self {
+            status: "none".to_owned(),
+            message: Some(
+                "no hay imagen anterior anotada de una actualización por podpot".to_owned(),
+            ),
+            previous_image_id: None,
+            candidate_image_id: None,
+            candidate_digest: None,
+            blocked_until_ms: None,
+            protection_until_ms: None,
+        }
+    }
+}
+
 /// Un servicio: un `.container` con sus tres verdades.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Servicio {
@@ -384,6 +429,10 @@ pub struct Servicio {
     /// Marca de actualización disponible de la última
     /// comprobación anotada, si sigue vigente.
     pub update_available: bool,
+    /// Actualización revertida con bloqueo vigente.
+    pub update_reverted: bool,
+    /// Vuelta atrás disponible o motivo de no ofrecerla.
+    pub rollback: EstadoVueltaAtras,
     /// `LogDriver=` declarado, en crudo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_driver: Option<String>,
@@ -473,6 +522,8 @@ pub struct Tarjeta {
     pub auto_update_policy: PoliticaTarjeta,
     /// Servicios con actualización disponible vigente.
     pub update_available_services: Vec<String>,
+    /// Servicios revertidos con bloqueo vigente.
+    pub reverted_services: Vec<String>,
     /// Cambio guardado aún no aplicado en la tarjeta.
     pub pending_change: CambioPendiente,
     /// Discrepancias de sus servicios, agregadas.
@@ -672,6 +723,19 @@ pub async fn construir(
     systemd: &dyn SystemdClient,
     inventario: &dyn FuenteInventario,
 ) -> InstantaneaModelo {
+    construir_con_inventario(config, systemd, inventario)
+        .await
+        .0
+}
+
+/// Como [`construir`], devolviendo también el inventario que
+/// la produjo: quien aplica marcas de vuelta atrás necesita
+/// saber si la anterior sigue en disco sin pedir otra foto.
+pub async fn construir_con_inventario(
+    config: &Config,
+    systemd: &dyn SystemdClient,
+    inventario: &dyn FuenteInventario,
+) -> (InstantaneaModelo, Option<Inventario>) {
     let descubrimiento = descubrir(&config.quadlet_dir);
     let esperadas = unidades_esperadas(&descubrimiento);
 
@@ -706,7 +770,8 @@ pub async fn construir(
         }
     };
 
-    construir_desde_con_home(
+    let inventario = foto.as_ref().ok().cloned();
+    let instantanea = construir_desde_con_home(
         descubrimiento,
         unidades,
         foto,
@@ -716,7 +781,8 @@ pub async fn construir(
             .map(|propia| (propia.unit.as_str(), propia.quadlet.as_str())),
         config.home_dir.as_deref(),
         aviso_temporizador.as_deref(),
-    )
+    );
+    (instantanea, inventario)
 }
 
 /// Construye la foto de limpieza en una sola lectura.
@@ -2633,6 +2699,8 @@ fn construir_servicio(
         auto_update: preparado.datos.auto_update.clone(),
         auto_update_policy: politica,
         update_available: false,
+        update_reverted: false,
+        rollback: EstadoVueltaAtras::default(),
         log_driver: preparado.datos.log_driver.clone(),
         file: capa_archivo(&preparado),
         systemd,
@@ -3054,6 +3122,7 @@ fn construir_tarjetas(servicios: &[Servicio], recursos: &[Recurso]) -> Vec<Tarje
                 shared_resource_ids,
                 auto_update_policy: politica_tarjeta,
                 update_available_services: Vec::new(),
+                reverted_services: Vec::new(),
                 pending_change: pendiente,
                 discrepancies: discrepancias,
             }

@@ -20,9 +20,12 @@ use crate::comprobacion::fake::FakeComprobador;
 use crate::config::Config;
 use crate::editor::generador::ValidadorQuadlet;
 use crate::editor::generador::fake::FakeGenerador;
-use crate::podman::fake::{FakeBorrado, FakeDescarga, FakeInventario, FakeMedicion, FakeTerminal};
+use crate::podman::fake::{
+    FakeBorrado, FakeDescarga, FakeInventario, FakeMedicion, FakeReetiquetado, FakeTerminal,
+};
 use crate::podman::{
-    BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman, TerminalPodman,
+    BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman, ReetiquetadorPodman,
+    TerminalPodman,
 };
 use crate::registros::HubDeRegistros;
 use crate::registros::fake::FakeJournal;
@@ -302,6 +305,62 @@ pub async fn entorno_oidc_con_descarga(
         Arc::new(FakeGenerador::valida()),
         Arc::new(FakeBorrado::new()),
         descarga,
+    )
+    .await
+}
+
+/// Un entorno para la vuelta atrás: systemd, inventario y
+/// reetiquetador inyectados, con variables extra.
+pub async fn entorno_con_vuelta_atras(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<FakeInventario>,
+    reetiquetado: Arc<FakeReetiquetado>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    montar_con_reetiquetado(
+        systemd,
+        None,
+        extra,
+        Arc::new(FakeJournal::new()),
+        inventario,
+        Arc::new(FakeGenerador::valida()),
+        Arc::new(FakeBorrado::new()),
+        Arc::new(FakeDescarga::new()),
+        reetiquetado,
+        Arc::new(FakeMedicion::new()),
+        Arc::new(Arc::new(FakeTerminal::new())),
+    )
+    .await
+}
+
+/// Un entorno en modo `oidc` para la vuelta atrás: la puerta
+/// de la reautenticación delicada en plan y ejecución.
+pub async fn entorno_oidc_con_vuelta_atras(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<FakeInventario>,
+    reetiquetado: Arc<FakeReetiquetado>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    let mut vars: Vec<(&str, &str)> = extra.to_vec();
+    vars.extend([
+        ("PODPOT_OIDC_ISSUER_URL", EMISOR_CAIDO),
+        ("PODPOT_OIDC_CLIENT_ID", OIDC_CLIENT_ID),
+        ("PODPOT_OIDC_CLIENT_SECRET", OIDC_CLIENT_SECRET),
+        ("PODPOT_SECRET", SECRETO),
+        ("PODPOT_ALLOWED_USERS", SUB),
+    ]);
+    montar_con_reetiquetado(
+        systemd,
+        None,
+        &vars,
+        Arc::new(FakeJournal::new()),
+        inventario,
+        Arc::new(FakeGenerador::valida()),
+        Arc::new(FakeBorrado::new()),
+        Arc::new(FakeDescarga::new()),
+        reetiquetado,
+        Arc::new(FakeMedicion::new()),
+        Arc::new(Arc::new(FakeTerminal::new())),
     )
     .await
 }
@@ -730,6 +789,39 @@ async fn montar_con_terminal(
     medidor_podman: Arc<dyn MedidorPodman>,
     terminal_podman: Arc<dyn TerminalPodman>,
 ) -> Entorno {
+    montar_con_reetiquetado(
+        systemd,
+        panel,
+        extra,
+        registros,
+        inventario,
+        generador,
+        borrado_podman,
+        descarga_podman,
+        Arc::new(FakeReetiquetado::new()),
+        medidor_podman,
+        terminal_podman,
+    )
+    .await
+}
+
+/// Compone el entorno con el reetiquetador inyectado: la
+/// puerta de la vuelta atrás, que programa negativas y
+/// afirma la lista exacta de reetiquetados pedidos.
+#[allow(clippy::too_many_arguments)]
+async fn montar_con_reetiquetado(
+    systemd: Arc<dyn SystemdClient>,
+    panel: Option<&std::path::Path>,
+    extra: &[(&str, &str)],
+    registros: Arc<FakeJournal>,
+    inventario: Arc<dyn FuenteInventario>,
+    generador: Arc<dyn ValidadorQuadlet>,
+    borrado_podman: Arc<dyn BorradorPodman>,
+    descarga_podman: Arc<dyn DescargadorPodman>,
+    reetiquetado_podman: Arc<dyn ReetiquetadorPodman>,
+    medidor_podman: Arc<dyn MedidorPodman>,
+    terminal_podman: Arc<dyn TerminalPodman>,
+) -> Entorno {
     // El directorio de quadlets es temporal: la creación **escribe** en
     // él, así que no puede apuntar al del usuario que compila.
     let quadlets = tempfile::tempdir().expect("se tiene que poder crear un directorio temporal");
@@ -757,6 +849,7 @@ async fn montar_con_terminal(
             inventario,
             borrado_podman,
             descarga_podman,
+            reetiquetado_podman,
             medidor_podman,
             terminal_podman,
             generador,

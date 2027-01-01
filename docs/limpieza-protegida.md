@@ -58,8 +58,13 @@ resultado, sin contenido ni secretos; el webhook no
 gana eventos de limpieza.
 
 Los externos, en solo lectura, salen solo por esta
-página. La protección de la imagen anterior de una
-vuelta atrás llega en la fase 5 sobre este cálculo.
+página. La imagen anterior y la candidata anotadas de
+una actualización no se ofrecen mientras el plazo de
+vuelta atrás o el bloqueo de revertida vigan; descartar
+la vuelta atrás o caducar el plazo las libera —ver
+`docs/vuelta-atras-manual.md`—. Con el estado de
+actualizaciones ilegible no se ofrecen imágenes ni
+caché, dicho, y el resto de categorías sigue.
 
 ## Puerta de release
 

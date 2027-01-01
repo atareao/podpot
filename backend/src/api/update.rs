@@ -148,6 +148,19 @@ pub struct FuenteDelPlan {
     pub blocker: Option<BloqueoDelPlan>,
 }
 
+/// Confirmación expresa que un servicio revertido exige
+/// para forzar su candidata en Update manual.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConfirmacionRevertido {
+    /// Servicio revertido.
+    pub service_id: String,
+    /// Candidata bloqueada, nombrada.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub candidate_digest: Option<String>,
+    /// Aviso en llano.
+    pub message: String,
+}
+
 /// El plan de un Update, antes de tocar nada.
 #[derive(Debug, Clone, Serialize)]
 pub struct PlanDeUpdate {
@@ -176,6 +189,9 @@ pub struct PlanDeUpdate {
     /// Excluidos del plan global, dichos.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excluded: Vec<ExcluidoDelPlan>,
+    /// Revertidos que exigen confirmación expresa exacta.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rollback_acknowledgements: Vec<ConfirmacionRevertido>,
 }
 
 /// Las listas confirmadas que la ejecución devuelve.
@@ -186,6 +202,8 @@ struct ConfirmarUpdate {
     sources: Vec<String>,
     #[serde(default)]
     excluded: Vec<String>,
+    #[serde(default)]
+    acknowledged_rollback_services: Vec<String>,
 }
 
 /// El cuerpo del plan global.
@@ -729,6 +747,35 @@ fn resolver_servicios(
         });
     }
 
+    // Update manual de tarjeta o ficha sobre un revertido:
+    // aviso con candidata nombrada y confirmación expresa
+    // exacta al ejecutar. El global ya lo bloquea o excluye.
+    let mut rollback_acknowledgements: Vec<ConfirmacionRevertido> = Vec::new();
+    if opciones.mode.is_none() {
+        let anotadas = anotaciones(&state.estado_actualizaciones);
+        let ahora = ahora_ms();
+        for servicio in internos.iter().filter(|s| s.blocker.is_none()) {
+            if let Some(anotacion) = anotadas.get(&servicio.id)
+                && crate::comprobacion::bloqueo_vigente(anotacion, ahora)
+            {
+                let candidata = anotacion
+                    .candidate_digest
+                    .clone()
+                    .or_else(|| anotacion.candidate_image_id.clone());
+                let mensaje = format!(
+                    "{} está revertido y su candidata {} sigue bloqueada: confirmar este Update la fuerza expresamente",
+                    servicio.id,
+                    candidata.as_deref().unwrap_or("anotada")
+                );
+                warnings.push(mensaje.clone());
+                rollback_acknowledgements.push(ConfirmacionRevertido {
+                    service_id: servicio.id.clone(),
+                    candidate_digest: candidata,
+                    message: mensaje,
+                });
+            }
+        }
+    }
     let destinos = destinos_de(foto, &fuentes_plan, opciones.tarjeta_objetivo.as_deref());
     Resolucion {
         plan: PlanDeUpdate {
@@ -743,6 +790,7 @@ fn resolver_servicios(
             requires_reauth: propia_en_marcha,
             mode: opciones.mode,
             excluded: opciones.excluded,
+            rollback_acknowledgements,
         },
         servicios: internos,
         fuentes,
@@ -773,8 +821,13 @@ fn resolver_global(
             (
                 "rollback_blocked".to_owned(),
                 format!(
-                    "{} fue revertido y su candidata sigue bloqueada: no se reintenta en silencio",
-                    servicio.id
+                    "{} fue revertido y su candidata {} sigue bloqueada: no se reintenta en silencio; descarta la vuelta atrás o espera al plazo",
+                    servicio.id,
+                    anotacion
+                        .candidate_digest
+                        .as_deref()
+                        .or(anotacion.candidate_image_id.as_deref())
+                        .unwrap_or("anotada")
                 ),
             )
         })
@@ -1032,6 +1085,35 @@ fn resolver_entidad(
             used_by: Vec::new(),
         });
     }
+    // Descargar la ficha reetiqueta la declarada con la
+    // candidata: un afectado revertido exige la misma
+    // confirmación expresa que el Update de tarjeta.
+    let mut rollback_acknowledgements: Vec<ConfirmacionRevertido> = Vec::new();
+    {
+        let anotadas = anotaciones(&state.estado_actualizaciones);
+        let ahora = ahora_ms();
+        for servicio in &internos {
+            if let Some(anotacion) = anotadas.get(&servicio.id)
+                && crate::comprobacion::bloqueo_vigente(anotacion, ahora)
+            {
+                let candidata = anotacion
+                    .candidate_digest
+                    .clone()
+                    .or_else(|| anotacion.candidate_image_id.clone());
+                let mensaje = format!(
+                    "{} está revertido y su candidata {} sigue bloqueada: confirmar esta descarga la fuerza expresamente",
+                    servicio.id,
+                    candidata.as_deref().unwrap_or("anotada")
+                );
+                warnings.push(mensaje.clone());
+                rollback_acknowledgements.push(ConfirmacionRevertido {
+                    service_id: servicio.id.clone(),
+                    candidate_digest: candidata,
+                    message: mensaje,
+                });
+            }
+        }
+    }
     let destinos = destinos_de(foto, std::slice::from_ref(&fuente_plan), None);
     Ok(Resolucion {
         plan: PlanDeUpdate {
@@ -1046,6 +1128,7 @@ fn resolver_entidad(
             requires_reauth: false,
             mode: None,
             excluded: Vec::new(),
+            rollback_acknowledgements,
         },
         servicios: internos,
         fuentes: vec![fuente],
@@ -1249,6 +1332,36 @@ fn ejecutar(
             excluidos_actuales.join(", ")
         )));
     }
+    let mut reconocidos = confirmado.acknowledged_rollback_services.clone();
+    reconocidos.sort();
+    reconocidos.dedup();
+    let reconocidos_esperados: Vec<String> = {
+        let mut ids: Vec<String> = plan
+            .rollback_acknowledgements
+            .iter()
+            .map(|ack| ack.service_id.clone())
+            .collect();
+        ids.sort();
+        ids
+    };
+    if reconocidos != reconocidos_esperados {
+        registrar_accion(
+            identidad.as_ref().map(|Extension(i)| i),
+            accion,
+            objetivo,
+            "blocked",
+        );
+        let avisos: Vec<&str> = plan
+            .rollback_acknowledgements
+            .iter()
+            .map(|ack| ack.message.as_str())
+            .collect();
+        return Err(AppError::UpdateBlocked(format!(
+            "Update bloqueado sin descargar nada: falta la confirmación expresa de los servicios revertidos [{}]. {}",
+            reconocidos_esperados.join(", "),
+            avisos.join("; ")
+        )));
+    }
     if !plan.executable {
         registrar_accion(
             identidad.as_ref().map(|Extension(i)| i),
@@ -1433,7 +1546,9 @@ fn ejecutar(
                         updated_at_ms: ahora_ms(),
                         origin: plan.target_type.clone(),
                         reverted: false,
+                        reverted_at_ms: None,
                         rollback_blocked_until_ms: None,
+                        protection_until_ms: None,
                         notified_digest: None,
                     }
                 })
@@ -1908,6 +2023,7 @@ pub async fn ejecutar_update_global(
             services: confirmado.confirmed_services,
             sources: confirmado.confirmed_sources,
             excluded: confirmado.confirmed_excluded,
+            acknowledged_rollback_services: Vec::new(),
         },
         resolucion,
     )
@@ -2879,6 +2995,8 @@ mod tests {
                     resolved_image_id: Some("sha256:vieja".to_owned()),
                     checked_at_ms: 1,
                     previous_image_saved: false,
+                    reverted: false,
+                    rollback_blocked_until_ms: None,
                 })
                 .collect();
         crate::comprobacion::anotar(

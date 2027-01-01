@@ -1,5 +1,5 @@
 import { peticion } from './client'
-import type { PlanDeUpdate, TrabajoDeAccion } from '../types/modelo'
+import type { PlanDeUpdate, PlanDeVueltaAtras, TrabajoDeAccion } from '../types/modelo'
 import type { VistaComprobacion } from '../types/comprobacion'
 
 /** `GET /api/v1/auto-update/check`: última comprobación anotada. */
@@ -50,4 +50,52 @@ export function ejecutarUpdateGlobal(
       confirmed_excluded: (plan.excluded ?? []).map((excluido) => excluido.service_id),
     },
   })
+}
+
+/** Plan exacto de vuelta atrás manual de un servicio. */
+export function planVueltaAtras(archivo: string): Promise<PlanDeVueltaAtras> {
+  return peticion<PlanDeVueltaAtras>(
+    `/model/entities/${encodeURIComponent(archivo)}/rollback/plan`,
+    { method: 'POST', cuerpo: {} },
+  )
+}
+
+/** Ejecuta la vuelta atrás confirmada, lista exacta. */
+export function ejecutarVueltaAtras(
+  archivo: string,
+  plan: PlanDeVueltaAtras,
+): Promise<TrabajoDeAccion> {
+  return peticion<TrabajoDeAccion>(
+    `/model/entities/${encodeURIComponent(archivo)}/rollback`,
+    {
+      method: 'POST',
+      cuerpo: {
+        confirmed_services: plan.services.map((servicio) => servicio.service_id),
+      },
+    },
+  )
+}
+
+/** Plan exacto de descartar la vuelta atrás de un servicio. */
+export function planDescarteVueltaAtras(archivo: string): Promise<PlanDeVueltaAtras> {
+  return peticion<PlanDeVueltaAtras>(
+    `/model/entities/${encodeURIComponent(archivo)}/rollback/discard/plan`,
+    { method: 'POST', cuerpo: {} },
+  )
+}
+
+/** Ejecuta el descarte confirmado, lista exacta. */
+export function ejecutarDescarteVueltaAtras(
+  archivo: string,
+  plan: PlanDeVueltaAtras,
+): Promise<TrabajoDeAccion> {
+  return peticion<TrabajoDeAccion>(
+    `/model/entities/${encodeURIComponent(archivo)}/rollback/discard`,
+    {
+      method: 'POST',
+      cuerpo: {
+        confirmed_services: plan.services.map((servicio) => servicio.service_id),
+      },
+    },
+  )
 }

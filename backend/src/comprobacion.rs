@@ -29,7 +29,9 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Mutex, Semaphore};
 
 use crate::ajustes::{AjustesError, EstadoActualizaciones};
-use crate::modelo::{InstantaneaModelo, Referencia, Servicio, identificador_resuelto};
+use crate::modelo::{
+    EstadoVueltaAtras, InstantaneaModelo, Referencia, Servicio, identificador_resuelto,
+};
 use crate::podman::Inventario;
 
 /// Plazo por fuente de registro: una casa con muchos
@@ -94,6 +96,12 @@ pub struct ResultadoServicio {
     /// actualización anterior por podpot.
     #[serde(default)]
     pub previous_image_saved: bool,
+    /// Actualización revertida con bloqueo vigente.
+    #[serde(default)]
+    pub reverted: bool,
+    /// Bloqueo de la candidata hasta, si está revertido.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_blocked_until_ms: Option<i64>,
 }
 
 /// La última comprobación anotada, con su resumen.
@@ -126,8 +134,7 @@ pub struct UltimaComprobacion {
 }
 
 /// La imagen anterior guardada de un servicio: lo que
-/// la vuelta atrás futura usará, anotado antes de
-/// descargar. Sin botón todavía; se enseña guardada.
+/// la vuelta atrás manual usa, anotado antes de descargar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImagenAnteriorGuardada {
     /// Archivo `.container` del servicio.
@@ -169,12 +176,19 @@ pub struct ImagenAnteriorGuardada {
     /// `all_available`.
     #[serde(default)]
     pub origin: String,
-    /// Marca de revertida, para el PR de vuelta atrás.
+    /// Marca de revertida tras volver atrás.
     #[serde(default)]
     pub reverted: bool,
+    /// Cuándo se revirtió, si se revirtió.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverted_at_ms: Option<i64>,
     /// Bloqueo de reintento vigente hasta, si lo hay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback_blocked_until_ms: Option<i64>,
+    /// Protección en limpieza hasta, calculada al enseñar:
+    /// no se guarda, sale del plazo y de la anotación.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protection_until_ms: Option<i64>,
     /// Último digest avisado por webhook.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notified_digest: Option<String>,
@@ -948,6 +962,81 @@ pub fn ahora_ms() -> i64 {
         .unwrap_or_default()
 }
 
+/// Milisegundos de un día, para el plazo de protección.
+pub const DIA_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// Hasta cuándo protege una anotación en limpieza.
+///
+/// Revertida manda su bloqueo ya puesto; sin revertir, el
+/// plazo vigente de Ajustes desde la actualización anotada:
+/// cambiar el plazo mueve lo no revertido y no reescribe
+/// bloqueos ya puestos.
+pub fn proteccion_hasta_ms(anotacion: &ImagenAnteriorGuardada, plazo_dias: u32) -> Option<i64> {
+    if anotacion.previous_image_id.is_none()
+        && anotacion.previous_image_digest.is_none()
+        && anotacion.candidate_image_id.is_none()
+        && anotacion.candidate_digest.is_none()
+    {
+        return None;
+    }
+    if anotacion.reverted
+        && let Some(hasta) = anotacion.rollback_blocked_until_ms
+    {
+        return Some(hasta);
+    }
+    if anotacion.updated_at_ms <= 0 {
+        return None;
+    }
+    Some(
+        anotacion
+            .updated_at_ms
+            .saturating_add(i64::from(plazo_dias).saturating_mul(DIA_MS)),
+    )
+}
+
+/// Si el bloqueo de la candidata revertida sigue vigente.
+pub fn bloqueo_vigente(anotacion: &ImagenAnteriorGuardada, ahora: i64) -> bool {
+    anotacion.reverted
+        && anotacion
+            .rollback_blocked_until_ms
+            .is_some_and(|hasta| hasta > ahora)
+}
+
+/// Si la anotación sigue protegiendo en limpieza.
+pub fn proteccion_vigente(anotacion: &ImagenAnteriorGuardada, plazo_dias: u32, ahora: i64) -> bool {
+    proteccion_hasta_ms(anotacion, plazo_dias).is_some_and(|hasta| hasta > ahora)
+}
+
+/// Si la imagen anotada sigue en el inventario, por
+/// identificador o por digest de repositorio.
+pub fn imagen_en_disco(
+    inventario: &Inventario,
+    id: Option<&str>,
+    digest: Option<&str>,
+    repo_digests: &[String],
+) -> Option<String> {
+    if let Some(id) = id
+        && inventario.imagenes.iter().any(|imagen| imagen.id == id)
+    {
+        return Some(id.to_owned());
+    }
+    inventario
+        .imagenes
+        .iter()
+        .find(|imagen| {
+            imagen.digests.iter().any(|conocido| {
+                repo_digests.iter().any(|buscado| buscado == conocido)
+                    || digest.is_some_and(|buscado| {
+                        conocido == buscado
+                            || conocido
+                                .rsplit_once('@')
+                                .is_some_and(|(_, valor)| valor == buscado)
+                    })
+            })
+        })
+        .map(|imagen| imagen.id.clone())
+}
+
 /// Las anotaciones de anterior guardadas en el estado.
 pub fn anteriores_guardadas(estado: &EstadoActualizaciones) -> Vec<ImagenAnteriorGuardada> {
     let tabla = estado.tabla();
@@ -1114,10 +1203,13 @@ pub fn anotar_actualizacion(
             .and_then(|valor| valor.as_table().cloned())
             .unwrap_or_default();
         for nueva in &nuevas {
-            // El digest avisado y el bloqueo de revertida
-            // sobreviven a una actualización nueva; la
-            // anterior y la candidata son las de ahora.
+            // El digest avisado sobrevive. La revertida solo
+            // sobrevive a una descarga de ficha `.image`, que
+            // no aplica nada; una actualización de tarjeta o
+            // global —confirmada expresamente si había
+            // bloqueo— la sustituye por la anotación nueva.
             let mut fusionada = nueva.clone();
+            fusionada.protection_until_ms = None;
             if let Some(previa) = actualizaciones
                 .get(&nueva.service_id)
                 .and_then(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
@@ -1125,9 +1217,10 @@ pub fn anotar_actualizacion(
                 if fusionada.notified_digest.is_none() {
                     fusionada.notified_digest = previa.notified_digest;
                 }
-                if fusionada.rollback_blocked_until_ms.is_none() {
+                if nueva.origin == "entity" && previa.reverted {
+                    fusionada.reverted = true;
+                    fusionada.reverted_at_ms = previa.reverted_at_ms;
                     fusionada.rollback_blocked_until_ms = previa.rollback_blocked_until_ms;
-                    fusionada.reverted = previa.reverted;
                 }
             }
             if let Ok(valor) = toml::Value::try_from(&fusionada) {
@@ -1169,6 +1262,74 @@ pub fn completar_candidatas(
     });
 }
 
+/// Marca revertidos los servicios tras reetiquetar la
+/// anterior: bloqueo de la candidata durante el plazo.
+pub fn marcar_revertidas(
+    estado: &EstadoActualizaciones,
+    servicios: &[String],
+    ahora: i64,
+    plazo_dias: u32,
+) -> Result<(), AjustesError> {
+    let servicios: Vec<String> = servicios.to_vec();
+    estado.mutar(|tabla| {
+        let mut actualizaciones = tabla
+            .get("updates")
+            .and_then(|valor| valor.as_table().cloned())
+            .unwrap_or_default();
+        for servicio in &servicios {
+            if let Some(mut anotacion) = actualizaciones
+                .get(servicio)
+                .and_then(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
+            {
+                anotacion.reverted = true;
+                anotacion.reverted_at_ms = Some(ahora);
+                anotacion.rollback_blocked_until_ms =
+                    Some(ahora.saturating_add(i64::from(plazo_dias).saturating_mul(DIA_MS)));
+                anotacion.protection_until_ms = None;
+                if let Ok(valor) = toml::Value::try_from(&anotacion) {
+                    actualizaciones.insert(servicio.clone(), valor);
+                }
+            }
+        }
+        tabla.insert("updates".to_owned(), toml::Value::Table(actualizaciones));
+    })
+}
+
+/// Descarta la vuelta atrás: limpia anterior, candidata,
+/// revertida y bloqueo, conservando el digest avisado.
+pub fn descartar_vuelta_atras(
+    estado: &EstadoActualizaciones,
+    servicios: &[String],
+) -> Result<(), AjustesError> {
+    let servicios: Vec<String> = servicios.to_vec();
+    estado.mutar(|tabla| {
+        let mut actualizaciones = tabla
+            .get("updates")
+            .and_then(|valor| valor.as_table().cloned())
+            .unwrap_or_default();
+        for servicio in &servicios {
+            if let Some(mut anotacion) = actualizaciones
+                .get(servicio)
+                .and_then(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
+            {
+                anotacion.previous_image_id = None;
+                anotacion.previous_image_digest = None;
+                anotacion.previous_repo_digests.clear();
+                anotacion.candidate_image_id = None;
+                anotacion.candidate_digest = None;
+                anotacion.reverted = false;
+                anotacion.reverted_at_ms = None;
+                anotacion.rollback_blocked_until_ms = None;
+                anotacion.protection_until_ms = None;
+                if let Ok(valor) = toml::Value::try_from(&anotacion) {
+                    actualizaciones.insert(servicio.clone(), valor);
+                }
+            }
+        }
+        tabla.insert("updates".to_owned(), toml::Value::Table(actualizaciones));
+    })
+}
+
 /// Guarda el digest ya avisado por webhook de un servicio.
 pub fn marcar_digest_avisado(estado: &EstadoActualizaciones, servicio: &str, digest: &str) {
     let servicio = servicio.to_owned();
@@ -1196,7 +1357,9 @@ pub fn marcar_digest_avisado(estado: &EstadoActualizaciones, servicio: &str, dig
                 updated_at_ms: 0,
                 origin: String::new(),
                 reverted: false,
+                reverted_at_ms: None,
                 rollback_blocked_until_ms: None,
+                protection_until_ms: None,
                 notified_digest: None,
             });
         anotacion.notified_digest = Some(digest);
@@ -1207,22 +1370,52 @@ pub fn marcar_digest_avisado(estado: &EstadoActualizaciones, servicio: &str, dig
     });
 }
 
-/// Aplica la marca de disponible vigente a la instantánea.
+/// Aplica las marcas vigentes a la instantánea: disponible,
+/// revertida y estado de vuelta atrás por servicio.
 ///
-/// Vigente es misma imagen declarada y digest del
-/// contenedor sin cambiar desde la comprobación: al
-/// actualizar o editar la imagen, la marca caduca.
-pub fn aplicar_marcas(foto: &mut InstantaneaModelo, estado: &EstadoActualizaciones) {
+/// Disponible vigente es misma imagen declarada y digest del
+/// contenedor sin cambiar desde la comprobación. Una
+/// candidata revertida con bloqueo vigente nunca se marca
+/// disponible. La vuelta atrás se ofrece solo con anterior
+/// anotada, protección sin caducar y anterior en disco;
+/// cada negativa lleva su motivo.
+pub fn aplicar_marcas(
+    foto: &mut InstantaneaModelo,
+    estado: &EstadoActualizaciones,
+    inventario: Option<&Inventario>,
+    plazo_dias: u32,
+    ahora: i64,
+) {
     let vista = vista_anotada(estado);
     let por_servicio: BTreeMap<&str, &ResultadoServicio> = vista
         .services
         .iter()
         .map(|r| (r.service_id.as_str(), r))
         .collect();
+    let anotadas = anotaciones(estado);
+    let ilegible = estado.ilegible();
     for servicio in &mut foto.services {
-        servicio.update_available = por_servicio
-            .get(servicio.id.as_str())
-            .is_some_and(|resultado| marca_vigente(resultado, servicio));
+        let anotacion = anotadas.get(&servicio.id);
+        let bloqueada = anotacion.is_some_and(|a| bloqueo_vigente(a, ahora));
+        servicio.update_reverted = bloqueada;
+        servicio.update_available = !bloqueada
+            && por_servicio
+                .get(servicio.id.as_str())
+                .is_some_and(|resultado| marca_vigente(resultado, servicio));
+        servicio.rollback = if ilegible {
+            EstadoVueltaAtras {
+                status: "state_unreadable".to_owned(),
+                message: Some(
+                    "el estado de actualizaciones no se pudo leer: no se ofrece vuelta atrás a ciegas"
+                        .to_owned(),
+                ),
+                ..EstadoVueltaAtras::default()
+            }
+        } else if let Some(anotacion) = anotacion {
+            estado_vuelta_atras(anotacion, servicio, inventario, plazo_dias, ahora)
+        } else {
+            EstadoVueltaAtras::default()
+        };
     }
     for tarjeta in &mut foto.cards {
         tarjeta.update_available_services = foto
@@ -1231,6 +1424,103 @@ pub fn aplicar_marcas(foto: &mut InstantaneaModelo, estado: &EstadoActualizacion
             .filter(|s| s.card_id == tarjeta.id && s.update_available)
             .map(|s| s.id.clone())
             .collect();
+        tarjeta.reverted_services = foto
+            .services
+            .iter()
+            .filter(|s| s.card_id == tarjeta.id && s.update_reverted)
+            .map(|s| s.id.clone())
+            .collect();
+    }
+}
+
+/// El estado de vuelta atrás de una anotación concreta.
+fn estado_vuelta_atras(
+    anotacion: &ImagenAnteriorGuardada,
+    servicio: &Servicio,
+    inventario: Option<&Inventario>,
+    plazo_dias: u32,
+    ahora: i64,
+) -> EstadoVueltaAtras {
+    let proteccion = proteccion_hasta_ms(anotacion, plazo_dias);
+    let base = EstadoVueltaAtras {
+        previous_image_id: anotacion.previous_image_id.clone(),
+        candidate_image_id: anotacion.candidate_image_id.clone(),
+        candidate_digest: anotacion.candidate_digest.clone(),
+        blocked_until_ms: anotacion.rollback_blocked_until_ms,
+        protection_until_ms: proteccion,
+        ..EstadoVueltaAtras::default()
+    };
+    if anotacion.previous_image_id.is_none() && anotacion.previous_image_digest.is_none() {
+        return EstadoVueltaAtras {
+            status: "none".to_owned(),
+            message: Some(
+                "no hay imagen anterior anotada de una actualización por podpot".to_owned(),
+            ),
+            ..base
+        };
+    }
+    if anotacion.declared_image.is_some() && anotacion.declared_image != servicio.image {
+        return EstadoVueltaAtras {
+            status: "none".to_owned(),
+            message: Some(
+                "la imagen declarada cambió desde la actualización anotada: la vuelta atrás ya no casa"
+                    .to_owned(),
+            ),
+            ..base
+        };
+    }
+    if bloqueo_vigente(anotacion, ahora) {
+        return EstadoVueltaAtras {
+            status: "reverted".to_owned(),
+            message: Some(
+                "actualización revertida: la candidata queda bloqueada hasta que caduque el plazo o se descarte la vuelta atrás"
+                    .to_owned(),
+            ),
+            ..base
+        };
+    }
+    if !proteccion_vigente(anotacion, plazo_dias, ahora) {
+        return EstadoVueltaAtras {
+            status: "expired".to_owned(),
+            message: Some(
+                "el plazo de vuelta atrás caducó: la anterior ya no se protege en limpieza"
+                    .to_owned(),
+            ),
+            protection_until_ms: None,
+            ..base
+        };
+    }
+    let Some(inventario) = inventario else {
+        return EstadoVueltaAtras {
+            status: "podman_unavailable".to_owned(),
+            message: Some(
+                "Podman no respondió: no se puede confirmar que la imagen anterior siga en disco"
+                    .to_owned(),
+            ),
+            ..base
+        };
+    };
+    if imagen_en_disco(
+        inventario,
+        anotacion.previous_image_id.as_deref(),
+        anotacion.previous_image_digest.as_deref(),
+        &anotacion.previous_repo_digests,
+    )
+    .is_none()
+    {
+        return EstadoVueltaAtras {
+            status: "previous_missing".to_owned(),
+            message: Some(
+                "la imagen anterior anotada ya no está en disco: no hay vuelta atrás posible"
+                    .to_owned(),
+            ),
+            ..base
+        };
+    }
+    EstadoVueltaAtras {
+        status: "available".to_owned(),
+        message: Some("la imagen anterior sigue en disco y protegida en limpieza".to_owned()),
+        ..base
     }
 }
 
@@ -1305,6 +1595,7 @@ pub async fn comprobar(
     runtime: Option<&Path>,
     alcance: AlcanceComprobacion,
     checked_at_ms: i64,
+    anotadas: &BTreeMap<String, ImagenAnteriorGuardada>,
 ) -> Vec<ResultadoServicio> {
     let elegidos: Vec<&Servicio> = foto
         .services
@@ -1388,13 +1679,39 @@ pub async fn comprobar(
         .enumerate()
         .map(|(indice, servicio)| {
             let fuente = &fuentes[fuente_de[indice]];
-            resultado_de(
+            let mut resultado = resultado_de(
                 inventario,
                 servicio,
                 fuente,
                 salidas.get(&fuente_de[indice]),
                 checked_at_ms,
-            )
+            );
+            // La candidata revertida no se marca disponible
+            // mientras dure el bloqueo: se dice bloqueada,
+            // con su salida, y sin aviso de disponible.
+            if let Some(anotacion) = anotadas.get(&servicio.id)
+                && bloqueo_vigente(anotacion, checked_at_ms)
+            {
+                resultado.reverted = true;
+                resultado.rollback_blocked_until_ms = anotacion.rollback_blocked_until_ms;
+                if resultado.status == "available" {
+                    let candidata = anotacion
+                        .candidate_digest
+                        .clone()
+                        .or_else(|| anotacion.candidate_image_id.clone())
+                        .unwrap_or_else(|| "la candidata anotada".to_owned());
+                    resultado.status = "not_checkable".to_owned();
+                    resultado.code = Some("rollback_blocked".to_owned());
+                    resultado.message = format!(
+                        "actualización revertida: la candidata {candidata} queda bloqueada y no se marca disponible"
+                    );
+                    resultado.remedy = Some(
+                        "descarta la vuelta atrás en la ficha o espera a que caduque el plazo"
+                            .to_owned(),
+                    );
+                }
+            }
+            resultado
         })
         .collect()
 }
@@ -1592,6 +1909,8 @@ fn resultado_de(
         resolved_image_id: resolved_image_id.clone(),
         checked_at_ms,
         previous_image_saved: false,
+        reverted: false,
+        rollback_blocked_until_ms: None,
     };
     let no_comprobable =
         |resultado: &mut ResultadoServicio, code: &str, message: String, remedy: Option<String>| {
@@ -1883,24 +2202,7 @@ mod tests {
     fn registro_falso(
         respuestas: Vec<String>,
     ) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("puerto libre");
-        let puerto = listener.local_addr().expect("dirección").port();
-        let pedidos = Arc::new(Mutex::new(Vec::new()));
-        let anotados = Arc::clone(&pedidos);
-        let hilo = std::thread::spawn(move || {
-            for respuesta in respuestas {
-                let (mut flujo, _) = listener.accept().expect("conexión");
-                let mut bufer = [0u8; 8192];
-                let leidos = flujo.read(&mut bufer).unwrap_or(0);
-                anotados
-                    .lock()
-                    .expect("pedidos")
-                    .push(String::from_utf8_lossy(&bufer[..leidos]).into_owned());
-                let _ = flujo.write_all(respuesta.as_bytes());
-                let _ = flujo.flush();
-            }
-        });
-        (format!("127.0.0.1:{puerto}"), pedidos, hilo)
+        registro_falso_con(|_| respuestas)
     }
 
     /// Como `registro_falso`, conociendo el puerto antes
@@ -1917,12 +2219,28 @@ mod tests {
         let hilo = std::thread::spawn(move || {
             for respuesta in respuestas {
                 let (mut flujo, _) = listener.accept().expect("conexión");
-                let mut bufer = [0u8; 8192];
-                let leidos = flujo.read(&mut bufer).unwrap_or(0);
+                // La petición entera antes de contestar: una
+                // sola lectura puede traerla a medias bajo
+                // carga, y cerrar con bytes sin leer en el
+                // búfer convierte el cierre en un reset que
+                // se lleva la respuesta por delante.
+                let mut peticion = Vec::new();
+                let mut trozo = [0u8; 8192];
+                loop {
+                    match flujo.read(&mut trozo) {
+                        Ok(0) | Err(_) => break,
+                        Ok(leidos) => {
+                            peticion.extend_from_slice(&trozo[..leidos]);
+                            if peticion.windows(4).any(|ventana| ventana == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
                 anotados
                     .lock()
                     .expect("pedidos")
-                    .push(String::from_utf8_lossy(&bufer[..leidos]).into_owned());
+                    .push(String::from_utf8_lossy(&peticion).into_owned());
                 let _ = flujo.write_all(respuesta.as_bytes());
                 let _ = flujo.flush();
             }
@@ -1931,7 +2249,16 @@ mod tests {
     }
 
     fn respuesta(estado: &str, cabeceras: &[(&str, &str)], cuerpo: &str) -> String {
-        let mut texto = format!("HTTP/1.1 {estado}\r\nContent-Length: {}\r\n", cuerpo.len());
+        // `Connection: close` porque cada respuesta va en
+        // su conexión y se cierra al contestar: sin decirlo,
+        // el cliente guarda la conexión en su piscina y la
+        // siguiente petición —el token, el GET de caída—
+        // puede salir por un socket ya cerrado si el FIN
+        // aún no se ha procesado bajo carga.
+        let mut texto = format!(
+            "HTTP/1.1 {estado}\r\nContent-Length: {}\r\nConnection: close\r\n",
+            cuerpo.len()
+        );
         for (clave, valor) in cabeceras {
             texto.push_str(&format!("{clave}: {valor}\r\n"));
         }
@@ -2200,5 +2527,52 @@ mod tests {
                 .expect("salida")
                 .contains("Volume=/fuera/auth.json")
         );
+    }
+    #[test]
+    fn proteccion_caduca_con_el_plazo_y_el_bloqueo_manda_revertido() {
+        let mut anotacion = ImagenAnteriorGuardada {
+            service_id: "web.container".to_owned(),
+            service_name: "web".to_owned(),
+            card_id: "label:web".to_owned(),
+            card_name: "web".to_owned(),
+            unit: "web.service".to_owned(),
+            declared_image: Some("nginx".to_owned()),
+            previous_image_id: Some("sha256:vieja".to_owned()),
+            previous_image_digest: None,
+            previous_repo_digests: Vec::new(),
+            candidate_image_id: Some("sha256:nueva".to_owned()),
+            candidate_digest: Some("sha256:digest-nueva".to_owned()),
+            updated_at_ms: 1_000_000,
+            origin: "card".to_owned(),
+            reverted: false,
+            reverted_at_ms: None,
+            rollback_blocked_until_ms: None,
+            protection_until_ms: None,
+            notified_digest: None,
+        };
+        // Sin revertir manda el plazo vigente desde la anotación.
+        assert_eq!(
+            proteccion_hasta_ms(&anotacion, 7),
+            Some(1_000_000 + 7 * DIA_MS)
+        );
+        assert!(proteccion_vigente(&anotacion, 7, 1_000_000 + 6 * DIA_MS));
+        assert!(!proteccion_vigente(&anotacion, 7, 1_000_000 + 7 * DIA_MS));
+        // Cambiar el plazo mueve lo no revertido.
+        assert!(proteccion_vigente(&anotacion, 30, 1_000_000 + 8 * DIA_MS));
+        // Revertida manda el bloqueo ya puesto, no el plazo nuevo.
+        anotacion.reverted = true;
+        anotacion.reverted_at_ms = Some(2_000_000);
+        anotacion.rollback_blocked_until_ms = Some(2_000_000 + 7 * DIA_MS);
+        assert_eq!(
+            proteccion_hasta_ms(&anotacion, 30),
+            Some(2_000_000 + 7 * DIA_MS)
+        );
+        assert!(bloqueo_vigente(&anotacion, 2_000_000 + DIA_MS));
+        assert!(!bloqueo_vigente(&anotacion, 2_000_000 + 7 * DIA_MS));
+        // Descartada: sin anterior ni candidata no protege nada.
+        anotacion.previous_image_id = None;
+        anotacion.candidate_image_id = None;
+        anotacion.candidate_digest = None;
+        assert_eq!(proteccion_hasta_ms(&anotacion, 7), None);
     }
 }

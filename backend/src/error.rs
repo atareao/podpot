@@ -216,6 +216,8 @@ const CODE_BUILD_PLAN_CHANGED: &str = "build_plan_changed";
 /// El código de un Update bloqueado por su preflight, sin
 /// descargar ni reiniciar nada.
 const CODE_UPDATE_BLOCKED: &str = "update_blocked";
+const CODE_ROLLBACK_BLOCKED: &str = "rollback_blocked";
+const CODE_ROLLBACK_PLAN_CHANGED: &str = "rollback_plan_changed";
 
 /// El código de un Update cuya membresía cambió desde el plan
 /// confirmado: se confirma de nuevo o no se ejecuta.
@@ -389,6 +391,15 @@ pub enum AppError {
     /// La membresía cambió entre el plan de Update y su ejecución.
     #[error("{0}")]
     UpdatePlanChanged(String),
+
+    /// La vuelta atrás o su descarte bloquearon sin tocar nada.
+    #[error("{0}")]
+    RollbackBlocked(String),
+
+    /// La membresía compartida cambió entre el plan de
+    /// vuelta atrás y su ejecución.
+    #[error("{0}")]
+    RollbackPlanChanged(String),
 
     /// El preflight de política bloqueó la ejecución
     /// sin tocar nada.
@@ -610,6 +621,10 @@ impl IntoResponse for AppError {
             Self::UpdateBlocked(motivo) => (StatusCode::CONFLICT, CODE_UPDATE_BLOCKED, motivo),
             Self::UpdatePlanChanged(motivo) => {
                 (StatusCode::CONFLICT, CODE_UPDATE_PLAN_CHANGED, motivo)
+            }
+            Self::RollbackBlocked(motivo) => (StatusCode::CONFLICT, CODE_ROLLBACK_BLOCKED, motivo),
+            Self::RollbackPlanChanged(motivo) => {
+                (StatusCode::CONFLICT, CODE_ROLLBACK_PLAN_CHANGED, motivo)
             }
             Self::AutoUpdateBlocked(motivo) => {
                 (StatusCode::CONFLICT, CODE_AUTO_UPDATE_BLOCKED, motivo)

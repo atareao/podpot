@@ -3,7 +3,8 @@
 Estado: hecho en el PR 4 de la fase 5, con actualizar
 desde la lista y la comprobación periódica en el PR 5
 —ver `docs/actualizacion-global-periodica.md`—; la
-vuelta atrás manual es el PR 6 y la automática el
+vuelta atrás manual en el PR 6 —ver
+`docs/vuelta-atras-manual.md`— y la automática en el
 PR 7; el cierre el PR 8. La puerta de release sigue
 abierta sin excepción: nada de esto autoriza fusionar a
 `main` ni publicar release hasta probar el ejemplo en

@@ -885,3 +885,10 @@ El plan y la ejecución de la actualización global SHALL vivir en mutaciones co
 #### Scenario: Seleccionados sin la propia
 - **WHEN** una sesión válida sin autenticación reciente actualiza seleccionados sin la propia
 - **THEN** SHALL aceptarse como trabajo sin pedir reautenticación
+
+### Requirement: Rutas de vuelta atrás tras la cerradura
+El plan y la ejecución de vuelta atrás y de su descarte SHALL vivir en las mutaciones tras la cerradura con CSRF y SHALL pedir reautenticación reciente en las dos llamadas. La membresía cambiada SHALL contestar `rollback_plan_changed` y el plan bloqueado `rollback_blocked`, sin reetiquetar nada en ninguno de los dos casos.
+
+#### Scenario: Plan sin reautenticación reciente
+- **WHEN** se pide el plan de vuelta atrás con autenticación antigua
+- **THEN** SHALL bloquearse pidiendo reautenticarse sin enseñar el plan como ejecutable

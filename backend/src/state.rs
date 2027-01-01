@@ -22,7 +22,8 @@ use crate::consumo::{ColectorConsumo, ObjetivosDelModelo};
 use crate::editor::generador::ValidadorQuadlet;
 use crate::periodica::Planificador;
 use crate::podman::{
-    BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman, TerminalPodman,
+    BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman, ReetiquetadorPodman,
+    TerminalPodman,
 };
 use crate::registros::HubDeRegistros;
 use crate::systemd::SystemdClient;
@@ -73,6 +74,11 @@ pub struct AppState {
     /// separado del inventario y del borrador: Update descarga por
     /// aquí, sin credenciales del Quadlet y con progreso acotado.
     pub descarga_podman: Arc<dyn DescargadorPodman>,
+    /// El reetiquetador de imágenes de Podman, puerto separado:
+    /// la vuelta atrás manual y el descarte ponen la referencia
+    /// declarada sobre la anterior o la candidata por aquí, sin
+    /// editar el Quadlet ni descargar nada.
+    pub reetiquetado_podman: Arc<dyn ReetiquetadorPodman>,
     /// El puerto de validación con el generador Quadlet.
     ///
     /// Detrás de un `Arc<dyn …>` como los demás puertos: en
@@ -176,6 +182,7 @@ impl AppState {
         inventario: Arc<dyn FuenteInventario>,
         borrado_podman: Arc<dyn BorradorPodman>,
         descarga_podman: Arc<dyn DescargadorPodman>,
+        reetiquetado_podman: Arc<dyn ReetiquetadorPodman>,
         medidor_podman: Arc<dyn MedidorPodman>,
         terminal_podman: Arc<dyn TerminalPodman>,
         generador: Arc<dyn ValidadorQuadlet>,
@@ -217,6 +224,7 @@ impl AppState {
             inventario,
             borrado_podman,
             descarga_podman,
+            reetiquetado_podman,
             generador,
             terminal_podman,
             sesiones_terminal: RegistroSesionesTerminal::new(),

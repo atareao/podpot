@@ -86,11 +86,23 @@ armada y aprobación expresa—.
    temporizador nativo la misma noche, webhook de
    disponible una vez por digest y página con selección,
    todo, resumen y estado de la periódica; guía
-   `docs/actualizacion-global-periodica.md`. Pendiente
-   de subida, CI y fusión por orden expresa.
-6. Vuelta atrás manual; la protección en limpieza se
-   adelantó al PR 5.
-   Pendiente.
+   `docs/actualizacion-global-periodica.md`. Fusionado
+   en el #116.
+6. **Vuelta atrás manual y protección en limpieza.**
+   Hecho en local en `feature/manual-rollback`: puerto
+   de reetiquetado separado por la API compat, plan
+   exacto con todos los que comparten la referencia y
+   bloqueo si alguno no entra, reetiquetado de la
+   anterior con la referencia efectiva sin editar el
+   Quadlet, reinicio solo de lo que corría y parado
+   pendiente de arranque, marca revertida en tarjeta y
+   ficha con aviso del temporizador nativo, candidata
+   bloqueada en comprobación y global y confirmación
+   expresa en Update manual, descarte que reetiqueta la
+   candidata sin reiniciar y libera la protección,
+   caducidad por plazo y limpieza sin ofrecer la
+   protegida; guía `docs/vuelta-atras-manual.md`.
+   Pendiente de subida, CI y fusión por orden expresa.
 7. Vuelta atrás automática y vigilancia acotada.
    Pendiente.
 8. Cierre de la fase 5. Pendiente.
