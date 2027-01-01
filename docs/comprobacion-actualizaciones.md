@@ -5,7 +5,8 @@ desde la lista y la comprobación periódica en el PR 5
 —ver `docs/actualizacion-global-periodica.md`—; la
 vuelta atrás manual en el PR 6 —ver
 `docs/vuelta-atras-manual.md`— y la automática en el
-PR 7; el cierre el PR 8. La puerta de release sigue
+PR 7, con la fase 5 cerrada en `development` al
+fusionar su cierre. La puerta de release sigue
 abierta sin excepción: nada de esto autoriza fusionar a
 `main` ni publicar release hasta probar el ejemplo en
 la máquina de Lorenzo —comprobación contra sus

@@ -154,9 +154,8 @@ actualizaciones separado y sin base de datos; sin los
 montajes mínimos la página es de solo lectura y nombra el
 montaje exacto. La política por defecto manda en los
 servicios nuevos y se puede aplicar a los existentes con
-lista exacta; la comprobación periódica y el plazo de
-vuelta atrás ya mandan, y la ventana automática empezará
-a mandar con su pieza de la fase 5. Ver
+lista exacta; la comprobación periódica, el plazo de
+vuelta atrás y la ventana automática ya mandan. Ver
 [`docs/ajustes.md`](docs/ajustes.md).
 
 La política de autoactualización gobernada ya está: cada
@@ -211,17 +210,18 @@ que duerme fuera de ventana. Ver
 y [`docs/vuelta-atras-automatica.md`](docs/vuelta-atras-automatica.md).
 
 Lo que podpot **todavía no es**, cada cosa con su fase:
-el cierre de la fase 5,
-y el despliegue especificado completo con el HOME
+el despliegue especificado completo con el HOME
 entero montado e interfaz bilingüe (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
 seguro y ciclo de vida por capas), 3 (acciones completas y
-logs de journald) y 4 (consumo, terminal y limpieza
-protegida) están cerradas en `development` y la fase 5 está
-en curso; ver `plans/PLAN-033-ARCHIVED.md`,
+logs de journald), 4 (consumo, terminal y limpieza
+protegida) y 5 (actualizaciones gobernadas y ajustes)
+están cerradas en `development` al fusionar este cierre;
+ver `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
-`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037.md` y la guía
-del editor [`docs/editor-seguro.md`](docs/editor-seguro.md).
+`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`
+y la guía del editor
+[`docs/editor-seguro.md`](docs/editor-seguro.md).
 Nada de esto autoriza release: el ejemplo Quadlet aún tiene
 que probarse en una máquina real —generador montado y
 journal montado y leído de verdad, consumo y terminal
@@ -229,10 +229,13 @@ contra Podman real, limpieza sin tocar lo referenciado en
 casa, ajustes persistidos con los montajes del ejemplo y
 política cambiada contra Podman real con la etiqueta
 efectiva comprobada tras recrear, temporizador contra
-systemd real, comprobación contra registros reales y
-actualización global contra Podman real incluidos—, la ligereza
-medirse allí en reposo y mirando y
-la release aprobarse expresamente.
+systemd real, comprobación contra registros reales,
+actualización global y vuelta atrás manual y automática
+contra Podman real y limpieza sin ofrecer la anterior
+protegida incluidos—, la ligereza medirse allí en
+reposo, mirando, con la periódica armada, durante una
+comprobación y con vigilancia en ventana, la tabla de
+ligereza rellenarse y la release aprobarse expresamente.
 
 ¿Vienes de la agrupación por prefijo o de `groups.toml`? La guía de
 migración es [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md):

@@ -1,9 +1,10 @@
 # Vuelta atrás manual
 
 Estado: hecho en el PR 6 de la fase 5, fusionado en el
-#117, con la vuelta atrás automática del PR 7 en local
-—ver `docs/vuelta-atras-automatica.md`—; el cierre es el
-PR 8. La puerta de release sigue abierta sin excepción:
+#117, con la vuelta atrás automática en el PR 7
+—ver `docs/vuelta-atras-automatica.md`— y la fase 5
+cerrada en `development` al fusionar su cierre. La
+puerta de release sigue abierta sin excepción:
 nada de esto autoriza fusionar a `main` ni publicar
 release hasta probar el ejemplo en la máquina de Lorenzo
 —vuelta atrás y descarte contra su Podman real, limpieza

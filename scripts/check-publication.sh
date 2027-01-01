@@ -15,9 +15,11 @@
 # ausente o sin enlazar, plan de la fase 3 sin archivar, vigilante
 # interno de jobs reaparecido) o consumo, terminal o limpieza
 # vendidos como no hechos, guías de la fase 4 ausentes o sin
-# enlazar, plan de la fase 4 sin archivar, resto de la fase 5
-# vendido como hecho o Ajustes sin guía, sin montajes mínimos
-# o sin plan.
+# enlazar, plan de la fase 4 sin archivar, o actualizaciones
+# gobernadas y Ajustes vendidos como no hechos, guías de la
+# fase 5 ausentes o sin enlazar, plan de la fase 5 sin
+# archivar, fase 6 vendida como hecha o release como
+# autorizada.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -233,12 +235,6 @@ fi
 if grep -qE 'fase 4 en curso' AGENTS.md; then
     fail "AGENTS.md vende la fase 4 como en curso o en local"
 fi
-if grep -qiE 'governed auto-update is in|settings page is in' README.md; then
-    fail "README.md vende la fase 5 como hecha"
-fi
-if grep -qiE 'auto-update gobernado ya está|ajustes ya están|vuelta atrás automática ya está' README.es.md; then
-    fail "README.es.md vende la fase 5 como hecha"
-fi
 for guia in consumo-colector terminal-backend limpieza-protegida; do
     if [ ! -f "docs/${guia}.md" ]; then
         fail "falta la guía de la fase 4 docs/${guia}.md"
@@ -269,8 +265,10 @@ else
         || fail "el plan archivado de la fase 4 no anota la puerta de release"
 fi
 
-# Fase 5 PR 1: Ajustes en HOME es el estado; el resto de la
-# fase no se vende como hecho.
+# Fase 5: Ajustes en HOME, política y temporizador
+# gobernados, comprobación, actualización global y
+# periódica y vuelta atrás manual y automática son el
+# estado; la fase 6 y la release no se venden como hechas.
 if [ ! -f docs/ajustes.md ]; then
     fail "falta la guía de Ajustes docs/ajustes.md"
 else
@@ -281,13 +279,18 @@ else
     grep -q 'solo lectura' docs/ajustes.md \
         || fail "la guía de Ajustes no dice el degradado sin montaje"
 fi
-if [ ! -f plans/PLAN-037.md ]; then
-    fail "falta plans/PLAN-037.md con la fase 5 en curso"
+if [ -e plans/PLAN-037.md ]; then
+    fail "plans/PLAN-037.md sigue sin archivar tras cerrar la fase 5"
+fi
+if [ ! -f plans/PLAN-037-ARCHIVED.md ]; then
+    fail "falta plans/PLAN-037-ARCHIVED.md con la fase 5 cerrada"
 else
-    grep -q 'plans/PLAN-037\.md' README.md \
-        || fail "README.md no enlaza el plan de la fase 5"
-    grep -q 'plans/PLAN-037\.md' README.es.md \
-        || fail "README.es.md no enlaza el plan de la fase 5"
+    grep -q 'plans/PLAN-037-ARCHIVED\.md' README.md \
+        || fail "README.md no enlaza el plan archivado de la fase 5"
+    grep -q 'plans/PLAN-037-ARCHIVED\.md' README.es.md \
+        || fail "README.es.md no enlaza el plan archivado de la fase 5"
+    grep -q 'Puerta de release' plans/PLAN-037-ARCHIVED.md \
+        || fail "el plan archivado de la fase 5 no anota la puerta de release"
 fi
 if grep -qiE 'settings \(phase 5|webhook URL moves to settings' README.md; then
     fail "README.md vende Ajustes como no hecho"
@@ -296,9 +299,7 @@ if grep -qiE 'se muda a ajustes ahí' README.es.md; then
     fail "README.es.md vende la mudanza del webhook como pendiente"
 fi
 
-# Fase 5 PR 2: la política gobernada es el estado; la
-# comprobación y la vuelta atrás no se venden como
-# hechos.
+# Fase 5 PR 2: la política gobernada es el estado.
 if [ ! -f docs/politica-autoactualizacion.md ]; then
     fail "falta la guía de política docs/politica-autoactualizacion.md"
 else
@@ -311,16 +312,14 @@ else
     grep -q 'puerta de release' docs/politica-autoactualizacion.md \
         || fail "la guía de política no dice la puerta de release abierta"
 fi
-if grep -qiE 'shown, not governed|timer is not governed|checking is in' README.md; then
-    fail "README.md vende la política como no gobernada o el resto como hecho"
+if grep -qiE 'shown, not governed|timer is not governed' README.md; then
+    fail "README.md vende la política como no gobernada"
 fi
-if grep -qiE 'se enseña, no se gobierna|aún no se gobierna|vuelta atrás automática ya está|comprobación ya está' README.es.md; then
-    fail "README.es.md vende la política como no gobernada o el resto como hecho"
+if grep -qiE 'se enseña, no se gobierna|aún no se gobierna' README.es.md; then
+    fail "README.es.md vende la política como no gobernada"
 fi
 
-# Fase 5 PR 3: el temporizador gobernado es el estado;
-# la comprobación en seco, la periódica y la vuelta
-# atrás no se venden como hechos.
+# Fase 5 PR 3: el temporizador gobernado es el estado.
 if [ ! -f docs/temporizador-autoactualizacion.md ]; then
     fail "falta la guía del temporizador docs/temporizador-autoactualizacion.md"
 else
@@ -335,16 +334,9 @@ else
 fi
 grep -q 'podman-auto-update.timer.d:%h/.config/systemd/user/podman-auto-update.timer.d' examples/podpot.container \
     || fail "el ejemplo no monta el directorio de drop-ins del temporizador"
-if grep -qiE 'dry-run checking is in|periodic checking is in' README.md; then
-    fail "README.md vende la comprobación como hecha"
-fi
-if grep -qiE 'comprobación en seco ya está|comprobación periódica ya está' README.es.md; then
-    fail "README.es.md vende la comprobación como hecha"
-fi
 
 # Fase 5 PR 5: comprobación, actualizar desde la lista
-# y periódica son el estado; la vuelta atrás automática
-# no se vende como hecha.
+# y periódica son el estado.
 if [ ! -f docs/comprobacion-actualizaciones.md ]; then
     fail "falta la guía de comprobación docs/comprobacion-actualizaciones.md"
 else
@@ -372,8 +364,7 @@ else
         || fail "la guía global no dice la puerta de release abierta"
 fi
 
-# Fase 5 PR 6: la vuelta atrás manual es el estado; la
-# automática es el PR 7.
+# Fase 5 PR 6: la vuelta atrás manual es el estado.
 if [ ! -f docs/vuelta-atras-manual.md ]; then
     fail "falta la guía de vuelta atrás docs/vuelta-atras-manual.md"
 else
@@ -389,8 +380,10 @@ else
         || fail "la guía de vuelta atrás no dice la puerta de release abierta"
 fi
 
-# Fase 5 PR 7: la vuelta atrás automática es el estado;
-# el cierre de la fase no se vende como hecho.
+# Fase 5 PR 7 y cierre: la vuelta atrás automática es
+# el estado y la fase está cerrada al fusionar el
+# cierre; la fase 6 y la release no se venden como
+# hechas ni autorizadas.
 if [ ! -f docs/vuelta-atras-automatica.md ]; then
     fail "falta la guía de vuelta automática docs/vuelta-atras-automatica.md"
 else
@@ -403,12 +396,24 @@ else
     grep -q 'puerta de release' docs/vuelta-atras-automatica.md \
         || fail "la guía de vuelta automática no dice la puerta de release abierta"
 fi
-if grep -qiE 'phase 5 is closed|fase 5 está cerrada' README.md README.es.md; then
-    fail "README vende la fase 5 como cerrada"
+if grep -qiE 'phase 5 is under way|phase 5 closing|rest of phase 5|settings \(phase 5|governed auto-update \(phase 5|rollback \(phase 5' README.md; then
+    fail "README.md vende la fase 5 como no hecha o en curso"
+fi
+if grep -qiE 'fase 5 está en curso|el cierre de la fase 5|ajustes \(fase 5|vuelta atrás \(fase 5' README.es.md; then
+    fail "README.es.md vende la fase 5 como no hecha o en curso"
+fi
+if grep -qE 'fase 5 en curso|cierre pendiente' AGENTS.md; then
+    fail "AGENTS.md vende la fase 5 como en curso o con el cierre pendiente"
+fi
+if grep -qiE 'bilingual interface is in|full specified deployment is in|phase 6 is closed|release is authorized' README.md; then
+    fail "README.md vende la fase 6 como hecha o la release como autorizada"
+fi
+if grep -qiE 'interfaz bilingüe ya está|despliegue especificado completo ya está|fase 6 está cerrada|release está autorizada' README.es.md; then
+    fail "README.es.md vende la fase 6 como hecha o la release como autorizada"
 fi
 
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME, política gobernada, temporizador gobernado, comprobación sin descargar, actualización global, periódica, vuelta atrás manual y automática de la fase 5 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4 y actualizaciones gobernadas con Ajustes de la fase 5 como estado, sin vender la fase 6 ni la release."

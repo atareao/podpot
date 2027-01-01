@@ -154,9 +154,8 @@ separately and no database; without the minimal mounts the
 page is read-only and names the exact mount. The default
 auto-update policy governs new services and can be
 applied to existing ones with an exact list; periodic
-checking and the rollback retention already govern, and
-the automatic rollback window starts governing with its
-phase 5 piece. See
+checking, the rollback retention and the automatic
+rollback window already govern. See
 [`docs/ajustes.md`](docs/ajustes.md) (Spanish).
 
 Governed auto-update policy is in: every service and
@@ -213,17 +212,17 @@ and [`docs/vuelta-atras-automatica.md`](docs/vuelta-atras-automatica.md)
 (Spanish).
 
 What podpot is **not** yet, each with its phase:
-the phase 5 closing (rest of phase 5),
-and the full specified deployment with the whole HOME
+the full specified deployment with the whole HOME
 mounted plus bilingual interface (phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe
 editor and layered lifecycle), 3 (complete actions and
-journald logs) and 4 (usage, terminal and protected
-cleanup) are closed in `development`, and phase 5 is under
-way; see `plans/PLAN-033-ARCHIVED.md`,
+journald logs), 4 (usage, terminal and protected
+cleanup) and 5 (governed updates and settings) are
+closed in `development` once this closing merges; see
+`plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
-`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037.md` and the
-editor guide
+`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`
+and the editor guide
 [`docs/editor-seguro.md`](docs/editor-seguro.md) (Spanish).
 None of this authorises a release: the example Quadlet still
 has to be proven on a real machine —mounted generator and
@@ -232,10 +231,13 @@ real Podman, cleanup without touching anything referenced
 at home, settings persisted with the example mounts and
 policy changed against real Podman with the effective
 label checked after recreating, timer against real
-systemd, checking against real registries and global
-updating against real Podman included—, lightness
-measured there at rest and while
-watching, and a release approved expressly.
+systemd, checking against real registries, global
+updating and manual and automatic rollback against real
+Podman and cleanup never offering the protected previous
+image included—, lightness measured there at rest, while
+watching, with periodic checking armed, during a check
+and with rollback watching in its window, the lightness
+table filled in, and a release approved expressly.
 
 Coming from prefix grouping or `groups.toml`? The migration guide is
 [`docs/migracion-fase-1.md`](docs/migracion-fase-1.md) (Spanish): label

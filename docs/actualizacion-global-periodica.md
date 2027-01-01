@@ -3,8 +3,9 @@
 Estado: hecho en el PR 5 de la fase 5, con la vuelta
 atrás manual en el PR 6 —ver
 `docs/vuelta-atras-manual.md`— y la automática en el
-PR 7 —ver `docs/vuelta-atras-automatica.md`—; el cierre
-el PR 8. La puerta de release sigue abierta sin excepción:
+PR 7 —ver `docs/vuelta-atras-automatica.md`—, con la
+fase 5 cerrada en `development` al fusionar su cierre.
+La puerta de release sigue abierta sin excepción:
 nada de esto autoriza fusionar a `main` ni publicar
 release hasta probar el ejemplo en la máquina de
 Lorenzo —actualización global y vuelta atrás contra su
