@@ -24,8 +24,9 @@ use async_trait::async_trait;
 use tokio::sync::{broadcast, watch};
 
 use super::{
-    ActiveState, SystemdClient, SystemdError, UnidadCargada, UnitAction, UnitFileState, UnitName,
-    UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
+    ActiveState, CalendarioNativo, EstadoTemporizador, SERVICIO_AUTOUPDATE, SystemdClient,
+    SystemdError, TEMPORIZADOR_AUTOUPDATE, UnidadCargada, UnidadNativa, UnitAction, UnitFileState,
+    UnitName, UnitOrigin, UnitStatus, UnitWatcher, exigir_quadlet,
 };
 
 /// Cuántos avisos de cambio caben antes de perder el más viejo.
@@ -77,6 +78,12 @@ pub struct FakeSystemd {
     /// espera a que la abra. Es lo que permite medir un trabajo
     /// en curso y otro en cola sin reloj de pared.
     puerta: Mutex<Option<watch::Receiver<bool>>>,
+    /// El temporizador nativo que conoce: ausente por
+    /// defecto, como una distribución sin la unidad.
+    temporizador: Mutex<EstadoTemporizador>,
+    /// Las operaciones del temporizador ejecutadas, en
+    /// orden: activar, parar, reiniciar y lanzar.
+    operaciones_temporizador: Mutex<Vec<String>>,
 }
 
 impl Default for FakeSystemd {
@@ -100,6 +107,15 @@ impl FakeSystemd {
             recarga_falla: std::sync::atomic::AtomicBool::new(false),
             avisos,
             puerta: Mutex::new(None),
+            temporizador: Mutex::new(EstadoTemporizador {
+                timer: UnidadNativa::ausente(TEMPORIZADOR_AUTOUPDATE),
+                service: UnidadNativa::ausente(SERVICIO_AUTOUPDATE),
+                calendars: Vec::new(),
+                next_elapse_at_ms: None,
+                last_trigger_at_ms: None,
+                service_command: None,
+            }),
+            operaciones_temporizador: Mutex::new(Vec::new()),
         }
     }
 
@@ -123,7 +139,7 @@ impl FakeSystemd {
     /// por [`UnitStatus::is_quadlet`]: sin él no serían quadlets y el doble de
     /// muestra saldría vacío.
     pub fn demo() -> Self {
-        Self::con([
+        let doble = Self::con([
             UnitStatus {
                 name: UnitName::sin_validar("podpot-demo-db.service"),
                 active_state: ActiveState::Active,
@@ -138,7 +154,41 @@ impl FakeSystemd {
                 unit_file_state: UnitFileState::Generated,
                 origin: UnitOrigin::desde("podpot-demo-web.container"),
             },
-        ])
+        ]);
+        doble.fijar_temporizador(EstadoTemporizador {
+            timer: UnidadNativa {
+                name: TEMPORIZADOR_AUTOUPDATE.to_owned(),
+                exists: true,
+                load_state: Some("loaded".to_owned()),
+                active_state: Some(ActiveState::Inactive),
+                sub_state: Some("dead".to_owned()),
+                unit_file_state: Some(UnitFileState::Disabled),
+                fragment_path: Some("/usr/lib/systemd/user/podman-auto-update.timer".to_owned()),
+                drop_in_paths: Vec::new(),
+            },
+            service: UnidadNativa {
+                name: SERVICIO_AUTOUPDATE.to_owned(),
+                exists: true,
+                load_state: Some("loaded".to_owned()),
+                active_state: Some(ActiveState::Inactive),
+                sub_state: Some("dead".to_owned()),
+                unit_file_state: Some(UnitFileState::Static),
+                fragment_path: Some("/usr/lib/systemd/user/podman-auto-update.service".to_owned()),
+                drop_in_paths: Vec::new(),
+            },
+            calendars: vec![CalendarioNativo {
+                base: "OnCalendar".to_owned(),
+                spec: "*-*-* 00:00:00".to_owned(),
+                next_elapse_at_ms: None,
+            }],
+            next_elapse_at_ms: None,
+            last_trigger_at_ms: None,
+            service_command: Some(vec![vec![
+                "/usr/bin/podman".to_owned(),
+                "auto-update".to_owned(),
+            ]]),
+        });
+        doble
     }
 
     /// Fija cuándo entró en activo una unidad, para la marca de
@@ -216,6 +266,37 @@ impl FakeSystemd {
             conocida.active_state = estado;
         }
         self.notificar();
+    }
+
+    /// Fija el estado del temporizador nativo que conoce.
+    pub fn fijar_temporizador(&self, estado: EstadoTemporizador) {
+        *self
+            .temporizador
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner()) = estado;
+    }
+
+    /// El estado actual del temporizador, para medir.
+    pub fn temporizador_actual(&self) -> EstadoTemporizador {
+        self.temporizador
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
+    }
+
+    /// Las operaciones del temporizador ejecutadas, en orden.
+    pub fn operaciones_temporizador(&self) -> Vec<String> {
+        self.operaciones_temporizador
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .clone()
+    }
+
+    fn anotar_operacion(&self, operacion: &str) {
+        self.operaciones_temporizador
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .push(operacion.to_owned());
     }
 
     /// Toma el candado de las unidades sin poder entrar en pánico.
@@ -338,6 +419,108 @@ impl SystemdClient for FakeSystemd {
         }
 
         Ok(estado.clone())
+    }
+
+    async fn temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        Ok(self.temporizador_actual())
+    }
+
+    async fn activar_temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        let mut estado = self
+            .temporizador
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner());
+        if let Some(degradado) = estado.timer.degradado_temporizador() {
+            return Err(SystemdError::UnitRejected {
+                unit: TEMPORIZADOR_AUTOUPDATE.to_owned(),
+                causa: degradado.message.into(),
+            });
+        }
+        estado.timer.unit_file_state = Some(UnitFileState::Enabled);
+        estado.timer.active_state = Some(ActiveState::Active);
+        estado.timer.sub_state = Some("waiting".to_owned());
+        if estado.next_elapse_at_ms.is_none() {
+            estado.next_elapse_at_ms = estado
+                .calendars
+                .first()
+                .and_then(|calendario| calendario.next_elapse_at_ms);
+        }
+        let resultado = estado.clone();
+        drop(estado);
+        self.anotar_operacion("activar");
+        self.notificar();
+        Ok(resultado)
+    }
+
+    async fn parar_temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        let mut estado = self
+            .temporizador
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner());
+        if let Some(degradado) = estado.timer.degradado_temporizador() {
+            return Err(SystemdError::UnitRejected {
+                unit: TEMPORIZADOR_AUTOUPDATE.to_owned(),
+                causa: degradado.message.into(),
+            });
+        }
+        estado.timer.unit_file_state = Some(UnitFileState::Disabled);
+        estado.timer.active_state = Some(ActiveState::Inactive);
+        estado.timer.sub_state = Some("dead".to_owned());
+        estado.next_elapse_at_ms = None;
+        let resultado = estado.clone();
+        drop(estado);
+        self.anotar_operacion("parar");
+        self.notificar();
+        Ok(resultado)
+    }
+
+    async fn reiniciar_temporizador(&self) -> Result<EstadoTemporizador, SystemdError> {
+        let mut estado = self
+            .temporizador
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner());
+        if let Some(degradado) = estado.timer.degradado_temporizador() {
+            return Err(SystemdError::UnitRejected {
+                unit: TEMPORIZADOR_AUTOUPDATE.to_owned(),
+                causa: degradado.message.into(),
+            });
+        }
+        estado.timer.active_state = Some(ActiveState::Active);
+        estado.timer.sub_state = Some("waiting".to_owned());
+        let resultado = estado.clone();
+        drop(estado);
+        self.anotar_operacion("reiniciar");
+        self.notificar();
+        Ok(resultado)
+    }
+
+    async fn lanzar_autoactualizacion(
+        &self,
+        _espera: std::time::Duration,
+    ) -> Result<EstadoTemporizador, SystemdError> {
+        let estado = self.temporizador_actual();
+        if let Some(degradado) = estado.service.degradado_servicio() {
+            return Err(SystemdError::UnitRejected {
+                unit: SERVICIO_AUTOUPDATE.to_owned(),
+                causa: degradado.message.into(),
+            });
+        }
+        if self
+            .fallos
+            .lock()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .contains(SERVICIO_AUTOUPDATE)
+        {
+            self.anotar_operacion("lanzar");
+            return Err(SystemdError::OperationFailed {
+                unit: SERVICIO_AUTOUPDATE.to_owned(),
+                action: "auto-update-run",
+                result: "failed".to_owned(),
+            });
+        }
+        self.anotar_operacion("lanzar");
+        self.notificar();
+        Ok(estado)
     }
 
     async fn reload(&self) -> Result<(), SystemdError> {

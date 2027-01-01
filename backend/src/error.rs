@@ -174,6 +174,9 @@ const CODE_PARTIAL_AUTO_UPDATE: &str = "partial_auto_update";
 /// El código de un plan de política cuya membresía o
 /// política de Ajustes cambió desde el plan.
 const CODE_AUTO_UPDATE_PLAN_CHANGED: &str = "auto_update_plan_changed";
+const CODE_TIMER_BLOCKED: &str = "timer_blocked";
+const CODE_TIMER_READ_ONLY: &str = "timer_read_only";
+const CODE_TIMER_INVALID: &str = "timer_invalid";
 
 /// El código de un borrado bloqueado antes de tocar nada; el detalle
 /// trae el motivo y quién usa el recurso si el bloqueo es por uso.
@@ -397,6 +400,24 @@ pub enum AppError {
     #[error("{0}")]
     AutoUpdatePlanChanged(String),
 
+    /// El temporizador nativo está degradado o su hora
+    /// bloqueada, sin tocar nada.
+    #[error("{0}")]
+    TimerBlocked(String),
+
+    /// La hora del temporizador no es válida.
+    #[error("{0}")]
+    TimerInvalid(String),
+
+    /// La hora en solo lectura degradada, con su montaje.
+    #[error("{reason}")]
+    TimerReadOnly {
+        /// Motivo en llano.
+        reason: String,
+        /// Montaje exacto que lo resuelve.
+        missing_mount: String,
+    },
+
     /// El contenedor no tiene ninguna shell de la lista.
     #[error("{0}")]
     TerminalNoShell(String),
@@ -485,6 +506,18 @@ impl IntoResponse for AppError {
                 return ErrorResponse::con_detalle(
                     StatusCode::SERVICE_UNAVAILABLE,
                     CODE_SETTINGS_READ_ONLY,
+                    reason,
+                    serde_json::json!({ "missing_mount": missing_mount }),
+                )
+                .into_response();
+            }
+            Self::TimerReadOnly {
+                reason,
+                missing_mount,
+            } => {
+                return ErrorResponse::con_detalle(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    CODE_TIMER_READ_ONLY,
                     reason,
                     serde_json::json!({ "missing_mount": missing_mount }),
                 )
@@ -584,6 +617,10 @@ impl IntoResponse for AppError {
             Self::AutoUpdatePlanChanged(motivo) => {
                 (StatusCode::CONFLICT, CODE_AUTO_UPDATE_PLAN_CHANGED, motivo)
             }
+            Self::TimerBlocked(motivo) => (StatusCode::CONFLICT, CODE_TIMER_BLOCKED, motivo),
+            Self::TimerInvalid(motivo) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, CODE_TIMER_INVALID, motivo)
+            }
             Self::TerminalNoShell(motivo) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
                 CODE_TERMINAL_NO_SHELL,
@@ -605,7 +642,9 @@ impl IntoResponse for AppError {
                 (StatusCode::CONFLICT, CODE_SETTINGS_CONFLICT, motivo)
             }
             // Traducidos arriba con su detalle; aquí no llegan.
-            Self::SettingsInvalid(_) | Self::SettingsReadOnly { .. } => (
+            Self::SettingsInvalid(_)
+            | Self::SettingsReadOnly { .. }
+            | Self::TimerReadOnly { .. } => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 CODE_INTERNAL,
                 INTERNAL_MESSAGE.to_owned(),

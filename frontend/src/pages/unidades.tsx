@@ -435,6 +435,9 @@ export default function Unidades() {
         <Link to="/limpieza" className="podpot-enlace-boton">
           Limpieza protegida
         </Link>
+        <Link to="/actualizaciones" className="podpot-enlace-boton">
+          Actualizaciones
+        </Link>
         <Link to="/ajustes" className="podpot-enlace-boton">
           Ajustes
         </Link>

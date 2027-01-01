@@ -25,6 +25,7 @@ pub mod politica;
 pub mod quadlets;
 pub mod response;
 pub mod security;
+pub mod temporizador;
 pub mod terminal;
 pub mod update;
 
@@ -116,6 +117,10 @@ pub fn router(state: AppState) -> Router {
         .route("/model", get(modelo::instantanea))
         .route("/actions", get(acciones::ultimas))
         .route("/settings", get(ajustes::obtener_ajustes))
+        .route(
+            "/auto-update/timer",
+            get(temporizador::obtener_temporizador),
+        )
         .route("/jobs/{id}", get(jobs::obtener))
         .route("/quadlets/{name}", get(quadlets::leer))
         .route("/editor/generator", get(editor::estado_generador))
@@ -182,6 +187,26 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/model/entities/{file}/auto-update",
             post(politica::ejecutar_servicio),
+        )
+        .route(
+            "/auto-update/timer/enable",
+            post(temporizador::activar_temporizador),
+        )
+        .route(
+            "/auto-update/timer/disable",
+            post(temporizador::parar_temporizador),
+        )
+        .route(
+            "/auto-update/timer/run",
+            post(temporizador::lanzar_inmediata),
+        )
+        .route(
+            "/auto-update/timer/schedule",
+            post(temporizador::cambiar_hora),
+        )
+        .route(
+            "/auto-update/timer/schedule/remove",
+            post(temporizador::quitar_hora_propia),
         )
         .route("/jobs/{id}/cancel", post(jobs::cancelar))
         .route("/cleanup/plan", post(limpieza::plan_limpieza))

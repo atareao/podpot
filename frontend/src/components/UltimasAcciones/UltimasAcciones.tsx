@@ -47,6 +47,11 @@ const ACCIONES: Record<string, string> = {
   'auto-update': 'Cambiar política',
   'auto-update-default-apply-plan': 'Plan de aplicar el defecto',
   'auto-update-default-apply': 'Aplicar el defecto',
+  'timer-enable': 'Activar el temporizador',
+  'timer-disable': 'Parar el temporizador',
+  'timer-schedule': 'Cambiar la hora del temporizador',
+  'timer-schedule-remove': 'Quitar la hora propia',
+  'timer-run': 'Actualización inmediata',
 }
 
 /** El resultado en lenguaje llano; lo desconocido, crudo. */

@@ -296,9 +296,9 @@ if grep -qiE 'se muda a ajustes ahí' README.es.md; then
     fail "README.es.md vende la mudanza del webhook como pendiente"
 fi
 
-# Fase 5 PR 2: la política gobernada es el estado; el
-# temporizador, la comprobación y la vuelta atrás no se
-# venden como hechos.
+# Fase 5 PR 2: la política gobernada es el estado; la
+# comprobación y la vuelta atrás no se venden como
+# hechos.
 if [ ! -f docs/politica-autoactualizacion.md ]; then
     fail "falta la guía de política docs/politica-autoactualizacion.md"
 else
@@ -311,15 +311,39 @@ else
     grep -q 'puerta de release' docs/politica-autoactualizacion.md \
         || fail "la guía de política no dice la puerta de release abierta"
 fi
-if grep -qiE 'shown, not governed|timer is governed from the panel|rollback is in' README.md; then
+if grep -qiE 'shown, not governed|timer is not governed|rollback is in|checking is in' README.md; then
     fail "README.md vende la política como no gobernada o el resto como hecho"
 fi
-if grep -qiE 'se enseña, no se gobierna|temporizador ya se gobierna|vuelta atrás ya está' README.es.md; then
+if grep -qiE 'se enseña, no se gobierna|aún no se gobierna|vuelta atrás ya está|comprobación ya está' README.es.md; then
     fail "README.es.md vende la política como no gobernada o el resto como hecho"
+fi
+
+# Fase 5 PR 3: el temporizador gobernado es el estado;
+# la comprobación en seco, la periódica y la vuelta
+# atrás no se venden como hechos.
+if [ ! -f docs/temporizador-autoactualizacion.md ]; then
+    fail "falta la guía del temporizador docs/temporizador-autoactualizacion.md"
+else
+    grep -q 'docs/temporizador-autoactualizacion\.md' README.md \
+        || fail "README.md no enlaza la guía del temporizador"
+    grep -q 'docs/temporizador-autoactualizacion\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía del temporizador"
+    grep -q '50-podpot.conf' docs/temporizador-autoactualizacion.md \
+        || fail "la guía del temporizador no dice el drop-in propio"
+    grep -q 'puerta de release' docs/temporizador-autoactualizacion.md \
+        || fail "la guía del temporizador no dice la puerta de release abierta"
+fi
+grep -q 'podman-auto-update.timer.d:%h/.config/systemd/user/podman-auto-update.timer.d' examples/podpot.container \
+    || fail "el ejemplo no monta el directorio de drop-ins del temporizador"
+if grep -qiE 'dry-run checking is in|periodic checking is in' README.md; then
+    fail "README.md vende la comprobación como hecha"
+fi
+if grep -qiE 'comprobación en seco ya está|comprobación periódica ya está' README.es.md; then
+    fail "README.es.md vende la comprobación como hecha"
 fi
 
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME y política gobernada de la fase 5 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME, política gobernada y temporizador gobernado de la fase 5 como estado."

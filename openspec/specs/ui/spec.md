@@ -1254,7 +1254,7 @@ El panel SHALL tener página de Ajustes en ruta diferida `/ajustes`, enlazada de
 - **THEN** la página SHALL decir que la política por defecto se guarda pero aún no se aplica a ningún servicio
 
 ### Requirement: Política de autoactualización en el panel
-La tarjeta y la ficha de servicio SHALL enseñar la política declarada y efectiva, la marca pendiente, la mezclada y el aviso de temporizador no gobernado, con botón de política que abre selector y plan exacto con bloqueos y avisos antes de confirmar. La propia SHALL enseñar aviso de corte si lleva política a mano y NO SHALL ofrecer activarla.
+La tarjeta y la ficha de servicio SHALL enseñar la política declarada y efectiva, la marca pendiente, la mezclada y el aviso real según el estado del temporizador, con botón de política que abre selector y plan exacto con bloqueos y avisos antes de confirmar. La propia SHALL enseñar aviso de corte si lleva política a mano y NO SHALL ofrecer activarla.
 
 #### Scenario: Confirmar con lista exacta
 - **WHEN** se elige una política nueva en una tarjeta
@@ -1266,3 +1266,10 @@ La creación SHALL aplicar el defecto de Ajustes a la plantilla de servicio y de
 #### Scenario: Ajustes ya manda
 - **WHEN** se abre Ajustes en este PR
 - **THEN** la página SHALL decir que el defecto se aplica a los servicios nuevos y ofrecer aplicarlo a los existentes
+
+### Requirement: Página de actualizaciones con temporizador
+La página diferida de actualizaciones, enlazada desde la principal, SHALL enseñar estado y calendario del temporizador, próxima y último disparo, políticas activas sin temporizador avisadas, degradados con remedio, hora propia y confirmaciones que dicen qué se programa, qué se para y la poda leída o desconocida. La comprobación en seco SHALL decirse pendiente sin botón muerto y el resultado de la inmediata SHALL seguirse como trabajo.
+
+#### Scenario: Políticas activas sin temporizador
+- **WHEN** hay política activa y el temporizador está parado
+- **THEN** la página SHALL listar los servicios afectados y ofrecer activarlo

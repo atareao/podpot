@@ -18,6 +18,7 @@ import Crear from './pages/crear'
 const Editor = lazy(() => import('./pages/editor'))
 const Limpieza = lazy(() => import('./pages/limpieza'))
 const Ajustes = lazy(() => import('./pages/ajustes'))
+const Actualizaciones = lazy(() => import('./pages/actualizaciones'))
 
 /**
  * Las rutas del panel, tras una cabecera fija con la marca, el usuario y el
@@ -134,6 +135,16 @@ export default function App() {
                 <SoloConSesion>
                   <Suspense fallback={<Spin tip="Cargando los ajustes…" />}>
                     <Ajustes />
+                  </Suspense>
+                </SoloConSesion>
+              }
+            />
+            <Route
+              path="/actualizaciones"
+              element={
+                <SoloConSesion>
+                  <Suspense fallback={<Spin tip="Cargando las actualizaciones…" />}>
+                    <Actualizaciones />
                   </Suspense>
                 </SoloConSesion>
               }

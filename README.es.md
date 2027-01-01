@@ -165,16 +165,21 @@ servicio y tarjeta enseña declarada contra efectiva
 contenedor— y un interruptor escribe o quita
 `AutoUpdate=` con plan exacto, validación con el
 generador, copias previas y una recarga, sin reiniciar
-ni descargar nada. Quien actualiza sigue siendo Podman;
-su temporizador aún no se gobierna desde el panel y el
-panel lo dice. podpot no se la activa a sí mismo desde
-el panel. Ver
-[`docs/politica-autoactualizacion.md`](docs/politica-autoactualizacion.md).
+ni descargar nada. Quien actualiza sigue siendo Podman,
+y su temporizador nativo ya se gobierna también desde
+el panel: la página de actualizaciones enseña su estado
+y calendario, lo activa o lo para, cambia su hora diaria
+con drop-in propio y lanza la inmediata como trabajo,
+con degradados dichos con remedio manual y poda de
+imágenes leída del comando o dicha desconocida. podpot
+no se activa la política a sí mismo desde el panel. Ver
+[`docs/politica-autoactualizacion.md`](docs/politica-autoactualizacion.md)
+y
+[`docs/temporizador-autoactualizacion.md`](docs/temporizador-autoactualizacion.md).
 
 Lo que podpot **todavía no es**, cada cosa con su fase:
-el temporizador nativo gobernado y la página de
-actualizaciones, la comprobación y la vuelta atrás
-(resto de la fase 5), y el despliegue especificado completo con el HOME
+la comprobación y la vuelta atrás (resto de la fase 5),
+y el despliegue especificado completo con el HOME
 entero montado e interfaz bilingüe (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
 seguro y ciclo de vida por capas), 3 (acciones completas y

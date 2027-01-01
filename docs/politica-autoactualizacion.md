@@ -1,8 +1,9 @@
 # Política de autoactualización
 
-Estado: hecho en el PR 2 de la fase 5. El temporizador
-nativo gobernado y la página de actualizaciones son el
-PR 3; la comprobación manual el PR 4; actualizar
+Estado: hecho en el PR 2 de la fase 5, con el
+temporizador nativo gobernado y la página de
+actualizaciones hechos en el PR 3. La comprobación
+manual es el PR 4; actualizar
 seleccionados o todo y la comprobación periódica el
 PR 5; la vuelta atrás manual el PR 6 y la automática el
 PR 7; el cierre el PR 8. La puerta de release sigue
@@ -37,10 +38,12 @@ Cuando discrepan, la marca *pendiente de aplicar* vive
 hasta recrear el contenedor, porque la etiqueta solo
 nace al recrearlo. Una tarjeta que mezcla políticas por
 servicio se dice *mezclada*, con sus activos y
-pendientes contados. Mientras el temporizador no se
-gobierne desde el panel —PR 3—, toda política activa
-lleva el aviso de que el temporizador aún no se
-gobierna desde el panel: declarar no es programar.
+pendientes contados. Una política activa con el
+temporizador parado, ausente o degradado lleva el
+aviso real de su estado, con la salida de la página
+*Actualizaciones*; con el temporizador activo no se
+avisa de mentira. Ver
+`docs/temporizador-autoactualizacion.md`.
 
 ## El interruptor
 

@@ -14,12 +14,13 @@ despliegue como contenedor con su propio Quadlet.
 
 **Estado: fases 0, 1, 2, 3 y 4 cerradas en `development`;
 fase 5 en curso con su PR 1 —Ajustes y estado en HOME con
-mudanza del webhook— fusionado en el #111 y su PR 2
+mudanza del webhook— fusionado en el #111, su PR 2
 —política `AutoUpdate=` gobernada, defecto al crear y
-aplicar a existentes— hecho en local; sin release. Lo
-que falta, con su fase: temporizador nativo gobernado y
-página de actualizaciones, comprobación y vuelta atrás
-en el resto de la fase 5; despliegue especificado
+aplicar a existentes— fusionado en el #112 y su PR 3
+—temporizador nativo gobernado y página de
+actualizaciones— hecho en local; sin release. Lo que
+falta, con su fase: comprobación y vuelta atrás en el
+resto de la fase 5; despliegue especificado
 completo y bilingüismo fase 6.**
 Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
 archivada en `plans/PLAN-032-ARCHIVED.md` y la fase 1 (modelo nuevo:
@@ -37,12 +38,13 @@ fase 4 (consumo que solo muestrea si se mira, terminal solo
 dentro del contenedor y limpieza protegida por referencias)
 en `plans/PLAN-036-ARCHIVED.md`. La fase 5 vive en
 `plans/PLAN-037.md`, con el PR 1 fusionado en el #111,
-el PR 2 hecho en local y el resto pendiente. La puerta de release sigue abierta, sin excepción: ejemplo
+el PR 2 fusionado en el #112, el PR 3 hecho en local y
+el resto pendiente. La puerta de release sigue abierta, sin excepción: ejemplo
 Quadlet probado en la máquina de Lorenzo —incluido que `%h`
 y `%t` expanden, que el generador montado valida contra su
 Podman real, que el journal montado se lee de verdad con sus
 permisos, consumo y terminal contra su Podman real y
-limpieza sin tocar lo referenciado en su casa, ajustes persistidos con los montajes del ejemplo, webhook mudado contra su receptor real y política cambiada contra su Podman real con la etiqueta efectiva comprobada tras recrear—, ligereza
+limpieza sin tocar lo referenciado en su casa, ajustes persistidos con los montajes del ejemplo, webhook mudado contra su receptor real y política cambiada contra su Podman real con la etiqueta efectiva comprobada tras recrear y temporizador contra su systemd real—, ligereza
 medida allí en reposo y mirando con el colector despierto,
 tabla de `docs/ligereza.md` rellenada y aprobación expresa
 antes de `main` o release. No presentes el objetivo como si ya existiera, ni el
@@ -65,8 +67,9 @@ estado actual como si fuera el objetivo.
 | Acceso a systemd/Podman | Híbrido: D-Bus directo, API de Podman para inventario detallado, borrado de huérfanos, pull de registro, medición de consumo y terminal por exec, generador Quadlet por CLI canónica en `--dryrun` y `journalctl` para logs | Igual | Hecho en fase 3 PR 1 y 5 y fase 4 PR 1 y 3 |
 | Autenticación | Cerradura de exposición desde el PR 3, lista permitida aplicada desde el PR 4, superficie HTTP endurecida desde el PR 5 y reautenticación delicada con guardas provisionales desde el PR 6: sin OIDC solo loopback; fuera de loopback, hosts, redirect HTTPS y secretos por archivo; autenticarse no basta —`sub`, email verificado o grupo—, revalidación por petición y sesión de 7 días; `Host` permitido, CSRF `x-podpot-request` en mutaciones, Origin en mutaciones/SSE, CSP y cabeceras, cuerpo de API ≤ 1 MiB y salud mínima; guardar, crear y restaurar en el editor, abrir/guardar/restaurar referenciados, mover y renombrar por etiqueta, borrar, Down, limpiar, abrir terminal y reiniciar la unidad propia exigen `auth_time` ≤ 15 min (`reauth_required`), la identidad propia declarada (`PODPOT_SELF_UNIT`/`PODPOT_SELF_QUADLET`) no se para, no se baja con Down, no se borra, no se mueve ni se renombra ni recibe uniones (`protected_unit`) y su Quadlet se edita validada sin aplicar hasta el reinicio, acciones y logs solo sobre Quadlets reconocidas (`unit_not_found`) y el fake no existe en release | Identidad propia automática | Fase 6 |
 | Persistencia | Sin base de datos: `DATABASE_URL` presente es error de arranque; Ajustes en `~/.config/podpot/settings.toml` con guardado atómico, origen enseñado, desconocidas conservadas y corrupto con copia, estado de actualizaciones separado en `~/.local/state/podpot/update-state.toml`, página diferida `/ajustes` y montajes mínimos con degradado dicho | Igual | Hecho en fase 5 PR 1 |
-| Política | `AutoUpdate=` gobernada sin reinventar el auto-update nativo: declarada normalizada contra efectiva desde la etiqueta con alias histórico, pendiente hasta recrear, tarjeta mezclada dicha y aviso de temporizador no gobernado; interruptor por servicio y tarjeta con plan exacto en dos llamadas, reescritura de una sola línea byte a byte, validación del conjunto con el generador, copias previas, una recarga y ningún reinicio, bloqueos de referencia para `registry` con salida y estricto ante plan cambiado; defecto de Ajustes en la plantilla de creación enseñado antes de guardar y botón de aplicar a existentes con lista exacta, exclusiones, reautenticación y parcial por elemento; propia sin activarse desde el panel, con aviso de corte si lleva política a mano y quitarla permitido con reautenticación; registro en llano | Temporizador gobernado, comprobación y vuelta atrás | Hecho en fase 5 PR 2; resto en PR 3 a 8 |
-| Despliegue | Quadlet propio de ejemplo (`examples/podpot.container`): montajes mínimos de Quadlets, copias, ajustes y estado, con generador del anfitrión y journal en solo lectura comentados, secretos de Podman como archivos, OIDC obligatorio aunque publique en loopback; compose retirado | Contenedor con Quadlet propio, HOME completo y sockets, `keep-id` | Montaje final en fase 6 |
+| Política | `AutoUpdate=` gobernada sin reinventar el auto-update nativo: declarada normalizada contra efectiva desde la etiqueta con alias histórico, pendiente hasta recrear, tarjeta mezclada dicha y aviso real según el estado del temporizador; interruptor por servicio y tarjeta con plan exacto en dos llamadas, reescritura de una sola línea byte a byte, validación del conjunto con el generador, copias previas, una recarga y ningún reinicio, bloqueos de referencia para `registry` con salida y estricto ante plan cambiado; defecto de Ajustes en la plantilla de creación enseñado antes de guardar y botón de aplicar a existentes con lista exacta, exclusiones, reautenticación y parcial por elemento; propia sin activarse desde el panel, con aviso de corte si lleva política a mano y quitarla permitido con reautenticación; registro en llano | Comprobación y vuelta atrás | Hecho en fase 5 PR 2 y 3; resto en PR 4 a 8 |
+| Temporizador | Nativo gobernado sin reinventarlo: puerto systemd acotado a `podman-auto-update.timer` y `podman-auto-update.service` con nombres fijos, sin unidades del cliente ni guarda de Quadlets; estado, calendario, próxima y último disparo, fragmento y drop-ins enseñados, degradado con remedio para ausente, enmascarado, estático, generado o enlazado sin crear unidades ni desenmascarar; activar habilita y arranca, parar para y deshabilita, con reauth y confirmación; hora diaria con drop-in propio `50-podpot.conf` con reset, copia, huella, recarga, reinicio si estaba activo y verificación de calendario y próximo disparo, ajenos o propio tocado bloquean dicho, quitar vuelve al horario de paquete y sin montaje hora en solo lectura con montaje exacto; inmediata como trabajo esperando el job nativo con poda leída del comando o desconocida; página diferida `/actualizaciones` con políticas activas sin temporizador avisadas y en seco dicha pendiente del PR 4 sin botón muerto; registro en llano | Comprobación y vuelta atrás | Hecho en fase 5 PR 3; resto en PR 4 a 8 |
+| Despliegue | Quadlet propio de ejemplo (`examples/podpot.container`): montajes mínimos de Quadlets, copias, ajustes, estado y drop-ins del temporizador, con generador del anfitrión y journal en solo lectura comentados, secretos de Podman como archivos, OIDC obligatorio aunque publique en loopback; compose retirado | Contenedor con Quadlet propio, HOME completo y sockets, `keep-id` | Montaje final en fase 6 |
 | Frontend | React + TypeScript + Ant Design, solo español | Bilingüe español/inglés, compilado e incrustado | Fase 6 |
 | Publicación | MIT, versión alineada, imagen amd64 manual, método de ligereza publicado en `docs/ligereza.md` con línea base pendiente de medir en entorno real | Igual, con línea base medida antes de release | Fase 0 PR 1 y 7; medición, puerta de release |
 

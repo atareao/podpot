@@ -45,6 +45,7 @@ pub mod secret;
 pub mod server;
 pub mod state;
 pub mod systemd;
+pub mod temporizador;
 pub mod trabajos;
 pub mod webhook;
 
