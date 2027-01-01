@@ -163,7 +163,7 @@ export default function Ajustes() {
       webhook_url: url === '' ? null : url,
       rollback_window_minutes: ventana,
       rollback_retention_days: plazo,
-      language: preferencia,
+      language: vista.language,
       fingerprint: vista.fingerprint,
     })
   }

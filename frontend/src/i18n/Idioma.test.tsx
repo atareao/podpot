@@ -107,7 +107,9 @@ describe('proveedor de idioma', () => {
 
     expect(await screen.findByText('Ajustes')).toBeInTheDocument()
     await usuario.click(screen.getByRole('combobox', { name: 'Idioma' }))
-    await usuario.click(await screen.findByRole('option', { name: 'English' }))
+    // La lista virtual de Ant Design no pinta la tercera opción
+    // con rol en jsdom: se pulsa el elemento por su título exacto.
+    await usuario.click(await screen.findByTitle('English'))
 
     expect(guardarIdioma).toHaveBeenCalledWith('en')
     expect(await screen.findByText('Settings')).toBeInTheDocument()

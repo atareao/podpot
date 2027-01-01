@@ -55,7 +55,9 @@ if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
 // La suite existente afirma textos en español: el navegador de
 // prueba declara español, como el nacimiento automático de un
 // navegador en español. Las pruebas de idioma fijan el suyo.
-Object.defineProperty(window.navigator, 'language', {
-  value: 'es-ES',
-  configurable: true,
-})
+if (typeof window !== 'undefined') {
+  Object.defineProperty(window.navigator, 'language', {
+    value: 'es-ES',
+    configurable: true,
+  })
+}
