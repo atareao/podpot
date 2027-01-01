@@ -18,7 +18,9 @@ import {
   planUpdateGlobal,
   vistaComprobacion,
 } from '../api/comprobacion'
-import { mensajeDeError } from '../api/errores'
+import { useIdioma } from '../i18n/Idioma'
+import type { ContextoIdioma } from '../i18n/Idioma'
+import type { Clave } from '../i18n/tipos'
 import { esErrorDeReautenticacion } from '../api/envelope'
 import { irAReautenticar } from '../api/sesion'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
@@ -33,31 +35,44 @@ import type { PlanDeUpdate } from '../types/modelo'
 
 type Confirmacion = 'activar' | 'parar' | 'inmediata' | 'hora' | 'quitar-hora' | null
 
-function fecha(ms: number | undefined): string {
-  if (ms === undefined) return 'sin fecha conocida'
-  return new Date(ms).toLocaleString('es-ES', { hour12: false })
+function fecha(
+  ms: number | undefined,
+  t: ContextoIdioma['t'],
+  formatoFechaHora: ContextoIdioma['formatoFechaHora'],
+): string {
+  if (ms === undefined) return t('updates.unknownDate')
+  return formatoFechaHora(ms)
 }
 
-function digestCorto(digest: string | undefined): string {
-  if (digest === undefined) return 'desconocido'
+function digestCorto(
+  digest: string | undefined,
+  t: ContextoIdioma['t'],
+): string {
+  if (digest === undefined) return t('updates.unknown')
   return digest.length > 19 ? `${digest.slice(0, 19)}…` : digest
 }
 
-function estadoEnLlano(vista: VistaTemporizador): string {
-  if (!vista.timer.exists) return 'no existe en el gestor de usuario'
-  const activo = vista.timer.active_state ?? 'desconocido'
-  const archivo = vista.timer.unit_file_state ?? 'desconocido'
+function estadoEnLlano(
+  vista: VistaTemporizador,
+  t: ContextoIdioma['t'],
+): string {
+  if (!vista.timer.exists) return t('updates.timerNotInUserManager')
+  const activo = vista.timer.active_state ?? t('updates.unknown')
+  const archivo = vista.timer.unit_file_state ?? t('updates.unknown')
   return `${activo}, ${archivo}${vista.timer.sub_state !== undefined ? ` (${vista.timer.sub_state})` : ''}`
 }
 
-function podaEnLlano(vista: VistaTemporizador): string {
+function podaEnLlano(
+  vista: VistaTemporizador,
+  t: ContextoIdioma['t'],
+): string {
   if (vista.prunes_images === true) {
-    return 'el servicio de tu distribución poda imágenes tras actualizar: se leyó de su comando'
+    return t('updates.prunesYes')
   }
   if (vista.prunes_images === false) {
-    return 'el servicio no poda imágenes: se leyó de su comando'
+    return t('updates.prunesNo')
   }
-  return 'no se pudo leer el comando del servicio: si poda imágenes es desconocido'
+  return t('updates.prunesUnknown')
 }
 
 /**
@@ -69,10 +84,10 @@ function podaEnLlano(vista: VistaTemporizador): string {
  * disponible de plan exacto, la periódica según Ajustes
  * y la en seco sobre políticas efectivas.
  */
-const GRUPOS: { status: string; titulo: string }[] = [
-  { status: 'available', titulo: 'Actualización disponible' },
-  { status: 'up_to_date', titulo: 'Al día' },
-  { status: 'not_checkable', titulo: 'No comprobable' },
+const GRUPOS: { status: string; clave: Clave }[] = [
+  { status: 'available', clave: 'updates.group.available' },
+  { status: 'up_to_date', clave: 'updates.group.upToDate' },
+  { status: 'not_checkable', clave: 'updates.group.notCheckable' },
 ]
 
 function ListaDeComprobacion({
@@ -84,13 +99,9 @@ function ListaDeComprobacion({
   seleccionados: string[]
   alCambiar: (id: string, marcado: boolean) => void
 }) {
+  const { t, formatoNumero } = useIdioma()
   if (vista.services.length === 0) {
-    return (
-      <Typography.Paragraph>
-        Todavía no hay comprobación anotada: pulsa Comprobar actualizaciones
-        y la lista quedará aquí sin descargar nada.
-      </Typography.Paragraph>
-    )
+    return <Typography.Paragraph>{t('updates.checkEmpty')}</Typography.Paragraph>
   }
   return (
     <>
@@ -100,14 +111,17 @@ function ListaDeComprobacion({
         return (
           <div key={grupo.status}>
             <Typography.Title level={3}>
-              {grupo.titulo} ({servicios.length})
+              {t('updates.groupHeading', {
+                title: t(grupo.clave),
+                count: formatoNumero(servicios.length),
+              })}
             </Typography.Title>
             <ul>
               {servicios.map((servicio: ResultadoDeComprobacion) => (
                 <li key={servicio.service_id}>
                   {servicio.status !== 'up_to_date' && (
                     <Checkbox
-                      aria-label={`Seleccionar ${servicio.service_id}`}
+                      aria-label={t('updates.selectService', { id: servicio.service_id })}
                       checked={seleccionados.includes(servicio.service_id)}
                       onChange={(evento) =>
                         alCambiar(servicio.service_id, evento.target.checked)
@@ -118,17 +132,17 @@ function ListaDeComprobacion({
                   {servicio.card_name} / {servicio.service_name}{' '}
                   <Tag>{servicio.service_id}</Tag>
                   {servicio.previous_image_saved === true && (
-                    <Tag color="blue">imagen anterior guardada</Tag>
+                    <Tag color="blue">{t('updates.previousImageSaved')}</Tag>
                   )}
                   {servicio.reverted === true && (
-                    <Tag color="volcano">actualización revertida</Tag>
+                    <Tag color="volcano">{t('updates.updateReverted')}</Tag>
                   )}
                   {servicio.declared_image !== undefined
                     ? ` ${servicio.declared_image}`
                     : ''}
                   : {servicio.message}
                   {servicio.remedy !== undefined
-                    ? ` Salida: ${servicio.remedy}.`
+                    ? ` ${t('updates.wayOut', { remedy: servicio.remedy })}`
                     : ''}
                 </li>
               ))}
@@ -141,6 +155,7 @@ function ListaDeComprobacion({
 }
 
 function VersionDePodpot({ vista }: { vista: VistaVersionPodpot }) {
+  const { t } = useIdioma()
   const tipo =
     vista.status === 'available'
       ? 'warning'
@@ -150,11 +165,11 @@ function VersionDePodpot({ vista }: { vista: VistaVersionPodpot }) {
   const titulo =
     vista.status === 'available'
       ? vista.available_version !== undefined
-        ? `Versión nueva de podpot: ${vista.available_version}`
-        : 'Digest nuevo de podpot'
+        ? t('updates.podpotNewVersion', { version: vista.available_version })
+        : t('updates.podpotNewDigest')
       : vista.status === 'up_to_date'
-        ? `Podpot ${vista.current_version} está al día`
-        : 'Versión de podpot no comprobable'
+        ? t('updates.podpotUpToDate', { version: vista.current_version })
+        : t('updates.podpotNotCheckable')
   return (
     <Alert
       type={tipo}
@@ -164,22 +179,27 @@ function VersionDePodpot({ vista }: { vista: VistaVersionPodpot }) {
         <>
           <div>{vista.message}</div>
           <div>
-            Versión actual: {vista.current_version}
+            {t('updates.currentVersion', { version: vista.current_version })}
             {vista.declared_image !== undefined
-              ? ` · imagen declarada: ${vista.declared_image}`
+              ? t('updates.declaredImageSuffix', {
+                  image: vista.declared_image,
+                })
               : ''}
           </div>
           <div>
-            Digest que corre:{' '}
+            {t('updates.runningDigestLabel')}{' '}
             <span title={vista.current_digest}>
-              {digestCorto(vista.current_digest)}
+              {digestCorto(vista.current_digest, t)}
             </span>
-            {' · '}digest de latest:{' '}
+            {' · '}
+            {t('updates.latestDigestLabel')}{' '}
             <span title={vista.available_digest}>
-              {digestCorto(vista.available_digest)}
+              {digestCorto(vista.available_digest, t)}
             </span>
           </div>
-          {vista.remedy !== undefined && <div>Salida: {vista.remedy}.</div>}
+          {vista.remedy !== undefined && (
+            <div>{t('updates.wayOut', { remedy: vista.remedy })}</div>
+          )}
         </>
       }
       style={{ marginBottom: 16 }}
@@ -188,6 +208,7 @@ function VersionDePodpot({ vista }: { vista: VistaVersionPodpot }) {
 }
 
 export default function Actualizaciones() {
+  const { t, mensajeError, formatoFechaHora, formatoNumero } = useIdioma()
   const queryClient = useQueryClient()
   const [parametros] = useSearchParams()
   const [confirmando, setConfirmando] = useState<Confirmacion>(null)
@@ -287,7 +308,7 @@ export default function Actualizaciones() {
   })
   const ejecutarGlobal = useMutation({
     mutationFn: () => {
-      if (planGlobal === null) throw new Error('sin plan confirmado')
+      if (planGlobal === null) throw new Error(t('updates.noConfirmedPlan'))
       return ejecutarUpdateGlobal(planGlobal.mode, planGlobal.requested, planGlobal.plan)
     },
     onSuccess: (creado) => {
@@ -350,50 +371,52 @@ export default function Actualizaciones() {
   }
 
   const tituloConfirmacion: Record<Exclude<Confirmacion, null>, string> = {
-    activar: 'Activar el temporizador',
-    parar: 'Parar el temporizador',
-    inmediata: 'Lanzar la actualización inmediata',
-    hora: 'Cambiar la hora del temporizador',
-    'quitar-hora': 'Quitar la hora propia',
+    activar: t('updates.enableTimer'),
+    parar: t('updates.stopTimer'),
+    inmediata: t('updates.confirmImmediateTitle'),
+    hora: t('updates.confirmTimeTitle'),
+    'quitar-hora': t('updates.removeOwnTime'),
   }
   const textoConfirmacion = (): string => {
     if (vista === undefined) return ''
-    const calendario = vista.calendars.map((c) => c.spec).join(', ') || 'sin calendario leído'
+    const calendario =
+      vista.calendars.map((c) => c.spec).join(', ') ||
+      t('updates.noCalendarRead')
     if (confirmando === 'activar') {
-      return `Se habilitará y arrancará podman-auto-update.timer con su calendario (${calendario}). Podman actualizará solo los contenedores con política activa y reiniciará los que cambien de imagen.`
+      return t('updates.confirmEnable', { calendar: calendario })
     }
     if (confirmando === 'parar') {
-      return 'Se parará y deshabilitará podman-auto-update.timer. Las políticas activas quedarán declaradas pero no se aplicarán solas hasta volver a activarlo.'
+      return t('updates.confirmStop')
     }
     if (confirmando === 'inmediata') {
-      return `Se pedirá a Podman su actualización automática ahora, con su vuelta atrás nativa. ${podaEnLlano(vista)}. El detalle por contenedor saldrá del modelo, el journal y la siguiente foto.`
+      return t('updates.confirmImmediate', { pruning: podaEnLlano(vista, t) })
     }
     if (confirmando === 'hora') {
-      return `Se escribirá el drop-in propio con la hora diaria ${hora}, se recargará systemd${vista.timer.active_state === 'active' ? ', se reiniciará el temporizador' : ''} y se verificará el calendario y el próximo disparo antes de decir hecho.`
+      return vista.timer.active_state === 'active'
+        ? t('updates.confirmTimeRestart', { time: hora })
+        : t('updates.confirmTimeNoRestart', { time: hora })
     }
-    return 'Se borrará solo el drop-in propio de podpot y el temporizador volverá al horario de paquete que declare systemd.'
+    return t('updates.confirmRemoveTime')
   }
 
   return (
     <section className="podpot-pagina" aria-labelledby="titulo-actualizaciones">
       <div className="podpot-cabecera-de-pagina">
         <Typography.Title id="titulo-actualizaciones" level={1} style={{ marginTop: 0 }}>
-          Actualizaciones
+          {t('shell.updates')}
         </Typography.Title>
         <Link to="/" className="podpot-enlace-boton">
-          Volver a Quadlets
+          {t('shell.backToQuadlets')}
         </Link>
       </div>
       <Typography.Paragraph type="secondary">
-        El temporizador nativo de Podman aplica la política de cada servicio.
-        Podpot lo gobierna sin reinventarlo: activar, parar, su hora y lanzar
-        la inmediata es pedirle a Podman lo suyo.
+        {t('updates.intro')}
       </Typography.Paragraph>
       {parametros.get('reautenticado') !== null && (
         <Alert
           type="info"
           showIcon
-          message="Reautenticación hecha: confirma de nuevo; nada se ejecutó solo."
+          message={t('updates.reauthDone')}
           style={{ marginBottom: 16 }}
         />
       )}
@@ -401,19 +424,19 @@ export default function Actualizaciones() {
         <Alert
           type="error"
           showIcon
-          message="No se pudo completar la operación del temporizador"
-          description={mensajeDeError(error)}
+          message={t('updates.operationError')}
+          description={mensajeError(error)}
           action={
             necesitaReauth ? (
               <Button
                 size="small"
                 onClick={() => irAReautenticar('/actualizaciones?reautenticado=1')}
               >
-                Reautenticarse
+                {t('updates.reauthenticate')}
               </Button>
             ) : (
               <Button size="small" onClick={() => void consulta.refetch()}>
-                Reintentar
+                {t('shell.retry')}
               </Button>
             )
           }
@@ -421,7 +444,7 @@ export default function Actualizaciones() {
         />
       )}
       {consulta.isPending && (
-        <Typography.Paragraph>Cargando el temporizador…</Typography.Paragraph>
+        <Typography.Paragraph>{t('updates.loadingTimer')}</Typography.Paragraph>
       )}
       {vista !== undefined && (
         <>
@@ -429,7 +452,7 @@ export default function Actualizaciones() {
             <Alert
               type="warning"
               showIcon
-              message="Política activa sin temporizador"
+              message={t('updates.policyWithoutTimer')}
               description={vista.warning}
               style={{ marginBottom: 16 }}
             />
@@ -439,7 +462,7 @@ export default function Actualizaciones() {
               type="warning"
               showIcon
               message={vista.timer_degraded.message}
-              description={`Remedio: ${vista.timer_degraded.remedy}`}
+              description={t('updates.remedy', { remedy: vista.timer_degraded.remedy })}
               style={{ marginBottom: 16 }}
             />
           )}
@@ -448,38 +471,47 @@ export default function Actualizaciones() {
               type="warning"
               showIcon
               message={vista.service_degraded.message}
-              description={`Remedio: ${vista.service_degraded.remedy}`}
+              description={t('updates.remedy', { remedy: vista.service_degraded.remedy })}
               style={{ marginBottom: 16 }}
             />
           )}
-          <section aria-label="Estado del temporizador" style={{ marginBottom: 24 }}>
-            <Typography.Title level={2}>Temporizador nativo</Typography.Title>
+          <section aria-label={t('updates.timerStateLabel')} style={{ marginBottom: 24 }}>
+            <Typography.Title level={2}>{t('updates.nativeTimer')}</Typography.Title>
             <Typography.Paragraph>
-              podman-auto-update.timer: {estadoEnLlano(vista)}.
+              {t('updates.timerStateLine', { state: estadoEnLlano(vista, t) })}
             </Typography.Paragraph>
             <Typography.Paragraph>
-              Calendario declarado por systemd:{' '}
-              {vista.calendars.length > 0
-                ? vista.calendars.map((c) => `${c.base}=${c.spec}`).join(', ')
-                : 'ninguno leído'}
-              . Próxima ejecución: {fecha(vista.next_elapse_at_ms)}. Último
-              disparo: {fecha(vista.last_trigger_at_ms)}.
+              {t('updates.calendarLine', {
+                calendars:
+                  vista.calendars.length > 0
+                    ? vista.calendars
+                        .map((c) => `${c.base}=${c.spec}`)
+                        .join(', ')
+                    : t('updates.noCalendarDeclared'),
+                next: fecha(vista.next_elapse_at_ms, t, formatoFechaHora),
+                last: fecha(vista.last_trigger_at_ms, t, formatoFechaHora),
+              })}
             </Typography.Paragraph>
             {vista.timer.fragment_path !== undefined && (
               <Typography.Paragraph type="secondary">
-                Fragmento: {vista.timer.fragment_path}
-                {vista.timer.drop_in_paths.length > 0
-                  ? `; drop-ins: ${vista.timer.drop_in_paths.join(', ')}`
-                  : '; sin drop-ins declarados'}
-                .
+                {t('updates.fragmentLine', {
+                  path: vista.timer.fragment_path,
+                  dropIns:
+                    vista.timer.drop_in_paths.length > 0
+                      ? t('updates.dropInsSuffix', {
+                          paths: vista.timer.drop_in_paths.join(', '),
+                        })
+                      : t('updates.noDropInsSuffix'),
+                })}
               </Typography.Paragraph>
             )}
             <Typography.Paragraph type="secondary">
-              Servicio podman-auto-update.service:{' '}
-              {vista.service.exists
-                ? `${vista.service.active_state ?? 'desconocido'}, ${vista.service.unit_file_state ?? 'desconocido'}`
-                : 'no existe'}
-              . {podaEnLlano(vista)}.
+              {t('updates.serviceLine', {
+                state: vista.service.exists
+                  ? `${vista.service.active_state ?? t('updates.unknown')}, ${vista.service.unit_file_state ?? t('updates.unknown')}`
+                  : t('updates.doesNotExist'),
+                pruning: podaEnLlano(vista, t),
+              })}
             </Typography.Paragraph>
             <Space wrap>
               <Button
@@ -487,43 +519,43 @@ export default function Actualizaciones() {
                 disabled={vista.timer_degraded !== undefined || ocupado}
                 onClick={() => setConfirmando('activar')}
               >
-                Activar el temporizador
+                {t('updates.enableTimer')}
               </Button>
               <Button
                 disabled={vista.timer_degraded !== undefined || ocupado}
                 onClick={() => setConfirmando('parar')}
               >
-                Parar el temporizador
+                {t('updates.stopTimer')}
               </Button>
               <Button
                 disabled={vista.service_degraded !== undefined || ocupado}
                 onClick={() => setConfirmando('inmediata')}
               >
-                Actualizar ahora
+                {t('updates.updateNow')}
               </Button>
-              <Button onClick={() => void consulta.refetch()}>Refrescar</Button>
+              <Button onClick={() => void consulta.refetch()}>{t('updates.refresh')}</Button>
             </Space>
           </section>
 
-          <section aria-label="Hora del temporizador" style={{ marginBottom: 24 }}>
-            <Typography.Title level={2}>Hora diaria</Typography.Title>
+          <section aria-label={t('updates.timeSectionLabel')} style={{ marginBottom: 24 }}>
+            <Typography.Title level={2}>{t('updates.dailyTime')}</Typography.Title>
             {vista.schedule.own_time !== undefined ? (
               <Typography.Paragraph>
-                Hora propia de podpot: {vista.schedule.own_time} cada día, con
-                su drop-in 50-podpot.conf.
+                {t('updates.ownTimeLine', {
+                  time: vista.schedule.own_time ?? '',
+                })}
               </Typography.Paragraph>
             ) : (
-              <Typography.Paragraph>
-                Sin hora propia: manda el horario de paquete que declara
-                systemd.
-              </Typography.Paragraph>
+              <Typography.Paragraph>{t('updates.noOwnTime')}</Typography.Paragraph>
             )}
             {vista.schedule.read_only && (
               <Alert
                 type="warning"
                 showIcon
-                message="La hora se enseña en solo lectura"
-                description={`Falta el montaje del directorio de drop-ins en el Quadlet de podpot: ${vista.schedule.missing_mount ?? ''}. Crea el directorio en el anfitrión si no existe y reinicia podpot.`}
+                message={t('updates.readOnlyTimeTitle')}
+                description={t('updates.readOnlyTimeHint', {
+                  mount: vista.schedule.missing_mount ?? '',
+                })}
                 style={{ marginBottom: 16 }}
               />
             )}
@@ -535,13 +567,13 @@ export default function Actualizaciones() {
                   type="warning"
                   showIcon
                   message={bloqueo.message}
-                  description={`Remedio: ${bloqueo.remedy}`}
+                  description={t('updates.remedy', { remedy: bloqueo.remedy })}
                   style={{ marginBottom: 16 }}
                 />
               ))}
             <Space wrap align="start">
               <Input
-                aria-label="Hora diaria del temporizador"
+                aria-label={t('updates.dailyTimeInputLabel')}
                 placeholder="04:30"
                 value={hora}
                 disabled={vista.schedule.read_only}
@@ -560,7 +592,7 @@ export default function Actualizaciones() {
                 }
                 onClick={() => setConfirmando('hora')}
               >
-                Cambiar la hora
+                {t('updates.changeTime')}
               </Button>
               {vista.schedule.own_time !== undefined && (
                 <Button
@@ -571,30 +603,29 @@ export default function Actualizaciones() {
                   }
                   onClick={() => setConfirmando('quitar-hora')}
                 >
-                  Quitar la hora propia
+                  {t('updates.removeOwnTime')}
                 </Button>
               )}
             </Space>
             {!horaValida && hora !== '' && (
               <Typography.Paragraph type="danger">
-                La hora tiene que ser diaria en formato HH:MM, de 00:00 a 23:59.
+                {t('updates.invalidTime')}
               </Typography.Paragraph>
             )}
           </section>
 
-          <section aria-label="Políticas activas" style={{ marginBottom: 24 }}>
-            <Typography.Title level={2}>Políticas activas</Typography.Title>
+          <section aria-label={t('updates.activePolicies')} style={{ marginBottom: 24 }}>
+            <Typography.Title level={2}>{t('updates.activePolicies')}</Typography.Title>
             {vista.active_policies.length === 0 ? (
               <Typography.Paragraph>
-                Ningún servicio declara política activa: el temporizador no
-                tiene nada que aplicar.
+                {t('updates.noActivePolicies')}
               </Typography.Paragraph>
             ) : (
               <ul>
                 {vista.active_policies.map((politica) => (
                   <li key={politica.file_name}>
                     {politica.card_name} / {politica.service_id}: {politica.declared}
-                    {politica.pending ? ' (pendiente de aplicar)' : ''}{' '}
+                    {politica.pending ? t('updates.pendingSuffix') : ''}{' '}
                     <Tag>{politica.file_name}</Tag>
                   </li>
                 ))}
@@ -602,15 +633,10 @@ export default function Actualizaciones() {
             )}
           </section>
 
-          <section aria-label="Versión de podpot" style={{ marginBottom: 24 }}>
-            <Typography.Title level={2}>Versión de podpot</Typography.Title>
+          <section aria-label={t('updates.podpotVersion')} style={{ marginBottom: 24 }}>
+            <Typography.Title level={2}>{t('updates.podpotVersion')}</Typography.Title>
             <Typography.Paragraph type="secondary">
-              Esto es solo podpot, no tus servicios: al pulsar se pregunta
-              al registro de su imagen declarada por el digest de latest y
-              por las etiquetas, sin descargar nada y sin aviso
-              automático. Sin pulsar no se pregunta nada. Actualizar
-              podpot es a mano, con el procedimiento de la guía de
-              publicación, y el panel se corta al reiniciar.
+              {t('updates.podpotVersionIntro')}
             </Typography.Paragraph>
             <Space wrap style={{ marginBottom: 16 }}>
               <Button
@@ -618,27 +644,27 @@ export default function Actualizaciones() {
                 disabled={ocupado || versionPodpot.isPending}
                 onClick={() => versionPodpot.mutate()}
               >
-                Comprobar versión de podpot
+                {t('updates.checkPodpotVersion')}
               </Button>
               <a
                 href="https://github.com/atareao/podpot/blob/development/docs/publicacion.md"
                 target="_blank"
                 rel="noreferrer"
               >
-                Procedimiento de actualización y vuelta atrás
+                {t('updates.updateProcedureLink')}
               </a>
             </Space>
             {versionPodpot.isPending && (
               <Typography.Paragraph>
-                Preguntando al registro…
+                {t('updates.askingRegistry')}
               </Typography.Paragraph>
             )}
             {versionPodpot.error !== null && versionPodpot.error !== undefined && (
               <Alert
                 type="error"
                 showIcon
-                message="No se pudo comprobar la versión de podpot"
-                description={mensajeDeError(versionPodpot.error)}
+                message={t('updates.podpotVersionCheckError')}
+                description={mensajeError(versionPodpot.error)}
                 style={{ marginBottom: 16 }}
               />
             )}
@@ -647,17 +673,12 @@ export default function Actualizaciones() {
             )}
           </section>
 
-          <section aria-label="Comprobación" style={{ marginBottom: 24 }}>
+          <section aria-label={t('updates.checkLabel')} style={{ marginBottom: 24 }}>
             <Typography.Title level={2}>
-              Comprobación sin descargar
+              {t('updates.checkHeading')}
             </Typography.Title>
             <Typography.Paragraph type="secondary">
-              Pregunta a cada registro por el digest de su etiqueta y compara
-              en local lo demás: no descarga capas, no ejecuta unidades
-              .image ni construye .build, y no reinicia nada. Desde esta
-              lista se actualiza lo seleccionado o todo lo disponible, con
-              plan exacto confirmado; la propia solo entra si se selecciona
-              expresamente y lo parado se queda parado.
+              {t('updates.checkIntro')}
             </Typography.Paragraph>
             <Space wrap style={{ marginBottom: 16 }}>
               <Button
@@ -665,12 +686,12 @@ export default function Actualizaciones() {
                 disabled={ocupado}
                 onClick={() => comprobar.mutate()}
               >
-                Comprobar actualizaciones
+                {t('updates.checkUpdates')}
               </Button>
               <Button
                 onClick={() => void consultaComprobacion.refetch()}
               >
-                Refrescar la lista
+                {t('updates.refreshList')}
               </Button>
               <Button
                 disabled={ocupado || seleccionados.length === 0}
@@ -678,7 +699,7 @@ export default function Actualizaciones() {
                   pedirPlanGlobal.mutate({ mode: 'selected', services: seleccionados })
                 }
               >
-                Actualizar seleccionados
+                {t('updates.updateSelected')}
               </Button>
               <Button
                 disabled={ocupado || disponibles.length === 0}
@@ -686,23 +707,47 @@ export default function Actualizaciones() {
                   pedirPlanGlobal.mutate({ mode: 'all_available', services: [] })
                 }
               >
-                Actualizar todo lo disponible
+                {t('updates.updateAllAvailable')}
               </Button>
             </Space>
             {comprobacion?.last_check !== undefined && (
               <Typography.Paragraph>
-                Última comprobación{' '}
-                {comprobacion.last_check.origin === 'dry_run'
-                  ? 'en seco'
-                  : comprobacion.last_check.origin === 'periodic'
-                    ? 'periódica'
-                    : 'manual'}{' '}
-                el {fecha(comprobacion.last_check.checked_at_ms)}:{' '}
-                {comprobacion.last_check.available} disponibles,{' '}
-                {comprobacion.last_check.up_to_date} al día,{' '}
-                {comprobacion.last_check.not_checkable} no comprobables
+                {t('updates.lastCheck', {
+                  origin:
+                    comprobacion.last_check.origin === 'dry_run'
+                      ? t('updates.originDryRun')
+                      : comprobacion.last_check.origin === 'periodic'
+                        ? t('updates.originPeriodic')
+                        : t('updates.originManual'),
+                  date: fecha(
+                    comprobacion.last_check.checked_at_ms,
+                    t,
+                    formatoFechaHora,
+                  ),
+                })}{' '}
+                {t('updates.availableCount', {
+                  count: comprobacion.last_check.available,
+                  formatted: formatoNumero(comprobacion.last_check.available),
+                })}
+                ,{' '}
+                {t('updates.upToDateCount', {
+                  count: comprobacion.last_check.up_to_date,
+                  formatted: formatoNumero(comprobacion.last_check.up_to_date),
+                })}
+                ,{' '}
+                {t('updates.notCheckableCount', {
+                  count: comprobacion.last_check.not_checkable,
+                  formatted: formatoNumero(
+                    comprobacion.last_check.not_checkable,
+                  ),
+                })}
                 {(comprobacion.last_check.skipped ?? 0) > 0
-                  ? `, ${comprobacion.last_check.skipped} omitidas por temporizador nativo`
+                  ? t('updates.skippedByTimerSuffix', {
+                      count: comprobacion.last_check.skipped ?? 0,
+                      formatted: formatoNumero(
+                        comprobacion.last_check.skipped ?? 0,
+                      ),
+                    })
                   : ''}
                 .
               </Typography.Paragraph>
@@ -712,46 +757,69 @@ export default function Actualizaciones() {
                 <Alert
                   type="warning"
                   showIcon
-                  message="La comprobación no se pudo anotar en el estado"
-                  description={`${comprobacion.last_check.annotation_error ?? ''}${
-                    comprobacion.last_check.missing_mount !== undefined
-                      ? ` Montaje que falta: ${comprobacion.last_check.missing_mount}.`
-                      : ''
-                  } Sin anotar no hay marca en las tarjetas.`}
+                  message={t('updates.notAnnotatedTitle')}
+                  description={t('updates.notAnnotatedHint', {
+                    error: comprobacion.last_check.annotation_error ?? '',
+                    mount:
+                      comprobacion.last_check.missing_mount !== undefined
+                        ? t('updates.missingMountSuffix', {
+                            mount: comprobacion.last_check.missing_mount,
+                          })
+                        : '',
+                  })}
                   style={{ marginBottom: 16 }}
                 />
               )}
             {comprobacion?.periodic !== undefined && (
               <Typography.Paragraph>
-                Comprobación periódica: {comprobacion.periodic.frequency} a las{' '}
-                {comprobacion.periodic.time} ({comprobacion.periodic.timezone});
-                próxima{' '}
-                {comprobacion.periodic.next_check_at_ms === undefined
-                  ? 'sin programar'
-                  : fecha(comprobacion.periodic.next_check_at_ms)}
-                .
+                {t('updates.periodicLine', {
+                  frequency: comprobacion.periodic.frequency,
+                  time: comprobacion.periodic.time,
+                  timezone: comprobacion.periodic.timezone,
+                  next:
+                    comprobacion.periodic.next_check_at_ms === undefined
+                      ? t('updates.notScheduled')
+                      : fecha(
+                          comprobacion.periodic.next_check_at_ms,
+                          t,
+                          formatoFechaHora,
+                        ),
+                })}
                 {comprobacion.periodic.skipped_services.length > 0
-                  ? ` Omitidas por temporizador nativo: ${comprobacion.periodic.skipped_services.join(', ')}.`
+                  ? t('updates.periodicSkippedSuffix', {
+                      services:
+                        comprobacion.periodic.skipped_services.join(', '),
+                    })
                   : ''}
               </Typography.Paragraph>
             )}
             {(comprobacion?.previous_images?.length ?? 0) > 0 && (
-              <ul aria-label="Imágenes anteriores guardadas">
+              <ul aria-label={t('updates.previousImagesLabel')}>
                 {comprobacion?.previous_images?.map((anterior) => (
                   <li key={anterior.service_id}>
-                    {anterior.service_id}: imagen anterior guardada{' '}
+                    {anterior.service_id}: {t('updates.previousImageSaved')}{' '}
                     <Tag>{anterior.previous_image_id ?? anterior.previous_image_digest}</Tag>
                     {anterior.candidate_image_id !== undefined && (
-                      <span> candidata {anterior.candidate_image_id}</span>
+                      <span>
+                        {' '}
+                        {t('updates.candidateSuffix', {
+                          id: anterior.candidate_image_id,
+                        })}
+                      </span>
                     )}
                     {anterior.reverted === true && (
-                      <Tag color="volcano">actualización revertida</Tag>
+                      <Tag color="volcano">{t('updates.updateReverted')}</Tag>
                     )}
                     {anterior.protection_until_ms !== undefined && (
                       <span>
                         {' '}
-                        protegida en limpieza hasta{' '}
-                        {fecha(anterior.protection_until_ms)}
+                        {t('updates.protectedUntil', {
+                          date: fecha(
+                            anterior.protection_until_ms,
+                            t,
+                            formatoFechaHora,
+                          ),
+                        })}
                       </span>
                     )}
                   </li>
@@ -767,17 +835,17 @@ export default function Actualizaciones() {
             )}
           </section>
 
-          <section aria-label="Comprobación en seco" style={{ marginBottom: 24 }}>
-            <Typography.Title level={2}>Comprobación en seco</Typography.Title>
+          <section aria-label={t('updates.dryRun')} style={{ marginBottom: 24 }}>
+            <Typography.Title level={2}>{t('updates.dryRun')}</Typography.Title>
             <Typography.Paragraph type="secondary">{vista.dry_run}.</Typography.Paragraph>
             <Button disabled={ocupado} onClick={() => enSeco.mutate()}>
-              Comprobación en seco
+              {t('updates.dryRun')}
             </Button>
           </section>
 
           {trabajo !== undefined && (
-            <section aria-label="Resultado del trabajo" style={{ marginBottom: 24 }}>
-              <Typography.Title level={2}>Resumen del trabajo</Typography.Title>
+            <section aria-label={t('updates.jobResultLabel')} style={{ marginBottom: 24 }}>
+              <Typography.Title level={2}>{t('updates.jobSummary')}</Typography.Title>
               <ul>
                 {trabajo.elements.map((elemento) => (
                   <li key={elemento.id}>
@@ -794,54 +862,68 @@ export default function Actualizaciones() {
       <Modal
         title={
           planGlobal?.mode === 'all_available'
-            ? 'Actualizar todo lo disponible'
-            : 'Actualizar seleccionados'
+            ? t('updates.updateAllAvailable')
+            : t('updates.updateSelected')
         }
         open={planGlobal !== null}
         onCancel={() => setPlanGlobal(null)}
         onOk={() => ejecutarGlobal.mutate()}
-        okText="Confirmar actualización"
-        cancelText="Cancelar"
+        okText={t('updates.confirmUpdate')}
+        cancelText={t('updates.cancel')}
         confirmLoading={ejecutarGlobal.isPending}
         okButtonProps={{ disabled: planGlobal?.plan.executable !== true }}
       >
         {planGlobal !== null && (
           <>
             <Typography.Paragraph>
-              Plan exacto: {planGlobal.plan.services.length} servicios y{' '}
-              {planGlobal.plan.sources.length} fuentes; antes de descargar se
-              anota la imagen anterior de cada servicio y queda protegida en
-              limpieza.
+              {t('updates.planSummary', {
+                services: t('updates.planServicesCount', {
+                  count: planGlobal.plan.services.length,
+                  formatted: formatoNumero(planGlobal.plan.services.length),
+                }),
+                sources: t('updates.planSourcesCount', {
+                  count: planGlobal.plan.sources.length,
+                  formatted: formatoNumero(planGlobal.plan.sources.length),
+                }),
+              })}
             </Typography.Paragraph>
             <ul>
               {planGlobal.plan.services.map((servicio) => (
                 <li key={servicio.service_id}>
                   {servicio.card_name ?? ''} / {servicio.service_id}:{' '}
                   {servicio.source_kind}
-                  {servicio.running ? ' en marcha' : ' parado, se queda parado'}
+                  {servicio.running
+                    ? t('updates.runningSuffix')
+                    : t('updates.stoppedStaysSuffix')}
                   {servicio.blocker !== undefined
-                    ? ` — bloqueado: ${servicio.blocker.message}`
+                    ? t('updates.blockedSuffix', {
+                        message: servicio.blocker.message,
+                      })
                     : ''}
                   {servicio.previous_image_saved === true
-                    ? ' — imagen anterior guardada'
+                    ? t('updates.previousImageSavedSuffix')
                     : ''}
                 </li>
               ))}
             </ul>
             {planGlobal.plan.sources.length > 0 && (
-              <ul aria-label="Fuentes del plan">
+              <ul aria-label={t('updates.planSourcesLabel')}>
                 {planGlobal.plan.sources.map((fuente) => (
                   <li key={fuente.id}>
                     {fuente.id}: {fuente.kind}
                     {fuente.affected_cards.length > 1
-                      ? ` — compartida por ${fuente.affected_cards.map((tarjeta) => tarjeta.name).join(', ')}`
+                      ? t('updates.sharedBySuffix', {
+                          cards: fuente.affected_cards
+                            .map((tarjeta) => tarjeta.name)
+                            .join(', '),
+                        })
                       : ''}
                   </li>
                 ))}
               </ul>
             )}
             {(planGlobal.plan.excluded?.length ?? 0) > 0 && (
-              <ul aria-label="Excluidos del plan">
+              <ul aria-label={t('updates.planExcludedLabel')}>
                 {planGlobal.plan.excluded?.map((excluido) => (
                   <li key={excluido.service_id}>
                     {excluido.service_id}: {excluido.message}
@@ -868,8 +950,8 @@ export default function Actualizaciones() {
         open={confirmando !== null}
         onCancel={() => setConfirmando(null)}
         onOk={confirmar}
-        okText="Confirmar"
-        cancelText="Cancelar"
+        okText={t('updates.confirm')}
+        cancelText={t('updates.cancel')}
         confirmLoading={ocupado}
       >
         <Typography.Paragraph>{textoConfirmacion()}</Typography.Paragraph>

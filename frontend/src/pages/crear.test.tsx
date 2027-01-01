@@ -7,6 +7,8 @@ import { modeloDelPanel, recursoDelModelo, servicioDelModelo } from '../../tests
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
 import { obtenerModelo } from '../api/modelo'
 import type { InstantaneaDelModelo } from '../types/modelo'
+import { ConIdioma } from '../../tests/idioma'
+import type { Idioma } from '../i18n/tipos'
 import Crear from './crear'
 
 // La capa de red se dobla entera: las pruebas de pantalla no hablan con la API.
@@ -44,7 +46,7 @@ function EditorFalso() {
   return <p>{`Editor ${ubicacion.pathname}${ubicacion.search}`}</p>
 }
 
-function montar(entrada = '/crear') {
+function montar(entrada = '/crear', idioma: Idioma = 'es') {
   const cliente = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -53,14 +55,16 @@ function montar(entrada = '/crear') {
   })
   return render(
     <QueryClientProvider client={cliente}>
-      <AppDeAntd>
-        <MemoryRouter initialEntries={[entrada]}>
-          <Routes>
-            <Route path="/crear" element={<Crear />} />
-            <Route path="/crear/editor" element={<EditorFalso />} />
-          </Routes>
-        </MemoryRouter>
-      </AppDeAntd>
+      <ConIdioma idioma={idioma}>
+        <AppDeAntd>
+          <MemoryRouter initialEntries={[entrada]}>
+            <Routes>
+              <Route path="/crear" element={<Crear />} />
+              <Route path="/crear/editor" element={<EditorFalso />} />
+            </Routes>
+          </MemoryRouter>
+        </AppDeAntd>
+      </ConIdioma>
     </QueryClientProvider>,
   )
 }
@@ -198,5 +202,28 @@ describe('página de creación', () => {
     await usuario.type(screen.getByLabelText('Nombre del primer servicio'), 'web')
 
     expect(screen.getByRole('button', { name: 'Abrir en el editor' })).toBeDisabled()
+  })
+
+  it('in English: the three paths and the new-card form', () => {
+    montar('/crear', 'en')
+
+    expect(
+      screen.getByRole('heading', { name: 'Create quadlet' }),
+    ).toBeInTheDocument()
+    const aviso = screen.getByRole('alert')
+    expect(
+      within(aviso).getByText('Every path ends in the editor'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'New card' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('radio', { name: 'Service in an existing card' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'New resource' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Card name')).toBeInTheDocument()
+    expect(screen.getByLabelText('First service name')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open in the editor' })).toBeDisabled()
+    expect(
+      screen.getByRole('link', { name: 'Back to the panel' }),
+    ).toBeInTheDocument()
   })
 })

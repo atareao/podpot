@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
 import { ejecutarPolitica, planPolitica } from '../../api/politica'
 import type { PlanDePolitica } from '../../types/modelo'
+import { ConIdioma } from '../../../tests/idioma'
 import { DialogoPolitica } from './DialogoPolitica'
 
 vi.mock('../../api/politica', () => ({
@@ -41,23 +42,28 @@ function plan(campos: Partial<PlanDePolitica> = {}): PlanDePolitica {
   }
 }
 
-function montar(props: Partial<Parameters<typeof DialogoPolitica>[0]> = {}) {
+function montar(
+  props: Partial<Parameters<typeof DialogoPolitica>[0]> = {},
+  idioma: 'es' | 'en' = 'es',
+) {
   const alTerminar = vi.fn()
   const alCerrar = vi.fn()
   const alReautenticar = vi.fn()
   render(
-    <AppDeAntd>
-      <DialogoPolitica
-        destino="servicio"
-        id="web.container"
-        nombre="web.container"
-        politicaActual="none"
-        alCerrar={alCerrar}
-        alTerminar={alTerminar}
-        alReautenticar={alReautenticar}
-        {...props}
-      />
-    </AppDeAntd>,
+    <ConIdioma idioma={idioma}>
+      <AppDeAntd>
+        <DialogoPolitica
+          destino="servicio"
+          id="web.container"
+          nombre="web.container"
+          politicaActual="none"
+          alCerrar={alCerrar}
+          alTerminar={alTerminar}
+          alReautenticar={alReautenticar}
+          {...props}
+        />
+      </AppDeAntd>
+    </ConIdioma>,
   )
   return { alTerminar, alCerrar, alReautenticar }
 }
@@ -168,5 +174,57 @@ describe('diálogo de política', () => {
     const resultado = await screen.findByRole('list', { name: 'Resultado por archivo' })
     expect(within(resultado).getByText(/db\.container — falló: cambió desde el plan/)).toBeInTheDocument()
     expect(alTerminar).not.toHaveBeenCalled()
+  })
+
+  it('in English: exact plan, title inside the dialog and confirm', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(planPolitica).mockImplementation((_destino, _id, politica) =>
+      Promise.resolve(plan({ policy: politica ?? 'none', unchanged: politica === 'none' })),
+    )
+    vi.mocked(ejecutarPolitica).mockResolvedValue({
+      target_type: 'service',
+      target_id: 'web.container',
+      target_name: 'web.container',
+      policy: 'registry',
+      files: [{ file_name: 'web.container', status: 'changed', fingerprint: HUELLA }],
+      reloaded: true,
+      unchanged: false,
+      partial: false,
+    })
+    const { alTerminar } = montar({}, 'en')
+
+    const dialogo = screen.getByRole('dialog')
+    expect(within(dialogo).getByText('Policy for web.container')).toBeInTheDocument()
+    expect(
+      await within(dialogo).findByText(
+        'Nothing would change: the policy is already no auto-update.',
+      ),
+    ).toBeInTheDocument()
+    await usuario.click(
+      within(dialogo).getByRole('radio', { name: 'Registry (AutoUpdate=registry)' }),
+    )
+
+    const lista = await within(dialogo).findByRole('list', {
+      name: 'Files in the policy plan',
+    })
+    expect(
+      within(lista).getByText('web.container — from no auto-update to registry'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByText(
+        'Only the AutoUpdate= line is rewritten, validating with the generator, with a backup copy of each file and one systemd reload. Nothing is restarted or downloaded: the policy stays pending until each container is recreated.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialogo).getByRole('button', { name: 'Cancel' })).toBeEnabled()
+
+    await usuario.click(
+      within(dialogo).getByRole('button', { name: 'Yes, apply the policy' }),
+    )
+    expect(ejecutarPolitica).toHaveBeenCalledWith(
+      'servicio',
+      'web.container',
+      expect.objectContaining({ policy: 'registry' }),
+    )
+    expect(alTerminar).toHaveBeenCalled()
   })
 })

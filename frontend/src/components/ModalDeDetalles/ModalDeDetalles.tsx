@@ -1,4 +1,6 @@
 import { Button, Modal } from 'antd'
+import { useIdioma } from '../../i18n/Idioma'
+import type { Traductor } from '../../i18n/traduccion'
 import type { QuadletDetalle, QuadletUnit } from '../../types/api'
 
 export interface ModalDeDetallesProps {
@@ -30,7 +32,7 @@ function Campo({ etiqueta, valores }: CampoProps) {
   )
 }
 
-function camposDelDetalle(detalle: QuadletDetalle): CampoProps[] {
+function camposDelDetalle(detalle: QuadletDetalle, t: Traductor): CampoProps[] {
   const campos: CampoProps[] = []
   const anadir = (etiqueta: string, valores: string[] | string | undefined): void => {
     if (valores === undefined) return
@@ -41,17 +43,20 @@ function camposDelDetalle(detalle: QuadletDetalle): CampoProps[] {
     }
   }
 
-  anadir('Imagen', detalle.image)
-  anadir('Nombre del contenedor', detalle.container_name)
-  anadir('Puertos publicados', detalle.publish_ports)
-  anadir('Volúmenes', detalle.volumes)
-  anadir('Entornos', detalle.environments)
-  anadir('Nombre del volumen', detalle.volume_name)
-  anadir('Conexión', [detalle.network_name, detalle.subnet].filter((valor) => valor !== undefined))
-  anadir('Tarjeta (Label=podpot.stack)', detalle.stack)
-  anadir('Redes referenciadas', detalle.networks)
-  anadir('Etiqueta de la imagen resultante', detalle.image_tag)
-  anadir('Archivo de construcción', detalle.file)
+  anadir(t('editor.details.image'), detalle.image)
+  anadir(t('editor.details.containerName'), detalle.container_name)
+  anadir(t('editor.details.publishPorts'), detalle.publish_ports)
+  anadir(t('editor.details.volumes'), detalle.volumes)
+  anadir(t('editor.details.environments'), detalle.environments)
+  anadir(t('editor.details.volumeName'), detalle.volume_name)
+  anadir(
+    t('editor.details.connection'),
+    [detalle.network_name, detalle.subnet].filter((valor) => valor !== undefined),
+  )
+  anadir(t('editor.details.card'), detalle.stack)
+  anadir(t('editor.details.referencedNetworks'), detalle.networks)
+  anadir(t('editor.details.imageTag'), detalle.image_tag)
+  anadir(t('editor.details.buildFile'), detalle.file)
   return campos
 }
 
@@ -66,19 +71,20 @@ export function ModalDeDetalles({
   error,
   onCerrar,
 }: ModalDeDetallesProps) {
-  const campos = detalle === null ? [] : camposDelDetalle(detalle)
+  const { t } = useIdioma()
+  const campos = detalle === null ? [] : camposDelDetalle(detalle, t)
 
   return (
     <Modal
       open={abierto}
-      title={`Detalles de ${unidad.file_name}`}
+      title={t('editor.details.title', { file: unidad.file_name })}
       onCancel={onCerrar}
-      footer={<Button onClick={onCerrar}>Cerrar</Button>}
+      footer={<Button onClick={onCerrar}>{t('editor.details.close')}</Button>}
     >
       {error !== null ? (
         <p role="alert">{error}</p>
       ) : detalle === null ? (
-        <p>No hay definición disponible para esta quadlet.</p>
+        <p>{t('editor.details.empty')}</p>
       ) : (
         campos.map((campo) => <Campo key={campo.etiqueta} {...campo} />)
       )}

@@ -13,15 +13,16 @@ const UNIDADES = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const
  * núcleo entero y una tarjeta puede pasar de 100 sin mentir.
  * La coma decimal es la de la casa en español.
  */
-export function formatearCpu(cpuPercent: number): string {
-  return `${cpuPercent.toFixed(1).replace('.', ',')} %`
+export function formatearCpu(cpuPercent: number, idioma: 'es' | 'en' = 'es'): string {
+  const cifra = cpuPercent.toFixed(1)
+  return `${idioma === 'es' ? cifra.replace('.', ',') : cifra} %`
 }
 
 /**
  * Memoria en la unidad binaria que toque, con un decimal
  * salvo bytes enteros: 512 B, 1,5 KiB, 26,0 MiB.
  */
-export function formatearMemoria(bytes: number): string {
+export function formatearMemoria(bytes: number, idioma: 'es' | 'en' = 'es'): string {
   let valor = bytes
   let unidad = 0
   while (valor >= 1024 && unidad < UNIDADES.length - 1) {
@@ -29,7 +30,8 @@ export function formatearMemoria(bytes: number): string {
     unidad += 1
   }
   if (unidad === 0) return `${Math.round(valor)} B`
-  return `${valor.toFixed(1).replace('.', ',')} ${UNIDADES[unidad]}`
+  const cifra = valor.toFixed(1)
+  return `${idioma === 'es' ? cifra.replace('.', ',') : cifra} ${UNIDADES[unidad]}`
 }
 
 /** Un punto ya colocado en el lienzo de la gráfica. */

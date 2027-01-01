@@ -16,7 +16,10 @@ import './estilos.css'
 
 const contenedor = document.getElementById('root')
 if (!contenedor) {
-  throw new Error('No se encontró el elemento #root en el documento')
+  // Fuera del proveedor de idioma: mensaje fijo bilingüe es/en.
+  throw new Error(
+    'No se encontró el elemento #root en el documento / The #root element was not found in the document',
+  )
 }
 
 const cliente = crearClienteDeConsultas()

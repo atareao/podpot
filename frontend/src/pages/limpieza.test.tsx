@@ -4,6 +4,8 @@ import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
+import { ConIdioma } from '../../tests/idioma'
+import type { Idioma } from '../i18n/tipos'
 import { ejecutarLimpieza, planLimpieza } from '../api/limpieza'
 import type { PlanDeLimpieza } from '../types/limpieza'
 import Limpieza from './limpieza'
@@ -61,7 +63,7 @@ function plan(): PlanDeLimpieza {
   }
 }
 
-function montar() {
+function montar(idioma: Idioma = 'es') {
   const cliente = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -69,15 +71,17 @@ function montar() {
     },
   })
   return render(
-    <QueryClientProvider client={cliente}>
-      <AppDeAntd>
-        <MemoryRouter initialEntries={['/limpieza']}>
-          <Routes>
-            <Route path="/limpieza" element={<Limpieza />} />
-          </Routes>
-        </MemoryRouter>
-      </AppDeAntd>
-    </QueryClientProvider>,
+    <ConIdioma idioma={idioma}>
+      <QueryClientProvider client={cliente}>
+        <AppDeAntd>
+          <MemoryRouter initialEntries={['/limpieza']}>
+            <Routes>
+              <Route path="/limpieza" element={<Limpieza />} />
+            </Routes>
+          </MemoryRouter>
+        </AppDeAntd>
+      </QueryClientProvider>
+    </ConIdioma>,
   )
 }
 
@@ -125,5 +129,35 @@ describe('página de limpieza protegida', () => {
     expect(ejecutarLimpieza).toHaveBeenCalledWith([
       { category: 'volumes', id: 'huerfano', typed_name: 'huerfano' },
     ])
+  })
+
+  it('en inglés enseña categorías, espacio y confirmación traducidos', async () => {
+    const usuario = userEvent.setup()
+    montar('en')
+
+    expect(await screen.findByText('nginx:1.26')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Protected cleanup' }),
+    ).toBeInTheDocument()
+    const imagenes = screen.getByRole('region', { name: 'Unreferenced images' })
+    expect(within(imagenes).getByText('1.0 MiB estimated')).toBeInTheDocument()
+    const volumenes = screen.getByRole('region', { name: 'Volumes' })
+    expect(within(volumenes).getByText('unknown space')).toBeInTheDocument()
+    await usuario.click(within(volumenes).getByRole('checkbox', { name: 'huerfano' }))
+    expect(
+      screen.getByText('Deleting the volume huerfano loses its data.'),
+    ).toBeInTheDocument()
+    await usuario.type(
+      within(volumenes).getByLabelText('Type the name of the volume huerfano'),
+      'huerfano',
+    )
+    await usuario.click(screen.getByRole('button', { name: 'Clean the selection' }))
+
+    const dialogo = await screen.findByRole('dialog')
+    expect(within(dialogo).getByText('Confirm the cleanup')).toBeInTheDocument()
+    expect(within(dialogo).getByText('Volumes: huerfano')).toBeInTheDocument()
+    expect(
+      within(dialogo).getByRole('button', { name: 'Delete the selection' }),
+    ).toBeInTheDocument()
   })
 })

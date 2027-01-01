@@ -1,6 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Modal, Empty, Space } from 'antd'
 import { useRegistrosDeTarjeta } from '../../hooks/useRegistrosDeTarjeta'
+import { useIdioma } from '../../i18n/Idioma'
+import { localeDe } from '../../i18n/traduccion'
+import type { Traductor } from '../../i18n/traduccion'
+import type { Idioma } from '../../i18n/tipos'
 import type { LineaEnVisor } from '../../hooks/useRegistrosDeTarjeta'
 import type { ServicioDelModelo, TarjetaDelModelo } from '../../types/modelo'
 
@@ -19,36 +23,51 @@ export interface ModalDeRegistrosProps {
 const UMBRAL_DE_FONDO_PX = 24
 
 /** La hora de la línea en hora local, o nada si no viene. */
-function horaDe(linea: LineaEnVisor): string {
+function horaDe(idioma: Idioma, linea: LineaEnVisor): string {
   if (linea.timestamp_ms === undefined) return ''
-  return new Date(linea.timestamp_ms).toLocaleTimeString('es-ES', { hour12: false })
+  return new Date(linea.timestamp_ms).toLocaleTimeString(localeDe(idioma), {
+    hour12: false,
+  })
 }
 
 /** Quién escribió la línea: servicio y origen, distinguibles. */
-function origenDe(linea: LineaEnVisor): string {
+function origenDe(t: Traductor, linea: LineaEnVisor): string {
   if (linea.origin === 'action') {
-    return linea.service_file !== undefined ? `acción · ${linea.service_file}` : 'acción'
+    return linea.service_file !== undefined
+      ? t('logs.actionOrigin', { file: linea.service_file })
+      : t('logs.action')
   }
   return linea.service_file ?? linea.unit ?? 'journal'
 }
 
-const FilaDeRegistro = memo(function FilaDeRegistro({ linea }: { linea: LineaEnVisor }) {
+const FilaDeRegistro = memo(function FilaDeRegistro({
+  linea,
+  hora,
+  origen,
+  marcaRecortada,
+}: {
+  linea: LineaEnVisor
+  hora: string
+  origen: string
+  marcaRecortada: string
+}) {
   return (
     <div style={{ display: 'flex', gap: 12, fontFamily: 'monospace' }}>
-      <span style={{ color: '#8c8c8c', flexShrink: 0 }}>{horaDe(linea)}</span>
-      <span style={{ color: '#8c8c8c', flexShrink: 0 }}>{origenDe(linea)}</span>
+      <span style={{ color: '#8c8c8c', flexShrink: 0 }}>{hora}</span>
+      <span style={{ color: '#8c8c8c', flexShrink: 0 }}>{origen}</span>
       <span>
         {linea.line}
-        {linea.truncated ? ' [recortada]' : ''}
+        {linea.truncated ? marcaRecortada : ''}
       </span>
     </div>
   )
 })
 
 /** Una línea tal y como sale en la descarga de lo visible. */
-function lineaDescargable(linea: LineaEnVisor): string {
-  const hora = horaDe(linea)
-  return `${hora === '' ? '' : `${hora} `}[${origenDe(linea)}] ${linea.line}${linea.truncated ? ' [recortada]' : ''}`
+function lineaDescargable(t: Traductor, idioma: Idioma, linea: LineaEnVisor): string {
+  const hora = horaDe(idioma, linea)
+  const marca = linea.truncated ? t('logs.truncated') : ''
+  return `${hora === '' ? '' : `${hora} `}[${origenDe(t, linea)}] ${linea.line}${marca}`
 }
 
 /**
@@ -65,6 +84,7 @@ export function ModalDeRegistros({
   servicioInicial = null,
   onCerrar,
 }: ModalDeRegistrosProps) {
+  const { t, idioma } = useIdioma()
   const { lineas, estado, error } = useRegistrosDeTarjeta(abierto ? tarjeta.id : null)
   const [busqueda, setBusqueda] = useState('')
   const [filtro, setFiltro] = useState<string>(servicioInicial ?? '')
@@ -111,7 +131,7 @@ export function ModalDeRegistros({
   }, [visibles])
 
   const descargar = (): void => {
-    const contenido = visibles.map(lineaDescargable).join('\n')
+    const contenido = visibles.map((linea) => lineaDescargable(t, idioma, linea)).join('\n')
     const blob = new Blob([contenido], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const enlace = document.createElement('a')
@@ -124,26 +144,26 @@ export function ModalDeRegistros({
   return (
     <Modal
       open={abierto}
-      title={`Registros de la tarjeta ${tarjeta.name}`}
+      title={t('logs.title', { name: tarjeta.name })}
       onCancel={onCerrar}
       width={860}
       footer={
         <Space>
           <Button onClick={descargar} disabled={visibles.length === 0}>
-            Descargar lo visible
+            {t('logs.downloadVisible')}
           </Button>
-          <Button onClick={onCerrar}>Cerrar</Button>
+          <Button onClick={onCerrar}>{t('logs.close')}</Button>
         </Space>
       }
     >
       <Space wrap style={{ marginBottom: 12 }}>
         <select
-          aria-label="Filtrar por servicio"
+          aria-label={t('logs.filterByService')}
           value={filtro}
           onChange={(evento) => setFiltro(evento.target.value)}
           style={{ padding: '8px 12px' }}
         >
-          <option value="">Todos los servicios</option>
+          <option value="">{t('logs.allServices')}</option>
           {servicios.map((servicio) => (
             <option key={servicio.id} value={servicio.id}>
               {servicio.id}
@@ -152,8 +172,8 @@ export function ModalDeRegistros({
         </select>
         <input
           type="text"
-          aria-label="Buscar en registros"
-          placeholder="Buscar en registros"
+          aria-label={t('logs.search')}
+          placeholder={t('logs.search')}
           value={busqueda}
           onChange={(evento) => setBusqueda(evento.target.value)}
           style={{ padding: '8px 12px', boxSizing: 'border-box' }}
@@ -163,11 +183,11 @@ export function ModalDeRegistros({
         <Alert
           type="warning"
           showIcon
-          message={estado.reason ?? 'El journal no se puede leer'}
+          message={estado.reason ?? t('logs.journalUnreadable')}
           description={
             estado.missing_mount !== undefined ? (
               <span>
-                Montaje que falta en el Quadlet de podpot:
+                {t('logs.missingMount')}
                 <pre style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>
                   {estado.missing_mount}
                 </pre>
@@ -181,20 +201,22 @@ export function ModalDeRegistros({
         <Alert
           type="info"
           showIcon
-          message={`Sin salida de aplicación en el journal: ${sinJournal
-            .map((servicio) => `${servicio.id} (LogDriver=${servicio.log_driver})`)
-            .join(', ')}. Su salida no va a journald y no se finge desde otra fuente.`}
+          message={t('logs.noJournalOutput', {
+            services: sinJournal
+              .map((servicio) => `${servicio.id} (LogDriver=${servicio.log_driver})`)
+              .join(', '),
+          })}
           style={{ marginBottom: 12 }}
         />
       )}
       {error !== null && (
-        <Alert type="warning" showIcon message={error} style={{ marginBottom: 12 }} />
+        <Alert type="warning" showIcon message={error === 'logs.readError' ? t('logs.readError') : error} style={{ marginBottom: 12 }} />
       )}
       <div
         ref={contenedor}
         role="log"
         aria-live="off"
-        aria-label={`Registros de la tarjeta ${tarjeta.name}`}
+        aria-label={t('logs.title', { name: tarjeta.name })}
         onScroll={alDesplazar}
         style={{
           maxHeight: 420,
@@ -205,9 +227,17 @@ export function ModalDeRegistros({
         }}
       >
         {visibles.length === 0 ? (
-          <Empty description="Sin registros todavía" />
+          <Empty description={t('logs.empty')} />
         ) : (
-          visibles.map((linea) => <FilaDeRegistro key={linea.clave} linea={linea} />)
+          visibles.map((linea) => (
+            <FilaDeRegistro
+              key={linea.clave}
+              linea={linea}
+              hora={horaDe(idioma, linea)}
+              origen={origenDe(t, linea)}
+              marcaRecortada={t('logs.truncated')}
+            />
+          ))
         )}
         <div ref={fin} />
       </div>

@@ -3,7 +3,8 @@ import { Alert, Button, Modal, Space, Typography } from 'antd'
 import { ejecutarUpdate, planUpdate } from '../../api/modelo'
 import type { DestinoDeUpdate } from '../../api/modelo'
 import { esErrorDeReautenticacion } from '../../api/envelope'
-import { mensajeDeError } from '../../api/errores'
+import { useIdioma } from '../../i18n/Idioma'
+import type { Traductor } from '../../i18n/traduccion'
 import type { PlanDeUpdate, TrabajoDeAccion } from '../../types/modelo'
 
 export interface DialogoUpdateProps {
@@ -21,16 +22,16 @@ export interface DialogoUpdateProps {
 }
 
 /** La vía de un servicio o fuente, dicha en llano. */
-function viaEnLlano(kind: string): string {
+function viaEnLlano(t: Traductor, kind: string): string {
   switch (kind) {
     case 'registry':
-      return 'descarga de registro'
+      return t('dialogs.updateViaRegistry')
     case 'image':
-      return 'descarga por su .image'
+      return t('dialogs.updateViaImage')
     case 'build':
-      return 'construcción por su .build'
+      return t('dialogs.updateViaBuild')
     case 'local':
-      return 'imagen local ya en disco'
+      return t('dialogs.updateViaLocal')
     default:
       return kind
   }
@@ -58,6 +59,7 @@ export function DialogoUpdate({
   alTerminar,
   alReautenticar,
 }: DialogoUpdateProps) {
+  const { t, mensajeError } = useIdioma()
   const [plan, setPlan] = useState<PlanDeUpdate | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cargando, setCargando] = useState(true)
@@ -75,7 +77,7 @@ export function DialogoUpdate({
           alReautenticar()
           return
         }
-        setError(mensajeDeError(fallo))
+        setError(mensajeError(fallo))
       })
       .finally(() => {
         if (vigente) setCargando(false)
@@ -104,7 +106,7 @@ export function DialogoUpdate({
       // El plan ya no vale tras un bloqueo: se cierra y se vuelve a
       // abrir para pedirlo de nuevo contra el modelo de ahora.
       setPlan(null)
-      setError(mensajeDeError(fallo))
+      setError(mensajeError(fallo))
     } finally {
       setEjecutando(false)
     }
@@ -115,26 +117,30 @@ export function DialogoUpdate({
       open
       title={
         destino === 'tarjeta'
-          ? `Update de la tarjeta ${nombre}`
-          : `Descargar ${nombre}`
+          ? t('dialogs.updateCardTitle', { name: nombre })
+          : t('dialogs.updateDownloadTitle', { name: nombre })
       }
       onCancel={alCerrar}
       footer={
         <Space>
-          <Button onClick={alCerrar}>Cancelar</Button>
+          <Button onClick={alCerrar}>{t('dialogs.cancel')}</Button>
           <Button
             type="primary"
             onClick={() => void ejecutar()}
             disabled={!puedeEjecutar}
             loading={ejecutando}
           >
-            {destino === 'tarjeta' ? 'Sí, actualizar' : 'Sí, descargar'}
+            {destino === 'tarjeta'
+              ? t('dialogs.updateConfirm')
+              : t('dialogs.updateDownloadConfirm')}
           </Button>
         </Space>
       }
     >
       <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-        {cargando && <Typography.Text>Pidiendo el plan exacto…</Typography.Text>}
+        {cargando && (
+          <Typography.Text>{t('dialogs.requestingExactPlan')}</Typography.Text>
+        )}
         {error !== null && <Alert type="error" showIcon message={error} />}
 
         {plan !== null && (
@@ -154,7 +160,7 @@ export function DialogoUpdate({
               <Alert
                 type="warning"
                 showIcon
-                message="Actualizar la propia pide reautenticación reciente: si la imagen cambió, el panel se cortará unos segundos al reiniciarla."
+                message={t('dialogs.updateSelfReauth')}
               />
             )}
 
@@ -162,21 +168,23 @@ export function DialogoUpdate({
               <div>
                 <Typography.Text strong>
                   {destino === 'tarjeta'
-                    ? 'Servicios de la tarjeta:'
-                    : 'Servicios que usan esta imagen:'}
+                    ? t('dialogs.updateServicesCardHeading')
+                    : t('dialogs.updateServicesImageHeading')}
                 </Typography.Text>
-                <ul aria-label="Servicios del plan de Update">
+                <ul aria-label={t('dialogs.updateServicesLabel')}>
                   {plan.services.map((servicio) => (
                     <li key={servicio.service_id}>
                       {servicio.service_id} ({servicio.unit}) —{' '}
-                      {viaEnLlano(servicio.source_kind)}
+                      {viaEnLlano(t, servicio.source_kind)}
                       {servicio.source_image !== undefined &&
                         `: ${servicio.source_image}`}
                       {servicio.running
-                        ? ' — en marcha: se reinicia solo si la imagen cambió'
-                        : ' — parado: se queda parado'}
+                        ? t('dialogs.updateServiceRunning')
+                        : t('dialogs.updateServiceStopped')}
                       {servicio.blocker !== undefined &&
-                        ` — bloqueado: ${servicio.blocker.message}`}
+                        t('dialogs.blockedSuffix', {
+                          message: servicio.blocker.message,
+                        })}
                     </li>
                   ))}
                 </ul>
@@ -185,23 +193,27 @@ export function DialogoUpdate({
 
             {plan.sources.length > 0 && (
               <div>
-                <Typography.Text strong>Fuentes, una vez cada una:</Typography.Text>
-                <ul aria-label="Fuentes del plan de Update">
+                <Typography.Text strong>{t('dialogs.updateSourcesHeading')}</Typography.Text>
+                <ul aria-label={t('dialogs.updateSourcesLabel')}>
                   {plan.sources.map((fuente) => (
                     <li key={fuente.id}>
-                      {fuente.id} — {viaEnLlano(fuente.kind)}
+                      {fuente.id} — {viaEnLlano(t, fuente.kind)}
                       {fuente.image !== undefined && `: ${fuente.image}`}
                       {fuente.shared &&
-                        ` — compartido con ${fuente.shared_with.join(', ')}: la imagen nueva afectará a esas tarjetas en su próximo reinicio si no se actualizan`}
+                        t('dialogs.updateSourceShared', {
+                          cards: fuente.shared_with.join(', '),
+                        })}
                       {fuente.blocker !== undefined &&
-                        ` — bloqueada: ${fuente.blocker.message}`}
+                        t('dialogs.updateSourceBlocked', {
+                          message: fuente.blocker.message,
+                        })}
                     </li>
                   ))}
                 </ul>
                 <Typography.Text type="secondary">
                   {destino === 'tarjeta'
-                    ? 'Primero se descarga y se construye; después se reinicia solo lo que corría y cambió de digest. Si nada cambió, nada se reinicia, y la imagen vieja queda en disco como huérfana para la limpieza. La salida se lee en el flujo de logs de la tarjeta.'
-                    : 'Descargar no reinicia ningún servicio: aplicar la imagen nueva es Update de la tarjeta o Restart. La salida se lee en el flujo de logs de las tarjetas afectadas.'}
+                    ? t('dialogs.updateNoteCard')
+                    : t('dialogs.updateNoteImage')}
                 </Typography.Text>
               </div>
             )}

@@ -19,6 +19,8 @@ import { obtenerAjustes } from '../api/ajustes'
 import type { Ajustes } from '../types/ajustes'
 import { guardarBorrador } from '../lib/borradorDeEdicion'
 import type { ContenidoAbierto, ReferenciadoAbierto } from '../types/editor'
+import { ConIdioma } from '../../tests/idioma'
+import type { Idioma } from '../i18n/tipos'
 import Editor from './editor'
 
 // La capa de red se dobla entera: las pruebas de pantalla no hablan con la API.
@@ -101,20 +103,22 @@ function PanelFalso() {
   return <p>{`Panel ${ubicacion.pathname}${ubicacion.search}`}</p>
 }
 
-function montarEditar() {
+function montarEditar(idioma: Idioma = 'es') {
   const cliente = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <QueryClientProvider client={cliente}>
-      <AppDeAntd>
-        <MemoryRouter initialEntries={['/editar/web.container']}>
-          <Routes>
-            <Route path="/editar/:archivo" element={<Editor modo="editar" />} />
-            <Route path="/" element={<PanelFalso />} />
-          </Routes>
-        </MemoryRouter>
-      </AppDeAntd>
+      <ConIdioma idioma={idioma}>
+        <AppDeAntd>
+          <MemoryRouter initialEntries={['/editar/web.container']}>
+            <Routes>
+              <Route path="/editar/:archivo" element={<Editor modo="editar" />} />
+              <Route path="/" element={<PanelFalso />} />
+            </Routes>
+          </MemoryRouter>
+        </AppDeAntd>
+      </ConIdioma>
     </QueryClientProvider>,
   )
 }
@@ -142,45 +146,49 @@ function referenciadoAbierto(
   }
 }
 
-function montarReferenciado() {
+function montarReferenciado(idioma: Idioma = 'es') {
   const cliente = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <QueryClientProvider client={cliente}>
-      <AppDeAntd>
-        <MemoryRouter
-          initialEntries={[
-            '/editar-referencia/web.container?key=AuthFile&value=%2Fhome%2Florenzo%2Fsecreto.json',
-          ]}
-        >
-          <Routes>
-            <Route
-              path="/editar-referencia/:entidad"
-              element={<Editor modo="referenciado" />}
-            />
-            <Route path="/" element={<PanelFalso />} />
-          </Routes>
-        </MemoryRouter>
-      </AppDeAntd>
+      <ConIdioma idioma={idioma}>
+        <AppDeAntd>
+          <MemoryRouter
+            initialEntries={[
+              '/editar-referencia/web.container?key=AuthFile&value=%2Fhome%2Florenzo%2Fsecreto.json',
+            ]}
+          >
+            <Routes>
+              <Route
+                path="/editar-referencia/:entidad"
+                element={<Editor modo="referenciado" />}
+              />
+              <Route path="/" element={<PanelFalso />} />
+            </Routes>
+          </MemoryRouter>
+        </AppDeAntd>
+      </ConIdioma>
     </QueryClientProvider>,
   )
 }
 
-function montarCrear(entrada: string) {
+function montarCrear(entrada: string, idioma: Idioma = 'es') {
   const cliente = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   return render(
     <QueryClientProvider client={cliente}>
-      <AppDeAntd>
-        <MemoryRouter initialEntries={[entrada]}>
-          <Routes>
-            <Route path="/crear/editor" element={<Editor modo="crear" />} />
-            <Route path="/" element={<PanelFalso />} />
-          </Routes>
-        </MemoryRouter>
-      </AppDeAntd>
+      <ConIdioma idioma={idioma}>
+        <AppDeAntd>
+          <MemoryRouter initialEntries={[entrada]}>
+            <Routes>
+              <Route path="/crear/editor" element={<Editor modo="crear" />} />
+              <Route path="/" element={<PanelFalso />} />
+            </Routes>
+          </MemoryRouter>
+        </AppDeAntd>
+      </ConIdioma>
     </QueryClientProvider>,
   )
 }
@@ -589,4 +597,35 @@ describe('editor de texto', () => {
     expect(screen.queryByLabelText(/Contenido de/)).not.toBeInTheDocument()
   })
 
+  it('in English: opens, saves and says it is pending application', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(guardarContenido).mockResolvedValue({
+      file_name: 'web.container',
+      fingerprint: { ...HUELLA, digest: 'def' },
+      backup_id: 'copia-1',
+      reloaded: true,
+      unchanged: false,
+    })
+    montarEditar('en')
+
+    const area = await screen.findByLabelText('Content of web.container')
+    expect(area).toHaveValue(CONTENIDO)
+    expect(
+      screen.getByRole('heading', { name: 'Edit web.container' }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back' })).toBeInTheDocument()
+
+    await usuario.click(screen.getByRole('button', { name: 'Save' }))
+
+    const aviso = await screen.findByRole('alert')
+    expect(
+      within(aviso).getByText('Saved and pending application'),
+    ).toBeInTheDocument()
+    expect(
+      within(aviso).getByText(
+        'Nothing has been restarted: apply the change from the card whenever you want.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+  })
 })

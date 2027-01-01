@@ -10,6 +10,8 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { unidad } from '../../../tests/fixtures'
+import { ConIdioma } from '../../../tests/idioma'
+import type { Idioma } from '../../i18n/tipos'
 import { ModalDeDetalles } from './ModalDeDetalles'
 import type { QuadletDetalle } from '../../types/api'
 
@@ -27,10 +29,10 @@ const detalle: QuadletDetalle = {
   networks: ['web.network'],
 }
 
-function montar(conError = false) {
+function montar(conError = false, idioma: Idioma = 'es') {
   const onCerrar = vi.fn()
   render(
-    <>
+    <ConIdioma idioma={idioma}>
       <button type="button">Panel de quadlets</button>
       <ModalDeDetalles
         abierto
@@ -39,7 +41,7 @@ function montar(conError = false) {
         error={conError ? 'No se pudo leer la definición de la quadlet' : null}
         onCerrar={onCerrar}
       />
-    </>,
+    </ConIdioma>,
   )
   return { onCerrar }
 }
@@ -74,18 +76,20 @@ describe('ModalDeDetalles', () => {
 
   it('muestra los campos mínimos de una .build', () => {
     render(
-      <ModalDeDetalles
-        abierto
-        unidad={unidad({ name: 'app-build.service', file_name: 'app.build', kind: 'build' })}
-        detalle={{
-          name: 'app',
-          kind: 'build',
-          image_tag: 'localhost/app:2',
-          file: 'Containerfile.web',
-        }}
-        error={null}
-        onCerrar={vi.fn()}
-      />,
+      <ConIdioma>
+        <ModalDeDetalles
+          abierto
+          unidad={unidad({ name: 'app-build.service', file_name: 'app.build', kind: 'build' })}
+          detalle={{
+            name: 'app',
+            kind: 'build',
+            image_tag: 'localhost/app:2',
+            file: 'Containerfile.web',
+          }}
+          error={null}
+          onCerrar={vi.fn()}
+        />
+      </ConIdioma>,
     )
 
     const dialog = screen.getByRole('dialog')
@@ -125,5 +129,24 @@ describe('ModalDeDetalles', () => {
 
     expect(onCerrar).toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Panel de quadlets' })).toBeInTheDocument()
+  })
+
+  it('in English: title, field labels and close inside the dialog', () => {
+    montar(false, 'en')
+    const dialog = screen.getByRole('dialog')
+
+    expect(
+      within(dialog).getByText('Details of web.container'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText('Image')).toBeInTheDocument()
+    expect(within(dialog).getByText('Container name')).toBeInTheDocument()
+    expect(within(dialog).getByText('Published ports')).toBeInTheDocument()
+    expect(within(dialog).getByText('Connection')).toBeInTheDocument()
+    expect(within(dialog).getByText('Card (Label=podpot.stack)')).toBeInTheDocument()
+    expect(within(dialog).getByText('Referenced networks')).toBeInTheDocument()
+    // La X de antd y el botón del pie se llaman igual en inglés:
+    // se exige el del pie por su texto visible, no por el nombre.
+    const cierres = within(dialog).getAllByRole('button', { name: 'Close' })
+    expect(cierres.some((boton) => boton.textContent === 'Close')).toBe(true)
   })
 })

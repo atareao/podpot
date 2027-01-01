@@ -1248,12 +1248,14 @@ plan SHALL refrescarse sin dar por borrado lo no confirmado.
   el parcial como éxito
 
 ### Requirement: Página de Ajustes diferida
-El panel SHALL tener página de Ajustes en ruta diferida `/ajustes`, enlazada desde la pantalla principal, con origen de cada valor enseñado, cada preferencia diciendo cuándo empieza a mandar, degradado de solo lectura con el montaje que falta y reautenticación guiada sin guardar sola al volver. La política por defecto SHALL decir que se aplica a los servicios nuevos y ofrecer aplicarla a los existentes con lista exacta. NO SHALL llevar selector de idioma ni campos de arranque u OIDC.
+
+
+El panel SHALL tener página de Ajustes en ruta diferida `/ajustes`, enlazada desde la pantalla principal, con origen de cada valor enseñado, cada preferencia diciendo cuándo empieza a mandar, degradado de solo lectura con el montaje que falta y reautenticación guiada sin guardar sola al volver. La política por defecto SHALL decir que se aplica a los servicios nuevos y ofrecer aplicarla a los existentes con lista exacta. SHALL llevar el campo de idioma sobre la misma preferencia que el selector de la cabecera, y NO SHALL llevar campos de arranque u OIDC.
 
 #### Scenario: Política por defecto aplicada
+
 - **WHEN** se abre Ajustes
 - **THEN** la página SHALL decir que la política por defecto se aplica a los servicios nuevos y ofrecer aplicarla a los existentes
-
 ### Requirement: Política de autoactualización en el panel
 La tarjeta y la ficha de servicio SHALL enseñar la política declarada y efectiva, la marca pendiente, la mezclada y el aviso real según el estado del temporizador, con botón de política que abre selector y plan exacto con bloqueos y avisos antes de confirmar. La propia SHALL enseñar aviso de corte si lleva política a mano y NO SHALL ofrecer activarla.
 
@@ -1337,10 +1339,13 @@ esa sección.
 - **THEN** la sección SHALL enseñarlo con su motivo y
   salida si los hay, sin botón de actualizar podpot
 
-### Requirement: Cimientos bilingües en el shell
+### Requirement: Panel entero bilingüe
 
-El shell, la principal sin tarjetas y Ajustes SHALL
-enseñarse en español e inglés según la preferencia
-guardada, con selector en la cabecera. Ningún texto
-del escaparate SHALL vender el panel entero bilingüe
-antes de su PR.
+
+El panel entero SHALL enseñarse en español e inglés
+según la preferencia guardada, con selector en la
+cabecera: shell, principal con tarjetas y ficha,
+editor, crear, limpieza, actualizaciones, ajustes,
+terminal y diálogos. Ningún texto del escaparate SHALL
+vender la documentación bilingüe ni el cierre de la
+fase antes de su PR.

@@ -1,5 +1,6 @@
 import { Suspense, lazy } from 'react'
 import { Button, Modal, Space, Spin, Typography } from 'antd'
+import { useIdioma } from '../../i18n/Idioma'
 
 const TerminalDiferida = lazy(() => import('./TerminalDiferida'))
 
@@ -19,20 +20,21 @@ export interface ModalDeTerminalProps {
  * la sesión con él. No hay terminal minimizada corriendo detrás.
  */
 export function ModalDeTerminal({ archivo, onCerrar, onReautenticar }: ModalDeTerminalProps) {
+  const { t } = useIdioma()
   return (
     <Modal
       open
-      title={`Terminal de ${archivo}`}
+      title={t('terminal.title', { file: archivo })}
       onCancel={onCerrar}
       width={960}
       style={{ maxWidth: '96vw' }}
-      footer={<Button onClick={onCerrar}>Cerrar</Button>}
+      footer={<Button onClick={onCerrar}>{t('terminal.close')}</Button>}
     >
       <Suspense
         fallback={
-          <Space size="small" role="status" aria-label="Cargando la terminal">
+          <Space size="small" role="status" aria-label={t('terminal.loadingLabel')}>
             <Spin size="small" aria-hidden="true" />
-            <Typography.Text>Cargando la terminal…</Typography.Text>
+            <Typography.Text>{t('terminal.loading')}</Typography.Text>
           </Space>
         }
       >

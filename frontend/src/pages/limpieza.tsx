@@ -3,27 +3,37 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Alert, Button, Checkbox, Input, Modal, Space, Tag, Typography } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ejecutarLimpieza, planLimpieza } from '../api/limpieza'
-import { mensajeDeError } from '../api/errores'
 import { esErrorDeReautenticacion } from '../api/envelope'
 import { irAReautenticar } from '../api/sesion'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
+import { useIdioma } from '../i18n/Idioma'
+import type { Clave, Idioma } from '../i18n/tipos'
+import { localeDe } from '../i18n/traduccion'
+import type { Traductor } from '../i18n/traduccion'
 import { trabajoTerminado } from '../types/modelo'
 import type { ElementoDeLimpieza, PlanDeLimpieza } from '../types/limpieza'
 
-const TITULOS: Record<string, string> = {
-  containers: 'Contenedores parados',
-  images: 'Imágenes sin referencia',
-  build_cache: 'Caché de construcción',
-  networks: 'Redes',
-  volumes: 'Volúmenes',
+const CATEGORIAS = new Set(['containers', 'images', 'build_cache', 'networks', 'volumes'])
+
+/** Título de categoría conocido, o su identificador tal cual. */
+function tituloDeCategoria(t: Traductor, categoria: string): string {
+  return CATEGORIAS.has(categoria) ? t(`cleanup.category.${categoria}` as Clave) : categoria
 }
 
-function espacio(elemento: ElementoDeLimpieza): string {
+/** MiB con un decimal y el separador del idioma vigente. */
+function mib(bytes: number, idioma: Idioma): string {
+  return new Intl.NumberFormat(localeDe(idioma), {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(bytes / 1024 / 1024)
+}
+
+function espacio(t: Traductor, idioma: Idioma, elemento: ElementoDeLimpieza): string {
   if (elemento.space.kind === 'estimated' && elemento.space.bytes !== undefined) {
-    return `${(elemento.space.bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MiB estimados`
+    return t('cleanup.estimatedMib', { size: mib(elemento.space.bytes, idioma) })
   }
-  if (elemento.space.kind === 'unknown') return 'espacio desconocido'
-  return 'espacio no aplicable'
+  if (elemento.space.kind === 'unknown') return t('cleanup.spaceUnknown')
+  return t('cleanup.spaceNotApplicable')
 }
 
 function clave(elemento: ElementoDeLimpieza): string {
@@ -38,6 +48,7 @@ function clave(elemento: ElementoDeLimpieza): string {
  * El plan se pide bajo demanda, sin sondeo.
  */
 export default function Limpieza() {
+  const { t, mensajeError, idioma } = useIdioma()
   const queryClient = useQueryClient()
   const [parametros] = useSearchParams()
   const [seleccionGuardada, setSeleccionGuardada] = useState<{
@@ -118,21 +129,20 @@ export default function Limpieza() {
     <section className="podpot-pagina" aria-labelledby="titulo-limpieza">
       <div className="podpot-cabecera-de-pagina">
         <Typography.Title id="titulo-limpieza" level={1} style={{ marginTop: 0 }}>
-          Limpieza protegida
+          {t('shell.protectedCleanup')}
         </Typography.Title>
         <Link to="/" className="podpot-enlace-boton">
-          Volver a Quadlets
+          {t('shell.backToQuadlets')}
         </Link>
       </div>
       <Typography.Paragraph type="secondary">
-        Solo huérfanos reales: lo que un Quadlet referencia queda fuera corra o
-        no corra. Cada categoría enseña su lista exacta; no hay limpiar todo.
+        {t('cleanup.intro')}
       </Typography.Paragraph>
       {parametros.get('reautenticado') !== null && (
         <Alert
           type="info"
           showIcon
-          message="Reautenticación hecha: revisa la lista y confirma de nuevo; nada se ejecutó solo."
+          message={t('cleanup.reauthDone')}
           style={{ marginBottom: 16 }}
         />
       )}
@@ -140,31 +150,33 @@ export default function Limpieza() {
         <Alert
           type="error"
           showIcon
-          message="No se pudo completar la limpieza"
-          description={mensajeDeError(error)}
+          message={t('cleanup.failed')}
+          description={mensajeError(error)}
           action={
             necesitaReauth ? (
               <Button
                 size="small"
                 onClick={() => irAReautenticar('/limpieza?reautenticado=1')}
               >
-                Reautenticarse
+                {t('cleanup.reauthenticate')}
               </Button>
             ) : (
               <Button size="small" onClick={() => void consulta.refetch()}>
-                Reintentar
+                {t('shell.retry')}
               </Button>
             )
           }
           style={{ marginBottom: 16 }}
         />
       )}
-      {consulta.isPending && <Typography.Paragraph>Cargando el plan exacto…</Typography.Paragraph>}
+      {consulta.isPending && (
+        <Typography.Paragraph>{t('cleanup.loadingPlan')}</Typography.Paragraph>
+      )}
       {plan !== undefined && !plan.executable && (
         <Alert
           type="warning"
           showIcon
-          message="La limpieza está bloqueada por foto incompleta"
+          message={t('cleanup.blocked')}
           description={plan.blockers.map((b) => b.message).join(' ')}
         />
       )}
@@ -172,23 +184,31 @@ export default function Limpieza() {
         <Alert
           type="warning"
           showIcon
-          message="Imágenes no ofrecidas"
+          message={t('cleanup.imagesNotOffered')}
           description={plan?.image_blockers?.map((b) => b.message).join(' ')}
           style={{ marginBottom: 16 }}
         />
       )}
       {plan?.categories.map((categoria) => (
-        <section key={categoria.id} aria-label={TITULOS[categoria.id] ?? categoria.id} style={{ marginBottom: 24 }}>
-          <Typography.Title level={2}>{TITULOS[categoria.id] ?? categoria.id}</Typography.Title>
+        <section
+          key={categoria.id}
+          aria-label={tituloDeCategoria(t, categoria.id)}
+          style={{ marginBottom: 24 }}
+        >
+          <Typography.Title level={2}>{tituloDeCategoria(t, categoria.id)}</Typography.Title>
           <Typography.Paragraph type="secondary">
-            {categoria.items.length} huérfano(s) ofrecido(s); {categoria.protected_count} respetado(s)
+            {t('cleanup.offered', { count: categoria.items.length })};{' '}
+            {t('cleanup.protected', { count: categoria.protected_count })}
             {categoria.estimated_bytes !== undefined
-              ? `; ${(categoria.estimated_bytes / 1024 / 1024).toFixed(1).replace('.', ',')} MiB estimados`
+              ? `; ${t('cleanup.estimatedMib', { size: mib(categoria.estimated_bytes, idioma) })}`
               : ''}
-            {categoria.unknown_count > 0 ? `; ${categoria.unknown_count} con espacio desconocido` : ''}.
+            {categoria.unknown_count > 0
+              ? `; ${t('cleanup.unknownSpaceCount', { count: categoria.unknown_count })}`
+              : ''}
+            .
           </Typography.Paragraph>
           {categoria.items.length === 0 ? (
-            <Typography.Paragraph>Sin huérfanos en esta categoría.</Typography.Paragraph>
+            <Typography.Paragraph>{t('cleanup.emptyCategory')}</Typography.Paragraph>
           ) : (
             <Space direction="vertical" style={{ width: '100%' }}>
               {categoria.items.map((item) => (
@@ -205,18 +225,18 @@ export default function Limpieza() {
                   >
                     {item.name}
                   </Checkbox>{' '}
-                  <Tag>{espacio(item)}</Tag>
+                  <Tag>{espacio(t, idioma, item)}</Tag>
                   <Typography.Text type="secondary"> {item.reason}</Typography.Text>
                   {item.requires_typed_name && seleccion[clave(item)] && (
                     <div style={{ marginTop: 8 }}>
                       <Alert
                         type="warning"
                         showIcon
-                        message={`Borrar el volumen ${item.name} pierde sus datos.`}
+                        message={t('cleanup.volumeDataLoss', { name: item.name })}
                         style={{ marginBottom: 8 }}
                       />
                       <Input
-                        aria-label={`Escribe el nombre del volumen ${item.name}`}
+                        aria-label={t('cleanup.typeVolumeName', { name: item.name })}
                         placeholder={item.name}
                         value={nombres[clave(item)] ?? ''}
                         onChange={(evento) =>
@@ -235,8 +255,8 @@ export default function Limpieza() {
         </section>
       ))}
       {trabajo !== undefined && (
-        <section aria-label="Resultado de la limpieza" style={{ marginBottom: 24 }}>
-          <Typography.Title level={2}>Resultado por elemento</Typography.Title>
+        <section aria-label={t('cleanup.resultLabel')} style={{ marginBottom: 24 }}>
+          <Typography.Title level={2}>{t('cleanup.resultTitle')}</Typography.Title>
           <ul>
             {trabajo.elements.map((elemento) => (
               <li key={elemento.id}>
@@ -248,37 +268,36 @@ export default function Limpieza() {
         </section>
       )}
       <Space>
-        <Button onClick={() => void consulta.refetch()}>Refrescar el plan</Button>
+        <Button onClick={() => void consulta.refetch()}>{t('cleanup.refreshPlan')}</Button>
         <Button
           type="primary"
           danger
           disabled={seleccionados.length === 0 || volumenesSinNombre.length > 0 || ejecutar.isPending}
           onClick={() => setConfirmando(true)}
         >
-          Limpiar lo seleccionado
+          {t('cleanup.cleanSelected')}
         </Button>
       </Space>
       <Modal
-        title="Confirmar la limpieza"
+        title={t('cleanup.confirmTitle')}
         open={confirmando}
         onCancel={() => setConfirmando(false)}
         onOk={() => ejecutar.mutate()}
-        okText="Borrar lo seleccionado"
-        cancelText="Cancelar"
+        okText={t('cleanup.deleteSelected')}
+        cancelText={t('cleanup.cancel')}
         confirmLoading={ejecutar.isPending}
       >
         <Typography.Paragraph>
-          Se borrarán {seleccionados.length} elemento(s)
+          {t('cleanup.confirmDelete', { count: seleccionados.length })}
           {totalEstimado > 0
-            ? `, con ${(totalEstimado / 1024 / 1024).toFixed(1).replace('.', ',')} MiB estimados`
+            ? t('cleanup.confirmEstimated', { size: mib(totalEstimado, idioma) })
             : ''}
-          . Se respetan {respetados} objeto(s) protegidos o no elegibles. Nada
-          referenciado por un Quadlet se toca.
+          {t('cleanup.confirmProtected', { count: respetados })}
         </Typography.Paragraph>
         <ul>
           {seleccionados.map((item) => (
             <li key={clave(item)}>
-              {TITULOS[item.category] ?? item.category}: {item.name}
+              {tituloDeCategoria(t, item.category)}: {item.name}
             </li>
           ))}
         </ul>

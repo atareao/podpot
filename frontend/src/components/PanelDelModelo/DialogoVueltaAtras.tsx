@@ -7,7 +7,7 @@ import {
   planVueltaAtras,
 } from '../../api/comprobacion'
 import { esErrorDeReautenticacion } from '../../api/envelope'
-import { mensajeDeError } from '../../api/errores'
+import { useIdioma } from '../../i18n/Idioma'
 import type { PlanDeVueltaAtras, TrabajoDeAccion } from '../../types/modelo'
 
 export interface DialogoVueltaAtrasProps {
@@ -48,6 +48,7 @@ export function DialogoVueltaAtras({
   alTerminar,
   alReautenticar,
 }: DialogoVueltaAtrasProps) {
+  const { t, mensajeError } = useIdioma()
   const [plan, setPlan] = useState<PlanDeVueltaAtras | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cargando, setCargando] = useState(true)
@@ -66,7 +67,7 @@ export function DialogoVueltaAtras({
           alReautenticar()
           return
         }
-        setError(mensajeDeError(fallo))
+        setError(mensajeError(fallo))
       })
       .finally(() => {
         if (vigente) setCargando(false)
@@ -96,7 +97,7 @@ export function DialogoVueltaAtras({
         return
       }
       setPlan(null)
-      setError(mensajeDeError(fallo))
+      setError(mensajeError(fallo))
     } finally {
       setEjecutando(false)
     }
@@ -107,26 +108,30 @@ export function DialogoVueltaAtras({
       open
       title={
         modo === 'rollback'
-          ? `Vuelta atrás de ${nombre}`
-          : `Descartar la vuelta atrás de ${nombre}`
+          ? t('dialogs.rollbackTitle', { name: nombre })
+          : t('dialogs.rollbackDiscardTitle', { name: nombre })
       }
       onCancel={alCerrar}
       footer={
         <Space>
-          <Button onClick={alCerrar}>Cancelar</Button>
+          <Button onClick={alCerrar}>{t('dialogs.cancel')}</Button>
           <Button
             type="primary"
             onClick={() => void ejecutar()}
             disabled={!puedeEjecutar}
             loading={ejecutando}
           >
-            {modo === 'rollback' ? 'Sí, volver atrás' : 'Sí, descartar'}
+            {modo === 'rollback'
+              ? t('dialogs.rollbackConfirm')
+              : t('dialogs.rollbackDiscardConfirm')}
           </Button>
         </Space>
       }
     >
       <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-        {cargando && <Typography.Text>Pidiendo el plan exacto…</Typography.Text>}
+        {cargando && (
+          <Typography.Text>{t('dialogs.requestingExactPlan')}</Typography.Text>
+        )}
         {error !== null && <Alert type="error" showIcon message={error} />}
 
         {plan !== null && (
@@ -144,35 +149,46 @@ export function DialogoVueltaAtras({
             ))}
             {plan.reference !== undefined && (
               <Typography.Text>
-                Referencia que se reetiqueta: {plan.reference}
-                {plan.candidate_digest !== undefined &&
-                  ` — candidata ${plan.candidate_digest}`}
+                {t('dialogs.rollbackReference', {
+                  reference: plan.reference,
+                  candidate:
+                    plan.candidate_digest !== undefined
+                      ? t('dialogs.rollbackCandidate', {
+                          digest: plan.candidate_digest,
+                        })
+                      : '',
+                })}
               </Typography.Text>
             )}
             {plan.services.length > 0 && (
               <div>
                 <Typography.Text strong>
-                  Servicios que comparten la referencia:
+                  {t('dialogs.rollbackServicesHeading')}
                 </Typography.Text>
-                <ul aria-label="Servicios del plan de vuelta atrás">
+                <ul aria-label={t('dialogs.rollbackServicesLabel')}>
                   {plan.services.map((servicio) => (
                     <li key={servicio.service_id}>
-                      {servicio.service_id} ({servicio.unit}) en la tarjeta{' '}
-                      {servicio.card_name}
+                      {t('dialogs.rollbackServiceCard', {
+                        id: servicio.service_id,
+                        unit: servicio.unit,
+                        card: servicio.card_name,
+                      })}
                       {modo === 'rollback'
                         ? servicio.running
-                          ? ' — en marcha: se reinicia con la imagen anterior'
-                          : ' — parado: queda pendiente de arranque, sin levantarlo'
-                        : ' — sin reiniciar'}
+                          ? t('dialogs.rollbackRunning')
+                          : t('dialogs.rollbackStopped')
+                        : t('dialogs.rollbackNoRestart')}
                       {servicio.blocker !== undefined &&
-                        ` — bloqueado: ${servicio.blocker.message}`}
+                        t('dialogs.blockedSuffix', {
+                          message: servicio.blocker.message,
+                        })}
                     </li>
                   ))}
                 </ul>
                 <Typography.Text type="secondary">
                   {modo === 'rollback'
-                    ? 'Se reetiqueta la imagen anterior con la referencia declarada, sin editar el Quadlet. La candidata queda bloqueada en comprobación y actualización global durante el plazo de Ajustes; el temporizador nativo no obedece ese bloqueo. La salida se lee en el flujo de logs de cada tarjeta afectada.'
-                    : 'Descartar libera la protección en limpieza y, si la candidata sigue en disco, la reetiqueta como declarada sin reiniciar nada.'}
+                    ? t('dialogs.rollbackNote')
+                    : t('dialogs.rollbackDiscardNote')}
                 </Typography.Text>
               </div>
             )}

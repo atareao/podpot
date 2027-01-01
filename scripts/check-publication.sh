@@ -498,24 +498,24 @@ if grep -qiE 'publicación preparada con botón de versión \(fase 6\)|la releas
     fail "el escaparate vende la publicación preparada como pendiente o la release como hecha"
 fi
 
-# Fase 6 PR 4: los cimientos de traducción son el estado;
-# venderlos como pendientes o el panel entero bilingüe
-# como hecho es el fallo.
-grep -qi 'translation foundations are in' README.md \
-    || fail "README.md no dice los cimientos de traducción como estado"
-grep -qi 'cimientos de traducción están dentro' README.es.md \
-    || fail "README.es.md no dice los cimientos de traducción como estado"
+# Fase 6 PR 5: el panel entero bilingüe es el estado;
+# venderlo como pendiente o las guías bilingües como
+# hechas es el fallo.
+grep -qi 'the whole panel is bilingual' README.md \
+    || fail "README.md no dice el panel entero bilingüe como estado"
+grep -qi 'el panel entero ya es bilingüe' README.es.md \
+    || fail "README.es.md no dice el panel entero bilingüe como estado"
 grep -qi 'idioma del panel' docs/ajustes.md \
     || fail "la guía de ajustes no trata el idioma"
-if grep -qiE 'translation foundations.*phase 6|language selector \(phase 6\)|whole panel is bilingual|bilingual guides are in' README.md; then
-    fail "README.md vende los cimientos como pendientes o el panel entero bilingüe como hecho"
+if grep -qiE 'whole panel bilingual.*next PR|stay in Spanish until|bilingual guides are in|bilingual documentation is in' README.md; then
+    fail "README.md vende el panel entero bilingüe como pendiente o la documentación bilingüe como hecha"
 fi
-if grep -qiE 'cimientos de traducción \(fase 6\)|selector de idioma.*PR siguiente|panel entero ya es bilingüe|guías bilingües ya están' README.es.md docs/ajustes.md; then
-    fail "el escaparate vende los cimientos como pendientes o el panel entero bilingüe como hecho"
+if grep -qiE 'siguen en español hasta el PR|panel entero bilingüe.*PR siguiente|guías bilingües ya están|documentación bilingüe ya está' README.es.md docs/ajustes.md; then
+    fail "el escaparate vende el panel entero bilingüe como pendiente o la documentación bilingüe como hecha"
 fi
 
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo con generador gobernado, diagnóstico SELinux, identidad automática y publicación preparada con botón de versión y cimientos de traducción de la fase 6 como estado, sin vender el panel entero bilingüe, el cierre de la fase 6 ni la release."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo con generador gobernado, diagnóstico SELinux, identidad automática y publicación preparada con botón de versión y panel entero bilingüe de la fase 6 como estado, sin vender la documentación bilingüe, el cierre de la fase 6 ni la release."

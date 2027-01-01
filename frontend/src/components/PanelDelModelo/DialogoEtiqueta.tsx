@@ -7,7 +7,8 @@ import {
   renombrarTarjeta,
 } from '../../api/editor'
 import { ErrorDeApi, esErrorDeReautenticacion } from '../../api/envelope'
-import { mensajeDeError } from '../../api/errores'
+import { useIdioma } from '../../i18n/Idioma'
+import type { Traductor } from '../../i18n/traduccion'
 import { nombreValido } from '../../lib/plantillas'
 import type {
   DetalleBloqueoEtiqueta,
@@ -37,21 +38,34 @@ export interface DialogoEtiquetaProps {
 }
 
 /** El aviso de desenlace que enseña la página al terminar. */
-export function descripcionDeEtiqueta(resultado: ResultadoEtiqueta): string {
+export function descripcionDeEtiqueta(
+  t: Traductor,
+  resultado: ResultadoEtiqueta,
+): string {
   const archivos = resultado.files.map((archivo) => archivo.file_name).join(', ')
   if (resultado.unchanged) {
-    return 'Ya estaba en la tarjeta destino: no se tocó ningún archivo.'
+    return t('dialogs.labelResultUnchanged')
   }
   const union = resultado.destination_existed
-    ? ' Se unió a la tarjeta que ya existía.'
+    ? t('dialogs.labelResultJoined')
     : ''
   if (resultado.destination_card === undefined) {
-    return `«${archivos}» quedó en tarjeta propia sin etiqueta. No se reinició nada.`
+    return t('dialogs.labelResultOwn', { files: archivos })
   }
   if (resultado.files.length === 1) {
-    return `«${archivos}» movido a la tarjeta ${resultado.destination_card}.${union} No se reinició nada; lo que corre queda pendiente de aplicar.`
+    return t('dialogs.labelResultMoved', {
+      files: archivos,
+      card: resultado.destination_card,
+      joined: union,
+    })
   }
-  return `Tarjeta ${resultado.source_card ?? ''} renombrada a ${resultado.destination_card}: ${resultado.files.length} archivos reescritos (${archivos}).${union} No se reinició nada; lo que corre queda pendiente de aplicar.`
+  return t('dialogs.labelResultRenamed', {
+    source: resultado.source_card ?? '',
+    card: resultado.destination_card,
+    count: resultado.files.length,
+    files: archivos,
+    joined: union,
+  })
 }
 
 function detalleDe<T>(error: unknown): T | null {
@@ -62,18 +76,26 @@ function detalleDe<T>(error: unknown): T | null {
 }
 
 /** El texto de un bloqueo con su detalle: archivo, motivo o salida. */
-function textoDeBloqueo(error: unknown): string {
-  const base = mensajeDeError(error)
+function textoDeBloqueo(
+  t: Traductor,
+  mensajeError: (error: unknown) => string,
+  error: unknown,
+): string {
+  const base = mensajeError(error)
   if (error instanceof ErrorDeApi && error.code === 'partial_card_move') {
     const detalle = detalleDe<DetalleParcialEtiqueta>(error)
     if (detalle !== null) {
       const restaurados =
         detalle.restored.length > 0
-          ? ` Restaurados: ${detalle.restored.join(', ')}.`
+          ? t('dialogs.labelPartialRestored', {
+              files: detalle.restored.join(', '),
+            })
           : ''
       const sinRestaurar =
         detalle.not_restored.length > 0
-          ? ` Sin restaurar: ${detalle.not_restored.join(', ')}; sus copias previas quedaron listadas en la ficha.`
+          ? t('dialogs.labelPartialNotRestored', {
+              files: detalle.not_restored.join(', '),
+            })
           : ''
       return `${base}${restaurados}${sinRestaurar}`
     }
@@ -82,8 +104,12 @@ function textoDeBloqueo(error: unknown): string {
     const detalle = detalleDe<DetalleRechazo>(error)
     if (detalle !== null) {
       const archivo =
-        detalle.file_name !== undefined ? ` Archivo rechazado: ${detalle.file_name}.` : ''
-      return `${base}${archivo} Salida del generador: ${detalle.generator_output}`
+        detalle.file_name !== undefined
+          ? t('dialogs.labelGeneratorRejectedFile', { file: detalle.file_name })
+          : ''
+      return `${base}${archivo}${t('dialogs.labelGeneratorOutput', {
+        output: detalle.generator_output,
+      })}`
     }
   }
   if (error instanceof ErrorDeApi && error.code === 'card_move_blocked') {
@@ -114,6 +140,7 @@ export function DialogoEtiqueta({
   alTerminar,
   alReautenticar,
 }: DialogoEtiquetaProps) {
+  const { t, mensajeError } = useIdioma()
   const esMover = tipo === 'mover'
   const destinos = tarjetasDestino.filter(
     (candidata) =>
@@ -166,7 +193,7 @@ export function DialogoEtiqueta({
         return
       }
       setPlan(null)
-      setError(textoDeBloqueo(fallo))
+      setError(textoDeBloqueo(t, mensajeError, fallo))
     } finally {
       setPidiendoPlan(false)
     }
@@ -188,20 +215,20 @@ export function DialogoEtiqueta({
       }
       // El plan ya no vale tras un bloqueo: se pide de nuevo.
       setPlan(null)
-      setError(textoDeBloqueo(fallo))
+      setError(textoDeBloqueo(t, mensajeError, fallo))
     } finally {
       setEjecutando(false)
     }
   }
 
   const titulo = esMover
-    ? `Mover «${servicio!.id}» de tarjeta`
-    : `Renombrar la tarjeta ${tarjeta!.name}`
+    ? t('dialogs.labelMoveTitle', { id: servicio!.id })
+    : t('dialogs.labelRenameTitle', { name: tarjeta!.name })
   const textoConfirmar = esMover
     ? modo === 'propia'
-      ? 'Sí, sacar a tarjeta propia'
-      : 'Sí, mover'
-    : 'Sí, renombrar'
+      ? t('dialogs.labelConfirmOwn')
+      : t('dialogs.labelConfirmMove')
+    : t('dialogs.labelConfirmRename')
 
   return (
     <Modal
@@ -210,13 +237,13 @@ export function DialogoEtiqueta({
       onCancel={alCerrar}
       footer={
         <Space>
-          <Button onClick={alCerrar}>Cancelar</Button>
+          <Button onClick={alCerrar}>{t('dialogs.cancel')}</Button>
           <Button
             onClick={() => void pedirPlan()}
             disabled={!destinoListo || pidiendoPlan || ejecutando}
             loading={pidiendoPlan}
           >
-            Ver el plan exacto
+            {t('dialogs.labelViewExactPlan')}
           </Button>
           <Button
             type="primary"
@@ -238,14 +265,16 @@ export function DialogoEtiqueta({
         {esMover ? (
           <>
             <Typography.Text>
-              Ahora está en{' '}
-              {servicio!.card_id.startsWith('own:')
-                ? 'tarjeta propia sin etiqueta'
-                : `la tarjeta ${servicio!.card_name}`}
-              . Mover reescribe solo su línea de etiqueta.
+              {t('dialogs.labelCurrent', {
+                where: servicio!.card_id.startsWith('own:')
+                  ? t('dialogs.labelCurrentOwnCard')
+                  : t('dialogs.labelCurrentCard', {
+                      name: servicio!.card_name,
+                    }),
+              })}
             </Typography.Text>
             <Radio.Group
-              aria-label="Destino del servicio"
+              aria-label={t('dialogs.labelDestinationLabel')}
               value={modo}
               onChange={(evento) => {
                 setModo(evento.target.value as ModoDestino)
@@ -253,14 +282,14 @@ export function DialogoEtiqueta({
               }}
             >
               <Radio value="existente" disabled={destinos.length === 0}>
-                Tarjeta existente
+                {t('dialogs.labelExistingCard')}
               </Radio>
-              <Radio value="nueva">Tarjeta nueva</Radio>
-              <Radio value="propia">Tarjeta propia sin etiqueta</Radio>
+              <Radio value="nueva">{t('dialogs.labelNewCard')}</Radio>
+              <Radio value="propia">{t('dialogs.labelOwnCard')}</Radio>
             </Radio.Group>
             {modo === 'existente' && (
               <Select<string>
-                aria-label="Tarjeta destino existente"
+                aria-label={t('dialogs.labelExistingDestination')}
                 style={{ minWidth: 220 }}
                 value={destinoExistente}
                 options={destinos.map((candidata) => ({
@@ -275,7 +304,7 @@ export function DialogoEtiqueta({
             )}
             {modo === 'nueva' && (
               <div>
-                <label htmlFor="nombre-tarjeta-nueva">Nombre de la tarjeta nueva</label>
+                <label htmlFor="nombre-tarjeta-nueva">{t('dialogs.labelNewCardName')}</label>
                 <Input
                   id="nombre-tarjeta-nueva"
                   style={{ width: 220, display: 'block', marginTop: 8 }}
@@ -291,18 +320,15 @@ export function DialogoEtiqueta({
             )}
             {modo === 'propia' && (
               <Typography.Text type="secondary">
-                Se quita la etiqueta y el servicio quedará en tarjeta propia.
+                {t('dialogs.labelOwnNote')}
               </Typography.Text>
             )}
           </>
         ) : (
           <div>
-            <Typography.Text>
-              Renombrar reescribe la etiqueta de todos sus servicios de una vez.
-              Los archivos y las unidades no cambian de nombre.
-            </Typography.Text>
+            <Typography.Text>{t('dialogs.labelRenameNote')}</Typography.Text>
             <div style={{ marginTop: 12 }}>
-              <label htmlFor="nombre-nuevo-tarjeta">Nombre nuevo de la tarjeta</label>
+              <label htmlFor="nombre-nuevo-tarjeta">{t('dialogs.labelNewName')}</label>
               <Input
                 id="nombre-nuevo-tarjeta"
                 style={{ width: 220, display: 'block', marginTop: 8 }}
@@ -322,7 +348,7 @@ export function DialogoEtiqueta({
           <Alert
             type="error"
             showIcon
-            message="El nombre de tarjeta no es válido: empieza por letra o dígito y sigue con letras, dígitos, guión, guión bajo o punto, hasta 200 caracteres."
+            message={t('dialogs.labelInvalidName')}
           />
         )}
 
@@ -330,20 +356,26 @@ export function DialogoEtiqueta({
 
         {plan !== null && (
           <div>
-            <Typography.Text strong>Plan exacto</Typography.Text>
+            <Typography.Text strong>{t('dialogs.labelExactPlan')}</Typography.Text>
             <Typography.Paragraph>
-              {plan.source_card !== undefined
-                ? `De la tarjeta ${plan.source_card} `
-                : 'De tarjeta propia '}
-              {plan.destination_card !== undefined
-                ? `a la tarjeta ${plan.destination_card}.`
-                : 'a tarjeta propia, quitando la etiqueta.'}
+              {t('dialogs.labelPlanRoute', {
+                from:
+                  plan.source_card !== undefined
+                    ? t('dialogs.labelPlanFromCard', { card: plan.source_card })
+                    : t('dialogs.labelPlanFromOwn'),
+                to:
+                  plan.destination_card !== undefined
+                    ? t('dialogs.labelPlanToCard', {
+                        card: plan.destination_card,
+                      })
+                    : t('dialogs.labelPlanToOwn'),
+              })}
             </Typography.Paragraph>
             {plan.unchanged ? (
               <Alert
                 type="info"
                 showIcon
-                message="Ya está en la tarjeta destino: no se tocaría ningún archivo."
+                message={t('dialogs.labelPlanUnchanged')}
               />
             ) : (
               <>
@@ -351,21 +383,20 @@ export function DialogoEtiqueta({
                   <Alert
                     type="warning"
                     showIcon
-                    message={`La tarjeta destino ya existe con estos servicios: ${plan.destination_services.join(', ')}. Los servicios se unen a ella.`}
+                    message={t('dialogs.labelDestinationExists', {
+                      services: plan.destination_services.join(', '),
+                    })}
                     style={{ marginBottom: 8 }}
                   />
                 )}
-                <Typography.Text>Archivos que se tocan:</Typography.Text>
-                <ul aria-label="Archivos que se tocan">
+                <Typography.Text>{t('dialogs.labelFilesTouchedHeading')}</Typography.Text>
+                <ul aria-label={t('dialogs.labelFilesTouchedLabel')}>
                   {plan.files.map((archivo) => (
                     <li key={archivo.file_name}>{archivo.file_name}</li>
                   ))}
                 </ul>
                 <Typography.Text type="secondary">
-                  Solo se reescribe la línea de etiqueta de cada archivo, con
-                  copia previa, validación de todos antes de escribir ninguno
-                  y una sola recarga. No se reinicia ningún contenedor; lo que
-                  corre quedará pendiente de aplicar.
+                  {t('dialogs.labelPlanNote')}
                 </Typography.Text>
                 {!plan.generator.available && (
                   <Alert
@@ -373,7 +404,7 @@ export function DialogoEtiqueta({
                     showIcon
                     message={
                       plan.generator.message ??
-                      'Sin generador alcanzable no se puede ejecutar: montar el del anfitrión para poder guardar.'
+                      t('dialogs.labelGeneratorUnavailable')
                     }
                     style={{ marginTop: 8 }}
                   />

@@ -2,6 +2,7 @@ import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { diagnosticarTerminal } from '../../api/terminal'
 import { ErrorDeApi } from '../../api/envelope'
+import { ConIdioma } from '../../../tests/idioma'
 import { ModalDeTerminal } from './ModalDeTerminal'
 
 interface InstanciaFalsa {
@@ -176,11 +177,13 @@ afterEach(() => {
 async function montar(onReautenticar = vi.fn()) {
   const onCerrar = vi.fn()
   const vista = render(
-    <ModalDeTerminal
-      archivo="web.container"
-      onCerrar={onCerrar}
-      onReautenticar={onReautenticar}
-    />,
+    <ConIdioma>
+      <ModalDeTerminal
+        archivo="web.container"
+        onCerrar={onCerrar}
+        onReautenticar={onReautenticar}
+      />
+    </ConIdioma>,
   )
   const dialogo = await screen.findByRole('dialog')
   await within(dialogo).findByText('Terminal de web.container')

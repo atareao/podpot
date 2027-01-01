@@ -2,6 +2,13 @@ import type { shell } from './es/shell'
 import type { home } from './es/home'
 import type { settings } from './es/settings'
 import type { errors } from './es/errors'
+import type { cards } from './es/cards'
+import type { dialogs } from './es/dialogs'
+import type { editor } from './es/editor'
+import type { updates } from './es/updates'
+import type { cleanup } from './es/cleanup'
+import type { terminal } from './es/terminal'
+import type { logs } from './es/logs'
 
 /** Un texto: frase con parámetros o formas de plural por clave. */
 export type Texto = string | { one: string; other: string }
@@ -11,7 +18,7 @@ export type Diccionario<T> = { [K in keyof T]: Texto }
 
 /** El diccionario entero de un idioma, por zonas. */
 export type DiccionarioCompleto = Diccionario<
-  typeof shell & typeof home & typeof settings & typeof errors
+  typeof shell & typeof home & typeof settings & typeof errors & typeof cards & typeof dialogs & typeof editor & typeof updates & typeof cleanup & typeof terminal & typeof logs
 >
 
 /** Clave de traducción conocida: una que falta no compila. */

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Modal, Space, Typography } from 'antd'
 import { ejecutarDownTarjeta, planDownTarjeta } from '../../api/modelo'
 import { esErrorDeReautenticacion } from '../../api/envelope'
-import { mensajeDeError } from '../../api/errores'
+import { useIdioma } from '../../i18n/Idioma'
 import type { PlanDeDown, TrabajoDeAccion } from '../../types/modelo'
 
 export interface DialogoDownProps {
@@ -36,6 +36,7 @@ export function DialogoDown({
   alTerminar,
   alReautenticar,
 }: DialogoDownProps) {
+  const { t, mensajeError } = useIdioma()
   const [plan, setPlan] = useState<PlanDeDown | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cargando, setCargando] = useState(true)
@@ -53,7 +54,7 @@ export function DialogoDown({
           alReautenticar()
           return
         }
-        setError(mensajeDeError(fallo))
+        setError(mensajeError(fallo))
       })
       .finally(() => {
         if (vigente) setCargando(false)
@@ -82,7 +83,7 @@ export function DialogoDown({
       // El plan ya no vale tras un bloqueo: se cierra y se vuelve a
       // abrir para pedirlo de nuevo contra el modelo de ahora.
       setPlan(null)
-      setError(mensajeDeError(fallo))
+      setError(mensajeError(fallo))
     } finally {
       setEjecutando(false)
     }
@@ -94,11 +95,11 @@ export function DialogoDown({
   return (
     <Modal
       open
-      title={`Down de la tarjeta ${nombre}`}
+      title={t('dialogs.downCardTitle', { name: nombre })}
       onCancel={alCerrar}
       footer={
         <Space>
-          <Button onClick={alCerrar}>Cancelar</Button>
+          <Button onClick={alCerrar}>{t('dialogs.cancel')}</Button>
           <Button
             type="primary"
             danger
@@ -106,13 +107,15 @@ export function DialogoDown({
             disabled={!puedeEjecutar}
             loading={ejecutando}
           >
-            Sí, hacer Down
+            {t('dialogs.downConfirm')}
           </Button>
         </Space>
       }
     >
       <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-        {cargando && <Typography.Text>Pidiendo el plan exacto…</Typography.Text>}
+        {cargando && (
+          <Typography.Text>{t('dialogs.requestingExactPlan')}</Typography.Text>
+        )}
         {error !== null && <Alert type="error" showIcon message={error} />}
 
         {plan !== null && (
@@ -128,8 +131,8 @@ export function DialogoDown({
 
             {enMarcha.length > 0 && (
               <div>
-                <Typography.Text strong>Se pararán:</Typography.Text>
-                <ul aria-label="Servicios que se paran">
+                <Typography.Text strong>{t('dialogs.downStopHeading')}</Typography.Text>
+                <ul aria-label={t('dialogs.downStopLabel')}>
                   {enMarcha.map((servicio) => (
                     <li key={servicio.service_id}>
                       {servicio.service_id} ({servicio.unit})
@@ -141,8 +144,8 @@ export function DialogoDown({
 
             {yaParados.length > 0 && (
               <div>
-                <Typography.Text strong>Ya están parados:</Typography.Text>
-                <ul aria-label="Servicios ya parados">
+                <Typography.Text strong>{t('dialogs.downStoppedHeading')}</Typography.Text>
+                <ul aria-label={t('dialogs.downStoppedLabel')}>
                   {yaParados.map((servicio) => (
                     <li key={servicio.service_id}>{servicio.service_id}</li>
                   ))}
@@ -153,29 +156,27 @@ export function DialogoDown({
             {plan.networks_to_remove.length > 0 && (
               <div>
                 <Typography.Text strong>
-                  Redes que se retiran con todo parado:
+                  {t('dialogs.downNetworksRemoveHeading')}
                 </Typography.Text>
-                <ul aria-label="Redes que se retiran">
+                <ul aria-label={t('dialogs.downNetworksRemoveLabel')}>
                   {plan.networks_to_remove.map((red) => (
                     <li key={red.id}>
                       {red.id} ({red.name})
-                      {!red.present && ' — ya no existe'}
-                      {red.by_name && ' — nombrada por nombre crudo'}
+                      {!red.present && t('dialogs.downNetworkGone')}
+                      {red.by_name && t('dialogs.downNetworkByName')}
                     </li>
                   ))}
                 </ul>
                 <Typography.Text type="secondary">
-                  La red retirada vuelve sola al arrancar la tarjeta,
-                  porque su archivo no se toca. Si algo ajeno la retiene,
-                  Podman se negará y se dirá parcial, sin forzar.
+                  {t('dialogs.downNetworksNote')}
                 </Typography.Text>
               </div>
             )}
 
             {plan.networks_preserved.length > 0 && (
               <div>
-                <Typography.Text strong>Redes que se respetan:</Typography.Text>
-                <ul aria-label="Redes que se respetan">
+                <Typography.Text strong>{t('dialogs.downNetworksPreservedHeading')}</Typography.Text>
+                <ul aria-label={t('dialogs.downNetworksPreservedLabel')}>
                   {plan.networks_preserved.map((red) => (
                     <li key={red.id ?? red.name}>{red.message}</li>
                   ))}
@@ -184,21 +185,24 @@ export function DialogoDown({
             )}
 
             <div>
-              <Typography.Text strong>Se conserva:</Typography.Text>
+              <Typography.Text strong>{t('dialogs.preservedHeading')}</Typography.Text>
               {plan.preserved.length > 0 && (
-                <ul aria-label="Volúmenes e imágenes que se conservan">
+                <ul aria-label={t('dialogs.downPreservedLabel')}>
                   {plan.preserved.map((conservado) => (
                     <li key={conservado.id}>
                       {conservado.id}
                       {conservado.shared &&
-                        ` (compartido con ${conservado.shared_with.join(', ')})`}
+                        ` ${t('dialogs.preservedShared', {
+                          cards: conservado.shared_with.join(', '),
+                        })}`}
                     </li>
                   ))}
                 </ul>
               )}
               <Typography.Text type="secondary">
-                Down nunca borra volúmenes, imágenes ni archivos Quadlet:
-                se conservan {plan.preserved_files.join(', ')}.
+                {t('dialogs.downPreservedNote', {
+                  files: plan.preserved_files.join(', '),
+                })}
               </Typography.Text>
             </div>
           </>

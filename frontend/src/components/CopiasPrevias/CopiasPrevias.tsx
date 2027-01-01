@@ -11,6 +11,7 @@ import {
 import { ErrorDeApi, esErrorDeReautenticacion } from '../../api/envelope'
 import { irAReautenticar } from '../../api/sesion'
 import { claves } from '../../hooks/claves'
+import { useIdioma } from '../../i18n/Idioma'
 import { useCopiasPrevias } from '../../hooks/useCopias'
 import type { CopiaPrevia, IdentidadReferencia } from '../../types/editor'
 
@@ -26,10 +27,6 @@ interface Props {
   referenciado?: IdentidadReferencia
   /** Tras restaurar con éxito: el modelo se refresca fuera. */
   alRestaurar?: () => void
-}
-
-function fecha(epochSegundos: number): string {
-  return new Date(epochSegundos * 1000).toLocaleString('es-ES')
 }
 
 /**
@@ -49,6 +46,7 @@ function fecha(epochSegundos: number): string {
  * a pintarse ni en el panel ni en las pruebas.
  */
 export function CopiasPrevias({ archivo, etiqueta, referenciado, alRestaurar }: Props) {
+  const { t, mensajeError, formatoFechaHora } = useIdioma()
   const { modal } = App.useApp()
   const cliente = useQueryClient()
   const consulta = useCopiasPrevias(archivo, referenciado)
@@ -60,18 +58,22 @@ export function CopiasPrevias({ archivo, etiqueta, referenciado, alRestaurar }: 
 
   const errorDeLista =
     consulta.error instanceof Error
-      ? consulta.error.message
+      ? mensajeError(consulta.error)
       : consulta.error
-        ? 'no se pudieron listar las copias'
+        ? t('editor.backups.listFailed')
         : null
   const mensajeDeError = error ?? errorDeLista
 
   function confirmarRestaurar(copia: CopiaPrevia) {
     modal.confirm({
-      title: `Restaurar la copia del ${fecha(copia.created_at)}`,
-      content: `Se sustituirá el contenido actual de ${etiqueta ?? archivo} por el de esa copia. Lo sustituido también se copiará antes, así que se podrá volver. Nada se reinicia: quedará pendiente de aplicar.`,
-      okText: 'Restaurar',
-      cancelText: 'Cancelar',
+      title: t('editor.backups.restoreConfirmTitle', {
+        date: formatoFechaHora(copia.created_at * 1000),
+      }),
+      content: t('editor.backups.restoreConfirmBody', {
+        file: etiqueta ?? archivo,
+      }),
+      okText: t('editor.backups.restore'),
+      cancelText: t('editor.cancel'),
       onOk: () => restaurar(copia),
     })
   }
@@ -88,19 +90,19 @@ export function CopiasPrevias({ archivo, etiqueta, referenciado, alRestaurar }: 
         const abierto = await abrirContenido(archivo)
         await restaurarCopia(archivo, copia.id, abierto.fingerprint)
       }
-      setAviso('Copia restaurada. Queda pendiente de aplicar: nada se ha reiniciado.')
+      setAviso(t('editor.backups.restored'))
       await cliente.invalidateQueries({ queryKey: claves.copias(archivo) })
       alRestaurar?.()
     } catch (fallo) {
       if (esErrorDeReautenticacion(fallo)) {
         setPendienteReauth(true)
       } else if (fallo instanceof ErrorDeApi && fallo.code === 'content_conflict') {
-        setError(
-          'El archivo cambió en disco mientras se restauraba. Vuelve a intentarlo para restaurar sobre lo que hay ahora.',
-        )
+        setError(t('editor.backups.conflict'))
         await cliente.invalidateQueries({ queryKey: claves.copias(archivo) })
       } else {
-        setError(fallo instanceof Error ? fallo.message : 'no se pudo restaurar la copia')
+        setError(
+          fallo instanceof Error ? mensajeError(fallo) : t('editor.backups.restoreFailed'),
+        )
       }
     } finally {
       setRestaurando(null)
@@ -109,7 +111,7 @@ export function CopiasPrevias({ archivo, etiqueta, referenciado, alRestaurar }: 
 
   return (
     <div>
-      <Text strong>Copias previas</Text>
+      <Text strong>{t('editor.backups.title')}</Text>
       {aviso && <Alert type="success" showIcon message={aviso} style={{ marginTop: 8 }} />}
       {mensajeDeError && (
         <Alert type="error" showIcon message={mensajeDeError} style={{ marginTop: 8 }} />
@@ -119,25 +121,25 @@ export function CopiasPrevias({ archivo, etiqueta, referenciado, alRestaurar }: 
           type="warning"
           showIcon
           style={{ marginTop: 8 }}
-          message="Restaurar pide reautenticación reciente"
+          message={t('editor.backups.reauthTitle')}
           action={
             <Button
               size="small"
               onClick={() => irAReautenticar(window.location.pathname + window.location.search)}
             >
-              Reautenticarse
+              {t('editor.reauthenticate')}
             </Button>
           }
         />
       )}
       {consulta.isPending && (
         <div>
-          <Text type="secondary">Cargando copias…</Text>
+          <Text type="secondary">{t('editor.backups.loading')}</Text>
         </div>
       )}
       {copias !== undefined && copias.length === 0 && (
         <div>
-          <Text type="secondary">Todavía no hay copias previas de este archivo.</Text>
+          <Text type="secondary">{t('editor.backups.empty')}</Text>
         </div>
       )}
       {copias !== undefined && copias.length > 0 && (
@@ -146,14 +148,17 @@ export function CopiasPrevias({ archivo, etiqueta, referenciado, alRestaurar }: 
             <li key={copia.id}>
               <Space wrap>
                 <span>
-                  {fecha(copia.created_at)} · guardó {copia.actor}
+                  {t('editor.backups.savedBy', {
+                    date: formatoFechaHora(copia.created_at * 1000),
+                    actor: copia.actor,
+                  })}
                 </span>
                 <Button
                   size="small"
                   loading={restaurando === copia.id}
                   onClick={() => confirmarRestaurar(copia)}
                 >
-                  Restaurar
+                  {t('editor.backups.restore')}
                 </Button>
               </Space>
             </li>

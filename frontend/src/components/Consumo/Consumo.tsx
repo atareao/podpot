@@ -1,4 +1,5 @@
 import { Space, Tag, Typography, theme } from 'antd'
+import { useIdioma } from '../../i18n/Idioma'
 import {
   dibujarSerie,
   formatearCpu,
@@ -58,6 +59,10 @@ export function Consumo({
   conGrafica = false,
 }: ConsumoProps) {
   const { token } = theme.useToken()
+  const { t, idioma } = useIdioma()
+  // Separador decimal por idioma, sin tocar el dato.
+  const cpu = (valor: number): string => formatearCpu(valor, idioma)
+  const memoria = (bytes: number): string => formatearMemoria(bytes, idioma)
   const serieCpu = dibujarSerie(
     historia.map((punto) => punto.cpu_percent),
     LIENZO,
@@ -72,59 +77,66 @@ export function Consumo({
     conGrafica && (serieCpu.maximo !== null || serieMemoria.maximo !== null)
   const textoParcial =
     parcial !== null
-      ? `${parcial.conMuestra} de ${parcial.enMarcha} servicios con muestra, ${parcial.conCpu} con CPU`
+      ? t('cards.usage.partialCounts', {
+          count: parcial.enMarcha,
+          withSample: parcial.conMuestra,
+          running: parcial.enMarcha,
+          withCpu: parcial.conCpu,
+        })
       : null
   const resumen = [
-    `Consumo de ${contexto} en los últimos 2 minutos:`,
+    t('cards.usage.summaryStart', { context: contexto }),
     cpuPercent !== undefined
-      ? `CPU ahora ${formatearCpu(cpuPercent)}`
-      : 'CPU sin muestra ahora',
+      ? t('cards.usage.cpuNow', { value: cpu(cpuPercent) })
+      : t('cards.usage.cpuNoSample'),
     serieCpu.maximo !== null
-      ? `máximo de CPU ${formatearCpu(serieCpu.maximo)}`
-      : 'sin máximo de CPU en la ventana',
+      ? t('cards.usage.cpuMax', { value: cpu(serieCpu.maximo) })
+      : t('cards.usage.cpuNoMax'),
     memoryBytes !== undefined
-      ? `memoria ahora ${formatearMemoria(memoryBytes)}`
-      : 'memoria sin muestra ahora',
+      ? t('cards.usage.memoryNow', { value: memoria(memoryBytes) })
+      : t('cards.usage.memoryNoSample'),
     serieMemoria.maximo !== null
-      ? `máximo de memoria ${formatearMemoria(serieMemoria.maximo)}`
-      : 'sin máximo de memoria en la ventana',
-    textoParcial !== null ? `parcial, ${textoParcial}` : 'sin parcial',
+      ? t('cards.usage.memoryMax', { value: memoria(serieMemoria.maximo) })
+      : t('cards.usage.memoryNoMax'),
+    textoParcial !== null
+      ? t('cards.usage.partialSummary', { partial: textoParcial })
+      : t('cards.usage.noPartial'),
   ].join('; ')
 
   return (
     <div
       className="podpot-consumo"
       role="group"
-      aria-label={`Consumo de ${contexto}`}
+      aria-label={t('cards.usage.label', { context: contexto })}
     >
       <Space size="small" wrap>
         <Typography.Text>
           CPU{' '}
           <strong>
-            {cpuPercent !== undefined ? formatearCpu(cpuPercent) : '—'}
+            {cpuPercent !== undefined ? cpu(cpuPercent) : '—'}
           </strong>
           {cpuPercent === undefined && memoryBytes !== undefined
-            ? ' pendiente'
+            ? t('cards.usage.pendingSuffix')
             : ''}
         </Typography.Text>
         <Typography.Text>
-          Memoria{' '}
+          {t('cards.usage.memoryLabel')}{' '}
           <strong>
-            {memoryBytes !== undefined
-              ? formatearMemoria(memoryBytes)
-              : '—'}
+            {memoryBytes !== undefined ? memoria(memoryBytes) : '—'}
           </strong>
           {memoryBytes !== undefined && memoryLimitBytes !== undefined
-            ? ` de ${formatearMemoria(memoryLimitBytes)}`
+            ? t('cards.usage.memoryLimitSuffix', {
+                limit: memoria(memoryLimitBytes),
+              })
             : ''}
         </Typography.Text>
         {textoParcial !== null && (
-          <Tag color="warning">Parcial: {textoParcial}</Tag>
+          <Tag color="warning">{t('cards.usage.partialTag', { partial: textoParcial })}</Tag>
         )}
       </Space>
       {esperando ? (
         <Typography.Text type="secondary">
-          Esperando la primera lectura de consumo…
+          {t('cards.usage.waiting')}
         </Typography.Text>
       ) : (
         motivo !== undefined && (
@@ -181,20 +193,19 @@ export function Consumo({
               ))}
             </svg>
             <Typography.Text type="secondary">
-              Últimos 2 minutos · CPU máx.{' '}
-              {serieCpu.maximo !== null
-                ? formatearCpu(serieCpu.maximo)
-                : '—'}{' '}
-              · Memoria máx.{' '}
-              {serieMemoria.maximo !== null
-                ? formatearMemoria(serieMemoria.maximo)
-                : '—'}
+              {t('cards.usage.windowSummary', {
+                cpu: serieCpu.maximo !== null ? cpu(serieCpu.maximo) : '—',
+                memory:
+                  serieMemoria.maximo !== null
+                    ? memoria(serieMemoria.maximo)
+                    : '—',
+              })}
             </Typography.Text>
           </>
         ) : (
           !esperando && (
             <Typography.Text type="secondary">
-              Sin muestras en la ventana todavía.
+              {t('cards.usage.noSamples')}
             </Typography.Text>
           )
         ))}
