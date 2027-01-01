@@ -15,6 +15,8 @@ import {
   restaurarCopia,
 } from '../api/editor'
 import { irAReautenticar } from '../api/sesion'
+import { obtenerAjustes } from '../api/ajustes'
+import type { Ajustes } from '../types/ajustes'
 import { guardarBorrador } from '../lib/borradorDeEdicion'
 import type { ContenidoAbierto, ReferenciadoAbierto } from '../types/editor'
 import Editor from './editor'
@@ -44,6 +46,38 @@ vi.mock('../api/editor', () => ({
 vi.mock('../api/sesion', () => ({
   irAReautenticar: vi.fn(),
 }))
+
+vi.mock('../api/ajustes', () => ({
+  obtenerAjustes: vi.fn(),
+  guardarAjustes: vi.fn(),
+}))
+
+function ajustesConDefecto(politica: string): Ajustes {
+  return {
+    default_auto_update: politica,
+    check_frequency: 'daily',
+    check_time: '04:00',
+    webhook_update_available: false,
+    webhook_url: null,
+    webhook_state: 'off',
+    webhook_legacy_tapped: false,
+    rollback_window_minutes: 10,
+    rollback_retention_days: 7,
+    origins: {},
+    unknown_keys: [],
+    file_error: null,
+    read_only: null,
+    path_warnings: [],
+    path: '/home/tester/.config/podpot/settings.toml',
+    fingerprint: null,
+    update_state: {
+      path: '/home/tester/.local/state/podpot/update-state.toml',
+      read_only: null,
+      file_error: null,
+      services: 0,
+    },
+  }
+}
 
 const HUELLA = { size: 38, modified_at: 100, digest: 'abc' }
 const CONTENIDO = '[Container]\nImage=docker.io/library/nginx:latest\n'
@@ -182,6 +216,7 @@ beforeEach(() => {
     path: '/usr/lib/podman/quadlet',
     searched_paths: [],
   })
+  vi.mocked(obtenerAjustes).mockResolvedValue(ajustesConDefecto('none'))
 })
 
 describe('editor de texto', () => {
@@ -424,6 +459,21 @@ describe('editor de texto', () => {
       ),
     )
     expect(await screen.findByText('Panel /?creada=web.container')).toBeInTheDocument()
+  })
+
+  it('crear un servicio lleva la política por defecto de Ajustes dicha antes de guardar', async () => {
+    vi.mocked(obtenerAjustes).mockResolvedValue(ajustesConDefecto('registry'))
+    montarCrear('/crear/editor?archivo=web.container&tarjeta=blog')
+
+    const area = await screen.findByLabelText('Contenido de web.container')
+    await waitFor(() =>
+      expect(area).toHaveValue(
+        '[Container]\nImage=docker.io/library/nginx:latest\nAutoUpdate=registry\nLabel=podpot.stack=blog\n',
+      ),
+    )
+    expect(
+      await screen.findByText(/la plantilla lleva AutoUpdate=registry/i),
+    ).toBeInTheDocument()
   })
 
   it('crear un recurso precarga su plantilla sin etiqueta', async () => {

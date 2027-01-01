@@ -19,7 +19,10 @@ import { DialogoBorrado } from './DialogoBorrado'
 import { DialogoDown } from './DialogoDown'
 import { DialogoBuild } from './DialogoBuild'
 import { DialogoUpdate } from './DialogoUpdate'
+import { DialogoPolitica } from './DialogoPolitica'
+import { etiquetaDePolitica } from '../../lib/politica'
 import type { ResultadoBorrado, ResultadoEtiqueta } from '../../types/editor'
+import type { ResultadoDePolitica } from '../../types/modelo'
 import type { TrabajosEnCurso } from '../../hooks/useTrabajosEnVivo'
 import type { AccionDeUnidad, QuadletUnit } from '../../types/api'
 import type {
@@ -90,6 +93,12 @@ export interface PanelDelModeloProps {
    * prop no se ofrece Update ni descargar en la ficha.
    */
   onUpdateTerminado?: (trabajo: TrabajoDeAccion, nombre: string) => void
+  /**
+   * Cambio de política ejecutado desde el diálogo del panel: la
+   * página avisa del desenlace y refresca el modelo. Sin esta
+   * prop no se ofrece el botón de política.
+   */
+  onPoliticaTerminada?: (resultado: ResultadoDePolitica, nombre: string) => void
   /** Inspección de la definición tipada, cuando el tipo la admite. */
   onInspeccionar?: (unidad: QuadletUnit) => void
   /**
@@ -235,6 +244,41 @@ function MarcaPendiente({
           Ningún servicio afectado está en marcha: se aplicará en su próximo arranque.
         </Typography.Text>
       )}
+    </Space>
+  )
+}
+
+/**
+ * La política de una tarjeta o servicio, dicha sin mentir:
+ * declarada, mezclada si mezcla, pendiente hasta recrear y
+ * avisos del modelo. Sin política ni marca no pinta ruido.
+ */
+function MarcaPolitica({
+  estado,
+  pendientes,
+  avisos,
+}: {
+  estado: string
+  pendientes: number
+  avisos: string[]
+}) {
+  if (estado === 'none' && pendientes === 0) return null
+  return (
+    <Space size="small" wrap>
+      <Tag color={estado === 'mixed' || estado === 'unsupported' ? 'warning' : 'blue'}>
+        AutoUpdate: {etiquetaDePolitica(estado)}
+      </Tag>
+      {pendientes > 0 && (
+        <Tag color="orange">
+          Política pendiente de aplicar
+          {pendientes > 1 ? ` (${pendientes} servicios)` : ''}
+        </Tag>
+      )}
+      {avisos.map((aviso) => (
+        <Typography.Text key={aviso} type="secondary">
+          {aviso}
+        </Typography.Text>
+      ))}
     </Space>
   )
 }
@@ -692,6 +736,8 @@ interface AccionesDeTarjetaProps {
   onBuild?: () => void
   /** Update manual de la tarjeta, si se ofrece. */
   onUpdate?: () => void
+  /** Política de autoactualización de la tarjeta, si se ofrece. */
+  onPolitica?: () => void
   /** Abrir el visor de logs de la tarjeta, si se ofrece. */
   onVerRegistrosTarjeta?: () => void
 }
@@ -718,6 +764,7 @@ function AccionesDeTarjeta({
   onDown,
   onBuild,
   onUpdate,
+  onPolitica,
   onVerRegistrosTarjeta,
 }: AccionesDeTarjetaProps) {
   const operando = enCurso === tarjeta.id
@@ -917,6 +964,18 @@ function AccionesDeTarjeta({
           </Button>
         </Tooltip>
       )}
+      {onPolitica !== undefined && (
+        <Tooltip title="Ver y cambiar la política AutoUpdate= de la tarjeta, con plan exacto y sin reiniciar">
+          <Button
+            size="small"
+            aria-label={`Política de la tarjeta ${tarjeta.name}`}
+            disabled={operando}
+            onClick={onPolitica}
+          >
+            Política
+          </Button>
+        </Tooltip>
+      )}
       {onVerRegistrosTarjeta !== undefined && (
         <Button
           size="small"
@@ -1060,12 +1119,14 @@ interface FichaProps {
   onDownTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onBuildTarjeta?: (tarjeta: TarjetaDelModelo) => void
   onUpdateTarjeta?: (tarjeta: TarjetaDelModelo) => void
+  onPoliticaTarjeta?: (tarjeta: TarjetaDelModelo) => void
+  onPoliticaServicio?: (servicio: ServicioDelModelo) => void
   onVerRegistrosTarjeta?: PanelDelModeloProps['onVerRegistrosTarjeta']
   consumo?: InstantaneaDeConsumo | null
 }
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
-function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onBuildTarjeta, onUpdateTarjeta, onVerRegistrosTarjeta, consumo }: FichaProps) {
+function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onBuildTarjeta, onUpdateTarjeta, onPoliticaTarjeta, onPoliticaServicio, onVerRegistrosTarjeta, consumo }: FichaProps) {
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -1086,6 +1147,11 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
           {tarjeta.own_card && <Tag>Tarjeta propia sin etiqueta</Tag>}
           {tarjeta.protected && <Tag color="gold">Unidad de podpot · protegida</Tag>}
         </Space>
+        <MarcaPolitica
+          estado={tarjeta.auto_update_policy.status}
+          pendientes={tarjeta.auto_update_policy.pending_services.length}
+          avisos={tarjeta.auto_update_policy.warnings}
+        />
         <AccionesDeTarjeta
           tarjeta={tarjeta}
           servicios={modelo.services.filter((servicio) => servicio.card_id === tarjeta.id)}
@@ -1118,6 +1184,11 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
           onUpdate={
             onUpdateTarjeta !== undefined
               ? () => onUpdateTarjeta(tarjeta)
+              : undefined
+          }
+          onPolitica={
+            onPoliticaTarjeta !== undefined
+              ? () => onPoliticaTarjeta(tarjeta)
               : undefined
           }
           onVerRegistrosTarjeta={
@@ -1238,7 +1309,26 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
         <Dato etiqueta="Estado real" valor={entidad.podman.state} />
         <Dato etiqueta="Imagen" valor={entidad.image} />
         <Dato etiqueta="Digest" valor={entidad.podman.image_digest} />
-        <Dato etiqueta="AutoUpdate declarada" valor={servicio?.auto_update} />
+        <Dato
+          etiqueta="AutoUpdate declarada"
+          valor={
+            servicio === null
+              ? undefined
+              : servicio.auto_update_policy.declared === 'unsupported'
+                ? `${servicio.auto_update ?? ''} (no soportada)`
+                : etiquetaDePolitica(servicio.auto_update_policy.declared)
+          }
+        />
+        <Dato
+          etiqueta="AutoUpdate efectiva"
+          valor={
+            servicio === null
+              ? undefined
+              : servicio.auto_update_policy.effective === null
+                ? 'desconocida: sin contenedor que la diga'
+                : etiquetaDePolitica(servicio.auto_update_policy.effective)
+          }
+        />
         <Dato etiqueta="LogDriver" valor={servicio?.log_driver} />
         <Dato etiqueta="Tarjeta" valor={servicio?.card_name} />
       </dl>
@@ -1317,6 +1407,23 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
             : undefined
         }
       />
+      {servicio !== null && (
+        <MarcaPolitica
+          estado={servicio.auto_update_policy.declared}
+          pendientes={servicio.auto_update_policy.pending ? 1 : 0}
+          avisos={servicio.auto_update_policy.warnings}
+        />
+      )}
+      {servicio !== null && onPoliticaServicio !== undefined && (
+        <Button
+          size="small"
+          aria-label={`Política de ${servicio.id}`}
+          onClick={() => onPoliticaServicio(servicio)}
+          style={{ marginTop: 8, marginRight: 8 }}
+        >
+          Política
+        </Button>
+      )}
       {servicio !== null && !servicio.protected && onMoverServicio !== undefined && (
         <Button
           size="small"
@@ -1370,6 +1477,7 @@ export function PanelDelModelo({
   onDownTerminado,
   onBuildTerminado,
   onUpdateTerminado,
+  onPoliticaTerminada,
   onInspeccionar,
   busquedaInicial = '',
   enCurso = null,
@@ -1402,6 +1510,11 @@ export function PanelDelModelo({
     nombre: string
   } | null>(null)
   const [dialogoTerminal, setDialogoTerminal] = useState<string | null>(null)
+  const [dialogoPolitica, setDialogoPolitica] = useState<
+    | { destino: 'tarjeta'; tarjeta: TarjetaDelModelo }
+    | { destino: 'servicio'; servicio: ServicioDelModelo }
+    | null
+  >(null)
   const [dialogoEtiqueta, setDialogoEtiqueta] = useState<
     | { tipo: 'mover'; servicio: ServicioDelModelo }
     | { tipo: 'renombrar'; tarjeta: TarjetaDelModelo }
@@ -1601,6 +1714,11 @@ export function PanelDelModelo({
                           <Tag color="gold">Unidad de podpot · protegida</Tag>
                         )}
                       </Space>
+                      <MarcaPolitica
+                        estado={tarjeta.auto_update_policy.status}
+                        pendientes={tarjeta.auto_update_policy.pending_services.length}
+                        avisos={tarjeta.auto_update_policy.warnings}
+                      />
                       <AccionesDeTarjeta
                         tarjeta={tarjeta}
                         servicios={modelo.services.filter(
@@ -1654,6 +1772,11 @@ export function PanelDelModelo({
                                   id: tarjeta.id,
                                   nombre: tarjeta.name,
                                 })
+                            : undefined
+                        }
+                        onPolitica={
+                          onPoliticaTerminada !== undefined
+                            ? () => setDialogoPolitica({ destino: 'tarjeta', tarjeta })
                             : undefined
                         }
                         onVerRegistrosTarjeta={
@@ -1746,8 +1869,28 @@ export function PanelDelModelo({
                                 etiqueta="Contenedor"
                                 valor={servicio.podman.name ?? servicio.podman.expected_name}
                               />
-                              <Dato etiqueta="AutoUpdate" valor={servicio.auto_update} />
+                              <Dato
+                                etiqueta="AutoUpdate declarada"
+                                valor={etiquetaDePolitica(
+                                  servicio.auto_update_policy.declared,
+                                )}
+                              />
+                              <Dato
+                                etiqueta="AutoUpdate efectiva"
+                                valor={
+                                  servicio.auto_update_policy.effective === null
+                                    ? 'desconocida'
+                                    : etiquetaDePolitica(
+                                        servicio.auto_update_policy.effective,
+                                      )
+                                }
+                              />
                             </dl>
+                            <MarcaPolitica
+                              estado={servicio.auto_update_policy.declared}
+                              pendientes={servicio.auto_update_policy.pending ? 1 : 0}
+                              avisos={servicio.auto_update_policy.warnings}
+                            />
                             {consumo !== undefined && (
                               <ConsumoDeContenedor
                                 contexto={servicio.id}
@@ -1777,6 +1920,17 @@ export function PanelDelModelo({
                               archivoValido={servicio.file.valid}
                               esServicio
                             />
+                            {onPoliticaTerminada !== undefined && (
+                              <Button
+                                size="small"
+                                aria-label={`Política de ${servicio.id}`}
+                                onClick={() =>
+                                  setDialogoPolitica({ destino: 'servicio', servicio })
+                                }
+                              >
+                                Política
+                              </Button>
+                            )}
                             {!servicio.protected &&
                               onEtiquetaTerminada !== undefined && (
                                 <Button
@@ -2011,6 +2165,16 @@ export function PanelDelModelo({
                 })
             : undefined
         }
+        onPoliticaTarjeta={
+          onPoliticaTerminada !== undefined
+            ? (tarjeta) => setDialogoPolitica({ destino: 'tarjeta', tarjeta })
+            : undefined
+        }
+        onPoliticaServicio={
+          onPoliticaTerminada !== undefined
+            ? (servicio) => setDialogoPolitica({ destino: 'servicio', servicio })
+            : undefined
+        }
       />
 
       {dialogoTerminal !== null && (
@@ -2102,6 +2266,46 @@ export function PanelDelModelo({
           }}
           alReautenticar={() => {
             setDialogoUpdate(null)
+            onReautenticar?.()
+          }}
+        />
+      )}
+
+      {dialogoPolitica !== null && onPoliticaTerminada !== undefined && (
+        <DialogoPolitica
+          key={
+            dialogoPolitica.destino === 'tarjeta'
+              ? `politica-tarjeta-${dialogoPolitica.tarjeta.id}`
+              : `politica-servicio-${dialogoPolitica.servicio.id}`
+          }
+          destino={dialogoPolitica.destino}
+          id={
+            dialogoPolitica.destino === 'tarjeta'
+              ? dialogoPolitica.tarjeta.id
+              : dialogoPolitica.servicio.id
+          }
+          nombre={
+            dialogoPolitica.destino === 'tarjeta'
+              ? dialogoPolitica.tarjeta.name
+              : dialogoPolitica.servicio.id
+          }
+          politicaActual={
+            dialogoPolitica.destino === 'tarjeta'
+              ? dialogoPolitica.tarjeta.auto_update_policy.status
+              : dialogoPolitica.servicio.auto_update_policy.declared
+          }
+          protegida={
+            dialogoPolitica.destino === 'tarjeta'
+              ? dialogoPolitica.tarjeta.protected
+              : dialogoPolitica.servicio.protected
+          }
+          alCerrar={() => setDialogoPolitica(null)}
+          alTerminar={(resultado, nombre) => {
+            setDialogoPolitica(null)
+            onPoliticaTerminada(resultado, nombre)
+          }}
+          alReautenticar={() => {
+            setDialogoPolitica(null)
             onReautenticar?.()
           }}
         />

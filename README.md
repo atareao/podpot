@@ -152,14 +152,27 @@ Settings are in: preferences persist in HOME
 and show where each value came from, with update state kept
 separately and no database; without the minimal mounts the
 page is read-only and names the exact mount. The default
-auto-update policy, periodic checking and rollback window
-are stored already but start governing when their phase 5
-pieces land. See [`docs/ajustes.md`](docs/ajustes.md)
+auto-update policy governs new services and can be
+applied to existing ones with an exact list; periodic
+checking and the rollback window are stored already but
+start governing when their phase 5 pieces land. See
+[`docs/ajustes.md`](docs/ajustes.md) (Spanish).
+
+Governed auto-update policy is in: every service and
+card shows declared against effective policy —mixed
+said mixed, pending until the container is recreated—,
+and a switch writes or removes `AutoUpdate=` with an
+exact plan, generator validation, prior copies and one
+reload, restarting and downloading nothing. Podman
+still does the updating; its timer is not governed from
+the panel yet, and the panel says so. podpot never
+enables it on itself from the panel. See
+[`docs/politica-autoactualizacion.md`](docs/politica-autoactualizacion.md)
 (Spanish).
 
 What podpot is **not** yet, each with its phase:
-governed native auto-update, update checking and rollback
-(`AutoUpdate=` is shown, not governed) (rest of phase 5),
+the governed native timer and updates page, update
+checking and rollback (rest of phase 5),
 and the full specified deployment with the whole HOME
 mounted plus bilingual interface (phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe
@@ -175,8 +188,10 @@ None of this authorises a release: the example Quadlet still
 has to be proven on a real machine —mounted generator and
 mounted journal read for real, usage and terminal against
 real Podman, cleanup without touching anything referenced
-at home and settings persisted with the example mounts
-included—, lightness measured there at rest and while
+at home, settings persisted with the example mounts and
+policy changed against real Podman with the effective
+label checked after recreating included—, lightness
+measured there at rest and while
 watching, and a release approved expressly.
 
 Coming from prefix grouping or `groups.toml`? The migration guide is

@@ -15,6 +15,7 @@
 pub mod copias;
 pub mod etiqueta;
 pub mod generador;
+pub mod politica;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -93,6 +94,21 @@ pub fn resumen(bytes: &[u8]) -> String {
         valor = valor.wrapping_mul(PRIMO);
     }
     format!("{valor:032x}")
+}
+
+/// El detalle de una escritura de política parcial.
+#[derive(Debug)]
+pub struct ParcialPoliticaDetalle {
+    /// El archivo cuya escritura falló.
+    pub fallo: String,
+    /// Por qué falló, sin rutas del despliegue.
+    pub motivo: String,
+    /// Archivos escritos y restaurados.
+    pub restaurados: Vec<String>,
+    /// Archivos escritos que no se pudieron restaurar.
+    pub no_restaurados: Vec<String>,
+    /// Las copias previas creadas, por archivo.
+    pub copias: Vec<(String, String)>,
 }
 
 /// Todo lo que puede pasar en el pipeline de guardado seguro.
@@ -240,6 +256,28 @@ pub enum EditorError {
         /// Las copias previas creadas, por archivo.
         copias: Vec<(String, String)>,
     },
+
+    /// Cambiar la política se bloquea antes de tocar
+    /// disco: clave ambigua, archivo inválido o
+    /// membresía que ya no es la del plan.
+    #[error("{motivo}")]
+    BloqueoPolitica {
+        /// El archivo que bloquea, si es uno concreto.
+        file_name: Option<String>,
+        /// Por qué se bloquea, en lenguaje llano.
+        motivo: String,
+    },
+
+    /// La escritura de política falló a mitad en modo
+    /// estricto: lo escrito se restauró —o se intentó—
+    /// y el parcial se dice con su lista exacta. En
+    /// caja para que el error entero no pese en cada
+    /// `Result`.
+    #[error(
+        "la escritura de política quedó parcial al fallar {}: restaurados {:?}, sin restaurar {:?}",
+        .0.fallo, .0.restaurados, .0.no_restaurados
+    )]
+    ParcialPolitica(Box<ParcialPoliticaDetalle>),
 
     /// La recarga falló con los archivos del conjunto ya escritos.
     #[error("los archivos quedaron escritos pero la recarga de systemd falló: {causa}")]
@@ -414,6 +452,61 @@ pub struct ResultadoEtiqueta {
     pub reloaded: bool,
     /// Si ya estaba en el destino: ni copia ni recarga.
     pub unchanged: bool,
+}
+
+/// Un candidato de política leído de disco, para el
+/// plan exacto.
+#[derive(Debug, Clone, Serialize)]
+pub struct CandidatoPoliticaInfo {
+    /// El nombre del archivo.
+    pub file_name: String,
+    /// Su política declarada normalizada de origen.
+    pub current_policy: String,
+    /// Su huella al pedir el plan.
+    pub fingerprint: Huella,
+    /// Si ejecutar cambiaría el archivo.
+    pub changes: bool,
+}
+
+/// Un archivo del resultado de cambiar la política.
+#[derive(Debug, Clone, Serialize)]
+pub struct ArchivoPoliticaResultado {
+    /// El nombre del archivo.
+    pub file_name: String,
+    /// `changed`, `unchanged` o `failed`.
+    pub status: String,
+    /// La huella tras ejecutar, si se conoce.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fingerprint: Option<Huella>,
+    /// La copia previa creada, si cambió.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_id: Option<String>,
+    /// Por qué falló, si falló.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// El resultado de cambiar la política que llegó a
+/// término, entero o parcial por elemento.
+#[derive(Debug, Clone, Serialize)]
+pub struct ResultadoPolitica {
+    /// Resultado por archivo, en orden del plan.
+    pub files: Vec<ArchivoPoliticaResultado>,
+    /// Si se pidió la única recarga de systemd.
+    pub reloaded: bool,
+    /// Si nada cambió: ni copia ni recarga.
+    pub unchanged: bool,
+    /// Si algún elemento falló y el resto se aplicó.
+    pub partial: bool,
+}
+
+/// Un candidato de política con su contenido.
+struct CandidatoPolitica {
+    file_name: String,
+    actual: String,
+    huella: Huella,
+    nuevo: String,
+    origen: String,
 }
 
 /// Un archivo ya borrado por capas, con su copia previa.
@@ -1072,6 +1165,363 @@ impl<'a> GuardadoSeguro<'a> {
         }
     }
 
+    /// Un candidato de política leído de disco, sin
+    /// tocar nada: origen, huella y si cambiaría.
+    pub async fn candidato_politica(
+        &self,
+        file_name: &str,
+        destino: crate::ajustes::PoliticaDefecto,
+    ) -> Result<CandidatoPoliticaInfo, EditorError> {
+        let candidato = self.leer_candidato_politica(file_name, destino).await?;
+        Ok(CandidatoPoliticaInfo {
+            file_name: candidato.file_name,
+            current_policy: candidato.origen,
+            fingerprint: candidato.huella,
+            changes: candidato.nuevo != candidato.actual,
+        })
+    }
+
+    /// Lee y reescribe un candidato de política.
+    async fn leer_candidato_politica(
+        &self,
+        file_name: &str,
+        destino: crate::ajustes::PoliticaDefecto,
+    ) -> Result<CandidatoPolitica, EditorError> {
+        let quadlet = Quadlet::from_file_name(file_name)?;
+        if quadlet.kind != QuadletKind::Container {
+            return Err(EditorError::BloqueoPolitica {
+                file_name: Some(file_name.to_owned()),
+                motivo: "solo un servicio .container lleva política AutoUpdate=".to_owned(),
+            });
+        }
+        let (actual, huella) = self.leer_actual(file_name).await?;
+        let reescrita = politica::reescribir_politica(&actual, destino).map_err(|motivo| {
+            EditorError::BloqueoPolitica {
+                file_name: Some(file_name.to_owned()),
+                motivo,
+            }
+        })?;
+        comprobar_tamano(reescrita.contenido.len() as u64)?;
+        Ok(CandidatoPolitica {
+            file_name: file_name.to_owned(),
+            actual,
+            huella,
+            nuevo: reescrita.contenido,
+            origen: reescrita.origen,
+        })
+    }
+
+    /// Ejecuta cambiar la política exigiendo el plan
+    /// enseñado.
+    ///
+    /// En modo estricto —interruptor de servicio o
+    /// tarjeta— cualquier conflicto o bloqueo para
+    /// todo sin escribir, y un fallo de escritura a
+    /// mitad restaura lo escrito. En modo parcial
+    /// —aplicar el defecto a existentes— lo bloqueado,
+    /// cambiado o que falla al copiar o escribir se
+    /// dice por elemento y el resto se aplica. En los
+    /// dos: validación del conjunto con el generador,
+    /// copias de los que cambian antes de escribir
+    /// ninguno, una sola recarga y ningún reinicio.
+    pub async fn ejecutar_politica(
+        &self,
+        plan: &[ArchivoDelPlan],
+        destino: crate::ajustes::PoliticaDefecto,
+        actor: &str,
+        parcial: bool,
+    ) -> Result<ResultadoPolitica, EditorError> {
+        let mut resultados: Vec<ArchivoPoliticaResultado> = Vec::new();
+        let mut candidatos: Vec<CandidatoPolitica> = Vec::new();
+        for del_plan in plan {
+            match self
+                .leer_candidato_politica(&del_plan.file_name, destino)
+                .await
+            {
+                Ok(candidato) if del_plan.fingerprint.coincide_con(&candidato.huella) => {
+                    candidatos.push(candidato);
+                }
+                Ok(candidato) => {
+                    if !parcial {
+                        return Err(EditorError::ConflictoConjunto {
+                            file_name: candidato.file_name.clone(),
+                            motivo: "el archivo cambió en disco desde el plan".to_owned(),
+                            huella: Box::new(candidato.huella.clone()),
+                        });
+                    }
+                    resultados.push(ArchivoPoliticaResultado {
+                        file_name: candidato.file_name,
+                        status: "failed".to_owned(),
+                        fingerprint: Some(candidato.huella),
+                        backup_id: None,
+                        message: Some(
+                            "el archivo cambió en disco desde el plan: vuelve a pedir el plan"
+                                .to_owned(),
+                        ),
+                    });
+                }
+                Err(error) => {
+                    if !parcial {
+                        return Err(error);
+                    }
+                    resultados.push(ArchivoPoliticaResultado {
+                        file_name: del_plan.file_name.clone(),
+                        status: "failed".to_owned(),
+                        fingerprint: None,
+                        backup_id: None,
+                        message: Some(error.to_string()),
+                    });
+                }
+            }
+        }
+
+        let cambiantes: Vec<&CandidatoPolitica> = candidatos
+            .iter()
+            .filter(|candidato| candidato.nuevo != candidato.actual)
+            .collect();
+        if cambiantes.is_empty() {
+            for candidato in &candidatos {
+                resultados.push(ArchivoPoliticaResultado {
+                    file_name: candidato.file_name.clone(),
+                    status: "unchanged".to_owned(),
+                    fingerprint: Some(candidato.huella.clone()),
+                    backup_id: None,
+                    message: None,
+                });
+            }
+            ordenar_resultados_politica(plan, &mut resultados);
+            return Ok(ResultadoPolitica {
+                partial: resultados.iter().any(|r| r.status == "failed"),
+                unchanged: !resultados.iter().any(|r| r.status == "failed"),
+                files: resultados,
+                reloaded: false,
+            });
+        }
+
+        // Validación del conjunto que va a existir.
+        let conjunto: Vec<(String, String)> = cambiantes
+            .iter()
+            .map(|candidato| (candidato.file_name.clone(), candidato.nuevo.clone()))
+            .collect();
+        self.generador
+            .validar_conjunto(self.raiz, &conjunto)
+            .await?;
+
+        // Huellas otra vez tras validar, en estricto
+        // para todo y en parcial por elemento.
+        let mut viables: Vec<&CandidatoPolitica> = Vec::new();
+        for candidato in &candidatos {
+            if candidato.nuevo == candidato.actual {
+                resultados.push(ArchivoPoliticaResultado {
+                    file_name: candidato.file_name.clone(),
+                    status: "unchanged".to_owned(),
+                    fingerprint: Some(candidato.huella.clone()),
+                    backup_id: None,
+                    message: None,
+                });
+                continue;
+            }
+            let (_, huella_actual) = self.leer_actual(&candidato.file_name).await?;
+            if candidato.huella.coincide_con(&huella_actual) {
+                viables.push(candidato);
+            } else if !parcial {
+                return Err(EditorError::ConflictoConjunto {
+                    file_name: candidato.file_name.clone(),
+                    motivo: "el archivo cambió en disco desde el plan".to_owned(),
+                    huella: Box::new(huella_actual),
+                });
+            } else {
+                resultados.push(ArchivoPoliticaResultado {
+                    file_name: candidato.file_name.clone(),
+                    status: "failed".to_owned(),
+                    fingerprint: Some(huella_actual),
+                    backup_id: None,
+                    message: Some(
+                        "el archivo cambió en disco desde el plan: vuelve a pedir el plan"
+                            .to_owned(),
+                    ),
+                });
+            }
+        }
+
+        // Copias de todos los que cambian antes de
+        // escribir ninguno; en parcial, sin copia de
+        // uno ese no se escribe y el resto sí.
+        let dir_copias = self.dir_copias()?;
+        let mut con_copia: Vec<(&CandidatoPolitica, String)> = Vec::new();
+        for candidato in viables {
+            match copias::crear(
+                dir_copias,
+                &self.raiz.join(&candidato.file_name),
+                &candidato.file_name,
+                &candidato.actual,
+                &candidato.huella,
+                actor,
+            )
+            .await
+            {
+                Ok(copia) => con_copia.push((candidato, copia.id)),
+                Err(error) => {
+                    if !parcial {
+                        return Err(error);
+                    }
+                    resultados.push(ArchivoPoliticaResultado {
+                        file_name: candidato.file_name.clone(),
+                        status: "failed".to_owned(),
+                        fingerprint: Some(candidato.huella.clone()),
+                        backup_id: None,
+                        message: Some(error.to_string()),
+                    });
+                }
+            }
+        }
+
+        // Huellas antes de escribir, otra vez.
+        let mut escribibles: Vec<(&CandidatoPolitica, String)> = Vec::new();
+        for (candidato, copia) in con_copia {
+            let (_, huella_actual) = self.leer_actual(&candidato.file_name).await?;
+            if candidato.huella.coincide_con(&huella_actual) {
+                escribibles.push((candidato, copia));
+            } else if !parcial {
+                return Err(EditorError::ConflictoConjunto {
+                    file_name: candidato.file_name.clone(),
+                    motivo: "el archivo cambió en disco desde el plan".to_owned(),
+                    huella: Box::new(huella_actual),
+                });
+            } else {
+                resultados.push(ArchivoPoliticaResultado {
+                    file_name: candidato.file_name.clone(),
+                    status: "failed".to_owned(),
+                    fingerprint: Some(huella_actual),
+                    backup_id: Some(copia),
+                    message: Some(
+                        "el archivo cambió en disco desde el plan: vuelve a pedir el plan"
+                            .to_owned(),
+                    ),
+                });
+            }
+        }
+
+        let copias_todas: Vec<(String, String)> = escribibles
+            .iter()
+            .map(|(candidato, copia)| (candidato.file_name.clone(), copia.clone()))
+            .collect();
+        let mut escritos: Vec<&CandidatoPolitica> = Vec::new();
+        for (candidato, copia) in &escribibles {
+            #[cfg(test)]
+            let resultado =
+                if self.fallo_al_escribir.as_deref() == Some(candidato.file_name.as_str()) {
+                    Err(QuadletError::WriteFailed {
+                        file_name: candidato.file_name.clone(),
+                        causa: std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            "fallo de escritura programado en el test",
+                        ),
+                    })
+                } else {
+                    store::reescribir(self.raiz, &candidato.file_name, &candidato.nuevo).await
+                };
+            #[cfg(not(test))]
+            let resultado =
+                store::reescribir(self.raiz, &candidato.file_name, &candidato.nuevo).await;
+            match resultado {
+                Ok(()) => {
+                    escritos.push(candidato);
+                    resultados.push(ArchivoPoliticaResultado {
+                        file_name: candidato.file_name.clone(),
+                        status: "changed".to_owned(),
+                        fingerprint: Some(
+                            self.huella_tras_guardar(&candidato.file_name, &candidato.nuevo)
+                                .await,
+                        ),
+                        backup_id: Some(copia.clone()),
+                        message: None,
+                    });
+                    if let Err(error) =
+                        copias::podar(dir_copias, &self.raiz.join(&candidato.file_name), copia)
+                            .await
+                    {
+                        tracing::warn!(
+                            error = %error,
+                            "no se pudieron podar las copias previas tras cambiar la política"
+                        );
+                    }
+                }
+                Err(causa) => {
+                    if parcial {
+                        resultados.push(ArchivoPoliticaResultado {
+                            file_name: candidato.file_name.clone(),
+                            status: "failed".to_owned(),
+                            fingerprint: Some(candidato.huella.clone()),
+                            backup_id: Some(copia.clone()),
+                            message: Some("no se pudo escribir el archivo".to_owned()),
+                        });
+                        tracing::error!(
+                            fichero = %candidato.file_name,
+                            error = %causa,
+                            "la escritura de política falló en un elemento del parcial"
+                        );
+                        continue;
+                    }
+                    let mut restaurados = Vec::new();
+                    let mut no_restaurados = Vec::new();
+                    for escrito in &escritos {
+                        match store::reescribir(self.raiz, &escrito.file_name, &escrito.actual)
+                            .await
+                        {
+                            Ok(()) => restaurados.push(escrito.file_name.clone()),
+                            Err(error) => {
+                                tracing::error!(
+                                    fichero = %escrito.file_name,
+                                    error = %error,
+                                    "no se pudo restaurar un archivo del parcial de política"
+                                );
+                                no_restaurados.push(escrito.file_name.clone());
+                            }
+                        }
+                    }
+                    tracing::error!(
+                        fichero = %candidato.file_name,
+                        error = %causa,
+                        "la escritura de política falló a mitad"
+                    );
+                    return Err(EditorError::ParcialPolitica(Box::new(
+                        ParcialPoliticaDetalle {
+                            fallo: candidato.file_name.clone(),
+                            motivo: "no se pudo escribir el archivo".to_owned(),
+                            restaurados,
+                            no_restaurados,
+                            copias: copias_todas,
+                        },
+                    )));
+                }
+            }
+        }
+
+        ordenar_resultados_politica(plan, &mut resultados);
+        let hay_fallos = resultados.iter().any(|r| r.status == "failed");
+        if escritos.is_empty() {
+            return Ok(ResultadoPolitica {
+                files: resultados,
+                reloaded: false,
+                unchanged: !hay_fallos,
+                partial: hay_fallos,
+            });
+        }
+        match self.systemd.reload().await {
+            Ok(()) => Ok(ResultadoPolitica {
+                files: resultados,
+                reloaded: true,
+                unchanged: false,
+                partial: hay_fallos,
+            }),
+            Err(causa) => Err(EditorError::RecargaFallidaConjunto {
+                copias: copias_todas,
+                causa: Box::new(causa),
+            }),
+        }
+    }
+
     /// Las huellas de los archivos de un plan de borrado, sin tocar
     /// disco, y si la copia previa sería posible.
     ///
@@ -1560,6 +2010,19 @@ fn comprobar_tamano(tamano: u64) -> Result<(), EditorError> {
 /// Las dos rutas son absolutas por configuración; cuando las dos
 /// existen se comparan canonicalizadas, que es lo que caza el enlace
 /// que mete las copias dentro de la raíz.
+/// Ordena los resultados de política como el plan
+/// confirmado, no como se resolvieron.
+fn ordenar_resultados_politica(
+    plan: &[ArchivoDelPlan],
+    resultados: &mut [ArchivoPoliticaResultado],
+) {
+    resultados.sort_by_key(|resultado| {
+        plan.iter()
+            .position(|del_plan| del_plan.file_name == resultado.file_name)
+            .unwrap_or(usize::MAX)
+    });
+}
+
 fn dentro_de(ruta: &Path, raiz: &Path) -> bool {
     if ruta == raiz || ruta.starts_with(raiz) {
         return true;

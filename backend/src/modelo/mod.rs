@@ -266,6 +266,92 @@ pub struct CapaPodman {
     pub image_digest: Option<String>,
 }
 
+/// La política de autoactualización de un servicio.
+///
+/// Declarada sale del Quadlet y efectiva de la etiqueta
+/// del contenedor: son dos verdades y pueden discrepar
+/// hasta recrearlo. El valor crudo histórico sigue en
+/// `Servicio::auto_update`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PoliticaServicio {
+    /// `none`, `registry`, `local` o `unsupported`.
+    pub declared: String,
+    /// La misma escala desde la etiqueta efectiva, o
+    /// nulo sin contenedor que la diga.
+    pub effective: Option<String>,
+    /// Declarada aún no efectiva en el contenedor.
+    pub pending: bool,
+    /// Avisos en llano: temporizador, propia, no
+    /// soportada o pendiente.
+    pub warnings: Vec<String>,
+}
+
+impl Default for PoliticaServicio {
+    fn default() -> Self {
+        Self {
+            declared: "none".to_owned(),
+            effective: None,
+            pending: false,
+            warnings: Vec::new(),
+        }
+    }
+}
+
+/// El resumen honesto de política de una tarjeta.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PoliticaTarjeta {
+    /// `none`, `registry`, `local`, `unsupported` o
+    /// `mixed` si sus servicios mezclan políticas.
+    pub status: String,
+    /// Servicios con política declarada activa.
+    pub active_services: Vec<String>,
+    /// Servicios con declarada pendiente de aplicar.
+    pub pending_services: Vec<String>,
+    /// Avisos agregados sin repetir.
+    pub warnings: Vec<String>,
+}
+
+impl Default for PoliticaTarjeta {
+    fn default() -> Self {
+        Self {
+            status: "none".to_owned(),
+            active_services: Vec::new(),
+            pending_services: Vec::new(),
+            warnings: Vec::new(),
+        }
+    }
+}
+
+/// Normaliza la política declarada en el Quadlet.
+///
+/// Solo `registry` y `local` son políticas declarables;
+/// el alias histórico `image` es de la etiqueta
+/// efectiva, no de `AutoUpdate=`, y declarado se
+/// enseña no soportado sin tocarlo.
+pub fn normalizar_politica_declarada(valor: Option<&str>) -> String {
+    match valor.map(str::trim) {
+        None | Some("") => "none".to_owned(),
+        Some("registry") => "registry".to_owned(),
+        Some("local") => "local".to_owned(),
+        Some(_) => "unsupported".to_owned(),
+    }
+}
+
+/// Normaliza la política efectiva de la etiqueta
+/// `io.containers.autoupdate` del contenedor.
+///
+/// El alias histórico `image` se lee como `registry`;
+/// cualquier otro valor es no soportado y se enseña
+/// sin tocarlo.
+pub fn normalizar_politica_efectiva(valor: Option<&str>) -> String {
+    match valor.map(str::trim) {
+        None | Some("") => "none".to_owned(),
+        Some("registry") | Some("image") => "registry".to_owned(),
+        Some("local") => "local".to_owned(),
+        Some(_) => "unsupported".to_owned(),
+    }
+}
+
 /// Un servicio: un `.container` con sus tres verdades.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Servicio {
@@ -289,6 +375,8 @@ pub struct Servicio {
     /// Política `AutoUpdate=` declarada, en crudo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<String>,
+    /// Política declarada, efectiva y pendiente.
+    pub auto_update_policy: PoliticaServicio,
     /// `LogDriver=` declarado, en crudo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_driver: Option<String>,
@@ -374,6 +462,8 @@ pub struct Tarjeta {
     pub resource_ids: Vec<String>,
     /// De esos, los compartidos con otras tarjetas.
     pub shared_resource_ids: Vec<String>,
+    /// Resumen de política, mezclada dicha mezclada.
+    pub auto_update_policy: PoliticaTarjeta,
     /// Cambio guardado aún no aplicado en la tarjeta.
     pub pending_change: CambioPendiente,
     /// Discrepancias de sus servicios, agregadas.
@@ -2440,6 +2530,67 @@ fn construir_servicio(
         }
     };
 
+    let declarada = normalizar_politica_declarada(preparado.datos.auto_update.as_deref());
+    let efectiva = contenedor.map(|contenedor| {
+        normalizar_politica_efectiva(
+            contenedor
+                .etiquetas
+                .get("io.containers.autoupdate")
+                .map(String::as_str),
+        )
+    });
+    let activa = matches!(declarada.as_str(), "registry" | "local");
+    let pendiente_politica = (activa && efectiva.as_deref() != Some(declarada.as_str()))
+        || (declarada == "none" && matches!(efectiva.as_deref(), Some("registry") | Some("local")));
+    let mut avisos_politica: Vec<String> = Vec::new();
+    if declarada == "unsupported" {
+        preparado.marcar(
+            "auto_update_unsupported",
+            format!(
+                "AutoUpdate={} no es una política soportada: se enseña sin tocarla y Podman no la aplicará como registry ni local",
+                preparado.datos.auto_update.as_deref().unwrap_or_default()
+            ),
+            Some("elegir sin autoactualización, registry o local desde la política del servicio"),
+        );
+        avisos_politica.push(
+            "política declarada no soportada: elige sin autoactualización, registry o local"
+                .to_owned(),
+        );
+    }
+    if pendiente_politica {
+        preparado.marcar(
+            "auto_update_pending",
+            "la política declarada aún no es la efectiva del contenedor: la etiqueta solo nace al recrearlo"
+                .to_owned(),
+            Some("reiniciar el servicio para recrear el contenedor con la política declarada"),
+        );
+        avisos_politica
+            .push("política declarada pendiente de aplicar hasta recrear el contenedor".to_owned());
+    }
+    if activa {
+        avisos_politica.push(
+            "el temporizador de autoactualización aún no se gobierna desde el panel".to_owned(),
+        );
+    }
+    if protegido && activa {
+        preparado.marcar(
+            "auto_update_own",
+            "podpot lleva política de autoactualización declarada a mano: cuando el temporizador la aplique, el panel se cortará unos segundos"
+                .to_owned(),
+            Some("quitarla desde la política de la tarjeta si no se quiere el corte"),
+        );
+        avisos_politica.push(
+            "política puesta a mano en podpot: al aplicarse, el panel se cortará unos segundos"
+                .to_owned(),
+        );
+    }
+    let politica = PoliticaServicio {
+        declared: declarada,
+        effective: efectiva,
+        pending: pendiente_politica,
+        warnings: avisos_politica,
+    };
+
     Servicio {
         id: preparado.id().to_owned(),
         name: preparado.archivo.stem.clone(),
@@ -2450,6 +2601,7 @@ fn construir_servicio(
         blocked: preparado.bloqueado,
         image: preparado.datos.imagen.clone(),
         auto_update: preparado.datos.auto_update.clone(),
+        auto_update_policy: politica,
         log_driver: preparado.datos.log_driver.clone(),
         file: capa_archivo(&preparado),
         systemd,
@@ -2819,6 +2971,47 @@ fn construir_tarjetas(servicios: &[Servicio], recursos: &[Recurso]) -> Vec<Tarje
                 CambioPendiente::ninguno()
             };
 
+            let mut declaradas: Vec<String> = Vec::new();
+            for servicio in &grupo {
+                if !declaradas.contains(&servicio.auto_update_policy.declared) {
+                    declaradas.push(servicio.auto_update_policy.declared.clone());
+                }
+            }
+            let mut avisos_politica: Vec<String> = Vec::new();
+            for servicio in &grupo {
+                for aviso in &servicio.auto_update_policy.warnings {
+                    if !avisos_politica.contains(aviso) {
+                        avisos_politica.push(aviso.clone());
+                    }
+                }
+            }
+            let politica_tarjeta = PoliticaTarjeta {
+                status: if declaradas.len() > 1 {
+                    "mixed".to_owned()
+                } else {
+                    declaradas
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "none".to_owned())
+                },
+                active_services: grupo
+                    .iter()
+                    .filter(|servicio| {
+                        matches!(
+                            servicio.auto_update_policy.declared.as_str(),
+                            "registry" | "local"
+                        )
+                    })
+                    .map(|servicio| servicio.id.clone())
+                    .collect(),
+                pending_services: grupo
+                    .iter()
+                    .filter(|servicio| servicio.auto_update_policy.pending)
+                    .map(|servicio| servicio.id.clone())
+                    .collect(),
+                warnings: avisos_politica,
+            };
+
             Tarjeta {
                 id: primero.card_id.clone(),
                 name: primero.card_name.clone(),
@@ -2828,6 +3021,7 @@ fn construir_tarjetas(servicios: &[Servicio], recursos: &[Recurso]) -> Vec<Tarje
                 service_ids: grupo.iter().map(|servicio| servicio.id.clone()).collect(),
                 resource_ids,
                 shared_resource_ids,
+                auto_update_policy: politica_tarjeta,
                 pending_change: pendiente,
                 discrepancies: discrepancias,
             }

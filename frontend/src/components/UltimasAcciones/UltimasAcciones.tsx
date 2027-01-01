@@ -43,6 +43,10 @@ const ACCIONES: Record<string, string> = {
   cleanup: 'Limpieza',
   'cleanup-plan': 'Plan de limpieza',
   'settings-save': 'Guardar ajustes',
+  'auto-update-plan': 'Plan de política',
+  'auto-update': 'Cambiar política',
+  'auto-update-default-apply-plan': 'Plan de aplicar el defecto',
+  'auto-update-default-apply': 'Aplicar el defecto',
 }
 
 /** El resultado en lenguaje llano; lo desconocido, crudo. */

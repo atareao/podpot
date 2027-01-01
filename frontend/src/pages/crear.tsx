@@ -31,7 +31,7 @@ function tipoDeRecursoValido(valor: string | null): TipoDeRecurso {
  * Cada camino termina en el editor con la plantilla mínima precargada
  * como texto y la etiqueta ya puesta donde toca. El archivo no existe
  * hasta guardar en el editor, nada se arranca al crear y la plantilla
- * no escribe `AutoUpdate=` todavía: la política por defecto de Ajustes aún no se aplica al crear.
+ * lleva la política por defecto de Ajustes, enseñada en el editor antes de guardar.
  *
  * Los atajos del panel llegan por la URL: `?camino=servicio&tarjeta=<nombre>`
  * desde una tarjeta y `?camino=recurso` desde la zona de recursos (con
@@ -118,7 +118,7 @@ export default function Crear() {
         type="info"
         showIcon
         message="Cada camino termina en el editor"
-        description="La plantilla mínima va precargada como texto, con la etiqueta ya puesta donde toca. Guardar en el editor valida con el generador, escribe el archivo y recarga systemd sin arrancar nada: arrancar sigue siendo decisión tuya. La plantilla no escribe AutoUpdate= todavía."
+        description="La plantilla mínima va precargada como texto, con la etiqueta ya puesta donde toca. Guardar en el editor valida con el generador, escribe el archivo y recarga systemd sin arrancar nada: arrancar sigue siendo decisión tuya. La plantilla de servicio lleva la política por defecto de Ajustes, enseñada en el editor antes de guardar."
         style={{ marginBottom: 16 }}
       />
 

@@ -152,16 +152,29 @@ Ajustes ya está: las preferencias persisten en HOME
 y enseñan de dónde sale cada valor, con el estado de
 actualizaciones separado y sin base de datos; sin los
 montajes mínimos la página es de solo lectura y nombra el
-montaje exacto. La política por defecto, la comprobación
-periódica y la ventana de vuelta atrás se guardan ya, pero
-empiezan a mandar cuando lleguen sus piezas de la fase 5.
-Ver [`docs/ajustes.md`](docs/ajustes.md).
+montaje exacto. La política por defecto manda en los
+servicios nuevos y se puede aplicar a los existentes con
+lista exacta; la comprobación periódica y la ventana de
+vuelta atrás se guardan ya, pero empiezan a mandar
+cuando lleguen sus piezas de la fase 5. Ver
+[`docs/ajustes.md`](docs/ajustes.md).
+
+La política de autoactualización gobernada ya está: cada
+servicio y tarjeta enseña declarada contra efectiva
+—mezclada dicha mezclada, pendiente hasta recrear el
+contenedor— y un interruptor escribe o quita
+`AutoUpdate=` con plan exacto, validación con el
+generador, copias previas y una recarga, sin reiniciar
+ni descargar nada. Quien actualiza sigue siendo Podman;
+su temporizador aún no se gobierna desde el panel y el
+panel lo dice. podpot no se la activa a sí mismo desde
+el panel. Ver
+[`docs/politica-autoactualizacion.md`](docs/politica-autoactualizacion.md).
 
 Lo que podpot **todavía no es**, cada cosa con su fase:
-auto-update nativo gobernado, comprobación de
-actualizaciones y vuelta atrás
-—`AutoUpdate=` se enseña, no se gobierna— (resto de la
-fase 5), y el despliegue especificado completo con el HOME
+el temporizador nativo gobernado y la página de
+actualizaciones, la comprobación y la vuelta atrás
+(resto de la fase 5), y el despliegue especificado completo con el HOME
 entero montado e interfaz bilingüe (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
 seguro y ciclo de vida por capas), 3 (acciones completas y
@@ -175,8 +188,10 @@ Nada de esto autoriza release: el ejemplo Quadlet aún tiene
 que probarse en una máquina real —generador montado y
 journal montado y leído de verdad, consumo y terminal
 contra Podman real, limpieza sin tocar lo referenciado en
-casa y ajustes persistidos con los montajes del ejemplo
-incluidos—, la ligereza medirse allí en reposo y mirando y
+casa, ajustes persistidos con los montajes del ejemplo y
+política cambiada contra Podman real con la etiqueta
+efectiva comprobada tras recrear incluidos—, la ligereza
+medirse allí en reposo y mirando y
 la release aprobarse expresamente.
 
 ¿Vienes de la agrupación por prefijo o de `groups.toml`? La guía de

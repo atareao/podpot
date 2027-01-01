@@ -3,9 +3,9 @@
  *
  * Cada camino de creación termina en el editor con la plantilla
  * precargada y la etiqueta ya puesta donde toca; el contenido final
- * es texto libre que juzga el generador al guardar. La plantilla no
- * escribe `AutoUpdate=`: la política de actualización llega en la
- * fase 5 y se dice en la página de creación.
+ * es texto libre que juzga el generador al guardar. La plantilla de
+ * servicio lleva la política por defecto de Ajustes, enseñada en el
+ * editor antes de guardar.
  */
 
 export type TipoDeRecurso = 'volume' | 'network' | 'image' | 'build'
@@ -17,10 +17,16 @@ export function nombreValido(nombre: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(nombre) && nombre.length <= 200
 }
 
-/** Plantilla de servicio: imagen de ejemplo y etiqueta si hay tarjeta. */
-export function plantillaDeServicio(tarjeta?: string): string {
+/**
+ * Plantilla de servicio: imagen de ejemplo, política por
+ * defecto de Ajustes tras la imagen si no es `none` y
+ * etiqueta si hay tarjeta.
+ */
+export function plantillaDeServicio(tarjeta?: string, politica = 'none'): string {
   const etiqueta = tarjeta ? `Label=podpot.stack=${tarjeta}\n` : ''
-  return `[Container]\nImage=docker.io/library/nginx:latest\n${etiqueta}`
+  const autoUpdate =
+    politica === 'registry' || politica === 'local' ? `AutoUpdate=${politica}\n` : ''
+  return `[Container]\nImage=docker.io/library/nginx:latest\n${autoUpdate}${etiqueta}`
 }
 
 /** Plantilla mínima válida de cada recurso, sin etiqueta: no tiene dueña. */

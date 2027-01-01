@@ -80,7 +80,7 @@ describe('página de creación', () => {
     expect(within(aviso).getByText(/sin arrancar nada/i)).toBeInTheDocument()
     expect(
       within(aviso).getByText(
-        'La plantilla mínima va precargada como texto, con la etiqueta ya puesta donde toca. Guardar en el editor valida con el generador, escribe el archivo y recarga systemd sin arrancar nada: arrancar sigue siendo decisión tuya. La plantilla no escribe AutoUpdate= todavía.',
+        'La plantilla mínima va precargada como texto, con la etiqueta ya puesta donde toca. Guardar en el editor valida con el generador, escribe el archivo y recarga systemd sin arrancar nada: arrancar sigue siendo decisión tuya. La plantilla de servicio lleva la política por defecto de Ajustes, enseñada en el editor antes de guardar.',
       ),
     ).toBeInTheDocument()
     expect(screen.queryByText(/formulario tipado provisional/i)).not.toBeInTheDocument()

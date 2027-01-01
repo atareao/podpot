@@ -30,11 +30,23 @@ armada y aprobación expresa—.
    como semilla heredada y aplicación en caliente,
    página diferida `/ajustes`, montajes mínimos en el
    ejemplo y guía `docs/ajustes.md`. La política por
-   defecto se guarda y se enseña, pero aún no se aplica
-   a ningún servicio. Pendiente de subida, CI y fusión
-   por orden expresa.
-2. Política `AutoUpdate=` gobernada, defecto al crear y
-   aplicar a existentes. Pendiente.
+   defecto se guardaba y se enseñaba sin aplicarse aún
+   a ningún servicio. Fusionado en el #111.
+2. **Política `AutoUpdate=` gobernada, defecto al crear
+   y aplicar a existentes.** Hecho en local en
+   `feature/autoupdate-policy`: declarada contra
+   efectiva con mezclada dicha y pendiente hasta
+   recrear, interruptor por servicio y tarjeta con
+   plan exacto, reescritura de una sola línea validada
+   con el generador, copias previas, una recarga y
+   ningún reinicio, bloqueos de referencia con salida,
+   defecto de Ajustes en la plantilla de creación
+   enseñado antes de guardar, botón de aplicar a
+   existentes con exclusiones, reautenticación y
+   parcial por elemento, propia sin activarse desde el
+   panel y guía
+   `docs/politica-autoactualizacion.md`. Pendiente de
+   subida, CI y fusión por orden expresa.
 3. Temporizador nativo gobernado y página de
    actualizaciones. Pendiente.
 4. Comprobación manual sin descargar. Pendiente.

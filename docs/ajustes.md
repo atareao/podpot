@@ -1,9 +1,13 @@
 # Ajustes en HOME
 
-Estado: hecho en el PR 1 de la fase 5. La política por
-defecto, la comprobación y la vuelta atrás se guardan ya,
-pero empiezan a mandar cuando lleguen sus piezas; el
-webhook manda desde este PR.
+Estado: hecho en el PR 1 de la fase 5, con la política
+por defecto mandando desde el PR 2: afecta a los
+servicios nuevos y se puede aplicar a los existentes
+con lista exacta —ver
+`docs/politica-autoactualizacion.md`—. La comprobación
+y la vuelta atrás se guardan ya, pero empiezan a mandar
+cuando lleguen sus piezas; el webhook manda desde el
+PR 1.
 
 Las preferencias de funcionamiento viven en la página
 *Ajustes* del panel, guardadas en

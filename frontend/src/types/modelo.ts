@@ -1,3 +1,5 @@
+import type { EstadoGenerador } from './editor'
+
 /**
  * Espejo de la instantánea del modelo (`backend/src/modelo/mod.rs`),
  * servida por `GET /api/v1/model` y su canal en vivo.
@@ -95,6 +97,26 @@ export interface CambioPendiente {
   affected_services: string[]
 }
 
+/** Política de autoactualización de un servicio. */
+export interface PoliticaDeServicio {
+  /** Declarada normalizada: `none`, `registry`, `local` o `unsupported`. */
+  declared: string
+  /** Efectiva desde la etiqueta del contenedor, o `null` sin contenedor. */
+  effective: string | null
+  /** Declarada aún no efectiva hasta recrear el contenedor. */
+  pending: boolean
+  warnings: string[]
+}
+
+/** Resumen honesto de política de una tarjeta. */
+export interface PoliticaDeTarjeta {
+  /** `none`, `registry`, `local`, `unsupported` o `mixed`. */
+  status: string
+  active_services: string[]
+  pending_services: string[]
+  warnings: string[]
+}
+
 /** Un servicio: un `.container` con sus tres verdades. */
 export interface ServicioDelModelo {
   /** Identidad: el nombre de archivo. */
@@ -107,6 +129,7 @@ export interface ServicioDelModelo {
   blocked: boolean
   image?: string
   auto_update?: string
+  auto_update_policy: PoliticaDeServicio
   log_driver?: string
   file: CapaArchivo
   systemd: CapaSystemd
@@ -154,6 +177,7 @@ export interface TarjetaDelModelo {
   service_ids: string[]
   resource_ids: string[]
   shared_resource_ids: string[]
+  auto_update_policy: PoliticaDeTarjeta
   pending_change: CambioPendiente
   discrepancies: Discrepancia[]
 }
@@ -426,4 +450,59 @@ export interface PlanDeUpdate {
   blockers: BloqueoDeDown[]
   executable: boolean
   requires_reauth: boolean
+}
+
+/** Un archivo del plan de política, con su huella. */
+export interface ArchivoDelPlanDePolitica {
+  file_name: string
+  service_id: string
+  card_id: string
+  card_name: string
+  current_policy: string
+  fingerprint: { size: number; modified_at?: number; digest: string }
+  changes: boolean
+}
+
+/**
+ * El plan exacto de un cambio de política: archivos con
+ * huella, bloqueos, exclusiones al aplicar el defecto,
+ * avisos y si pide reautenticación. Ejecutar devuelve la
+ * lista confirmada.
+ */
+export interface PlanDePolitica {
+  target_type: string
+  target_id: string
+  target_name: string
+  policy: string
+  files: ArchivoDelPlanDePolitica[]
+  unchanged_services: string[]
+  blockers: BloqueoDeDown[]
+  exclusions: BloqueoDeDown[]
+  warnings: string[]
+  executable: boolean
+  unchanged: boolean
+  requires_reauth: boolean
+  generator: EstadoGenerador
+}
+
+/** Un archivo del resultado de cambiar la política. */
+export interface ArchivoDeResultadoDePolitica {
+  file_name: string
+  /** `changed`, `unchanged` o `failed`. */
+  status: string
+  fingerprint?: { size: number; modified_at?: number; digest: string }
+  backup_id?: string
+  message?: string
+}
+
+/** El resultado de ejecutar un plan de política. */
+export interface ResultadoDePolitica {
+  target_type: string
+  target_id: string
+  target_name: string
+  policy: string
+  files: ArchivoDeResultadoDePolitica[]
+  reloaded: boolean
+  unchanged: boolean
+  partial: boolean
 }

@@ -1,10 +1,18 @@
 import { nombreValido, plantillaDeRecurso, plantillaDeServicio } from './plantillas'
 
 describe('plantillas de creación', () => {
-  it('el servicio lleva la etiqueta de su tarjeta y sin AutoUpdate', () => {
+  it('el servicio lleva la etiqueta de su tarjeta y sin AutoUpdate por defecto', () => {
     const plantilla = plantillaDeServicio('atareao')
     expect(plantilla).toContain('Label=podpot.stack=atareao')
     expect(plantilla).not.toContain('AutoUpdate=')
+  })
+
+  it('la política por defecto de Ajustes va tras la imagen', () => {
+    expect(plantillaDeServicio('atareao', 'registry')).toBe(
+      '[Container]\nImage=docker.io/library/nginx:latest\nAutoUpdate=registry\nLabel=podpot.stack=atareao\n',
+    )
+    expect(plantillaDeServicio(undefined, 'local')).toContain('AutoUpdate=local\n')
+    expect(plantillaDeServicio(undefined, 'none')).not.toContain('AutoUpdate=')
   })
 
   it('el recurso nace sin etiqueta', () => {

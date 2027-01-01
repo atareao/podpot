@@ -405,6 +405,7 @@ mod tests {
                 blocked: false,
                 image: None,
                 auto_update: None,
+                auto_update_policy: Default::default(),
                 log_driver: None,
                 file: CapaArchivo {
                     file_name: "web.container".to_owned(),

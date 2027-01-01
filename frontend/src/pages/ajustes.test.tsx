@@ -94,8 +94,11 @@ describe('página de Ajustes', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(
-        'Se guarda ya, pero todavía no se aplica a ningún servicio: empieza a mandar al crear servicios cuando llegue esa pieza de la fase 5.',
+        'Manda en la plantilla de cada servicio nuevo, enseñada en el editor antes de guardar. A los existentes solo se aplica con el botón, con la lista exacta y confirmación; nada se reinicia ni se descarga.',
       ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Aplicar a existentes' }),
     ).toBeInTheDocument()
 
     const hora = screen.getByLabelText('Hora de comprobación')

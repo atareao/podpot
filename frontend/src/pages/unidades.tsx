@@ -25,6 +25,7 @@ import { VERBOS } from '../acciones'
 import type { AccionDeUnidad, QuadletUnit } from '../types/api'
 import type {
   ResultadoDeAccionDelModelo,
+  ResultadoDePolitica,
   TarjetaDelModelo,
   TrabajoDeAccion,
 } from '../types/modelo'
@@ -386,6 +387,31 @@ export default function Unidades() {
     void queryClient.invalidateQueries({ queryKey: claves.modelo })
   }
 
+  /**
+   * Cambio de política ejecutado: aviso por elemento y
+   * modelo refrescado. Nada se reinició: la marca
+   * pendiente vive hasta recrear cada contenedor.
+   */
+  const alTerminarPolitica = (resultado: ResultadoDePolitica, nombre: string) => {
+    const cambiados = resultado.files.filter((a) => a.status === 'changed').length
+    const fallidos = resultado.files.filter((a) => a.status === 'failed')
+    invalidarAcciones()
+    void queryClient.invalidateQueries({ queryKey: claves.modelo })
+    if (fallidos.length > 0) {
+      avisar(
+        'error',
+        `Política de ${nombre}: ${cambiados} archivo(s) cambiado(s) y ${fallidos.length} fallido(s): ${fallidos.map((a) => a.file_name).join(', ')}.`,
+      )
+    } else if (resultado.unchanged) {
+      avisar('success', `Política de ${nombre}: sin cambios.`)
+    } else {
+      avisar(
+        'success',
+        `Política de ${nombre} aplicada en ${cambiados} archivo(s), recargada y sin reiniciar nada: pendiente hasta recrear cada contenedor.`,
+      )
+    }
+  }
+
   /** Cancela un trabajo en cola; lo empezado no se ofrece. */
   const alCancelarTrabajo = async (id: string) => {
     try {
@@ -460,6 +486,7 @@ export default function Unidades() {
         onDownTerminado={(trabajo, nombre) => void alTerminarDown(trabajo, nombre)}
         onBuildTerminado={(trabajo, nombre) => void alTerminarBuild(trabajo, nombre)}
         onUpdateTerminado={(trabajo, nombre) => void alTerminarUpdate(trabajo, nombre)}
+        onPoliticaTerminada={alTerminarPolitica}
         onInspeccionar={setEnInspeccion}
       />
 
