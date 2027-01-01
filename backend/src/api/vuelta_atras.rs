@@ -26,7 +26,10 @@
 //! El bloqueo no gobierna el temporizador nativo: si la
 //! política efectiva sigue activa, el plan lo avisa con la
 //! salida de quitar la política o parar el temporizador. No
-//! hay vuelta atrás automática aquí; eso es otro PR.
+//! La automática de la vigilancia reutiliza esta misma
+//! resolución y este mismo trabajo con actor `podpot` y sin
+//! reautenticación —no hay persona—: no hay un segundo
+//! mecanismo que pueda divergir del manual.
 
 use std::collections::BTreeSet;
 
@@ -43,8 +46,9 @@ use crate::api::update::fuente_de_servicio;
 use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::comprobacion::{
-    ImagenAnteriorGuardada, ahora_ms, anotaciones, bloqueo_vigente, descartar_vuelta_atras,
-    imagen_en_disco, marcar_revertidas, proteccion_hasta_ms, proteccion_vigente,
+    ImagenAnteriorGuardada, ahora_ms, anotaciones, bloqueo_vigente, cerrar_observaciones,
+    descartar_vuelta_atras, imagen_en_disco, marcar_revertidas, observacion_vigente,
+    proteccion_hasta_ms, proteccion_vigente,
 };
 use crate::error::AppError;
 use crate::modelo::{InstantaneaModelo, Servicio, normalizar_imagen};
@@ -766,6 +770,7 @@ fn ejecutar(
                     servicios,
                     destinos,
                     plazo,
+                    None,
                 )
                 .await;
             })
@@ -792,6 +797,7 @@ async fn ejecutar_trabajo(
     servicios: Vec<ServicioInterno>,
     destinos: Vec<(String, Vec<crate::registros::UnidadDeTarjeta>)>,
     plazo: u32,
+    actor: Option<String>,
 ) {
     let ids: Vec<String> = servicios.iter().map(|s| s.id.clone()).collect();
     // Reetiquetar primero: anterior en la vuelta, candidata
@@ -842,7 +848,8 @@ async fn ejecutar_trabajo(
                         elemento.message.as_deref().unwrap_or_default()
                     ),
                 );
-                registrar_accion(
+                registrar_trabajo(
+                    actor.as_deref(),
                     identidad.as_ref(),
                     modo.accion(),
                     &format!("{objetivo}/{}", servicio.id),
@@ -961,7 +968,8 @@ async fn ejecutar_trabajo(
                 elemento.message.as_deref().unwrap_or_default()
             ),
         );
-        registrar_accion(
+        registrar_trabajo(
+            actor.as_deref(),
             identidad.as_ref(),
             modo.accion(),
             &format!("{objetivo}/{}", elemento.id),
@@ -984,6 +992,171 @@ async fn ejecutar_trabajo(
         },
     );
     avisar_modelo(&estado);
+}
+
+/// Registro del trabajo: actor expreso —`podpot` en la
+/// automática— o la identidad de la sesión en la manual.
+fn registrar_trabajo(
+    actor: Option<&str>,
+    identidad: Option<&SessionIdentity>,
+    accion: &str,
+    objetivo: &str,
+    resultado: &str,
+) {
+    match actor {
+        Some(actor) => {
+            crate::acciones::registrar(actor, accion, objetivo, resultado);
+        }
+        None => registrar_accion(identidad, accion, objetivo, resultado),
+    }
+}
+
+/// Vuelta atrás automática de un servicio observado.
+///
+/// Re-resuelve el plan entero al ejecutar: si la manual, el
+/// descarte o un compartido que no entra llegaron antes, no
+/// reetiqueta nada y lo dice. Sin reautenticación —no hay
+/// persona— y con actor `podpot` en trabajo y registro.
+/// Devuelve los servicios revertidos si el trabajo no falló
+/// entero.
+pub(crate) async fn ejecutar_automatica(
+    state: &AppState,
+    archivo: &str,
+    senal: &str,
+) -> Result<Vec<String>, String> {
+    let anotacion = anotaciones(&state.estado_actualizaciones)
+        .get(archivo)
+        .cloned()
+        .ok_or_else(|| {
+            "no hay imagen anterior guardada: la vuelta automática no se inventa".to_owned()
+        })?;
+    if !observacion_vigente(&anotacion, ahora_ms()) {
+        return Err(
+            "la observación ya no está vigente: la manual, el descarte o el cierre llegaron antes"
+                .to_owned(),
+        );
+    }
+    let resolucion = resolver_desde_estado(state, archivo, Modo::Vuelta)
+        .await
+        .map_err(|error| error.to_string())?;
+    if !resolucion.plan.executable {
+        let motivos: Vec<&str> = resolucion
+            .plan
+            .blockers
+            .iter()
+            .map(|bloqueo| bloqueo.message.as_str())
+            .collect();
+        crate::acciones::registrar("podpot", "rollback-auto", archivo, "blocked");
+        return Err(format!(
+            "la vuelta automática bloqueó sin reetiquetar nada: {}",
+            motivos.join("; ")
+        ));
+    }
+    let tarjetas: Vec<String> = {
+        let mut vistas = BTreeSet::new();
+        resolucion
+            .servicios
+            .iter()
+            .filter(|servicio| vistas.insert(servicio.card_id.clone()))
+            .map(|servicio| servicio.card_id.clone())
+            .collect()
+    };
+    let claves: Vec<String> = tarjetas
+        .iter()
+        .map(|tarjeta| format!("card:{tarjeta}"))
+        .collect();
+    let elementos: Vec<ElementoTrabajo> = resolucion
+        .servicios
+        .iter()
+        .map(|servicio| ElementoTrabajo::pendiente(servicio.id.clone(), servicio.unit.clone()))
+        .collect();
+    let ids: Vec<String> = resolucion.servicios.iter().map(|s| s.id.clone()).collect();
+    let plazo = state.ajustes.actuales().rollback_retention_days;
+    let referencia = resolucion.referencia.clone().unwrap_or_default();
+    let imagen = resolucion.imagen_a_reetiquetar.clone();
+    let servicios = resolucion.servicios.clone();
+    let destinos = resolucion.destinos.clone();
+    let estado = state.clone();
+    let objetivo = archivo.to_owned();
+    crate::acciones::registrar("podpot", "rollback-auto", archivo, "accepted");
+    let mut cambios = state.trabajos.observar();
+    let trabajo = state.trabajos.crear(
+        NuevoTrabajo {
+            kind: "rollback-auto".to_owned(),
+            actor: "podpot".to_owned(),
+            target_type: "entity".to_owned(),
+            target_id: archivo.to_owned(),
+            card_ids: tarjetas,
+            claves,
+            elementos,
+        },
+        move |control| {
+            Box::pin(async move {
+                ejecutar_trabajo(
+                    estado,
+                    control,
+                    Modo::Vuelta,
+                    objetivo,
+                    None,
+                    referencia,
+                    imagen,
+                    servicios,
+                    destinos,
+                    plazo,
+                    Some("podpot".to_owned()),
+                )
+                .await;
+            })
+        },
+    );
+    // Esperar el desenlace por el canal de cambios, con
+    // plazo amplio: en cola tras otro trabajo de la tarjeta
+    // puede tardar, y la vigilancia no tiene prisa que
+    // justifique declarar fallida una vuelta en curso.
+    let desenlace = tokio::time::timeout(std::time::Duration::from_secs(900), async {
+        loop {
+            if let Some(actual) = state.trabajos.obtener(&trabajo.id)
+                && actual.finished_at_ms.is_some()
+            {
+                return actual.outcome;
+            }
+            match cambios.recv().await {
+                Ok(cambio) if cambio.id == trabajo.id => {
+                    if cambio.finished_at_ms.is_some() {
+                        return cambio.outcome;
+                    }
+                }
+                Ok(_) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    })
+    .await;
+    match desenlace {
+        Ok(Some(outcome)) if outcome == "ok" || outcome == "partial" => {
+            cerrar_observaciones(
+                &state.estado_actualizaciones,
+                &ids,
+                ahora_ms(),
+                "reverted_auto",
+                Some(senal),
+                &format!(
+                    "revertida automática por {senal}: la imagen anterior volvió y la candidata queda bloqueada durante el plazo"
+                ),
+                false,
+            );
+            Ok(ids)
+        }
+        Ok(outcome) => Err(format!(
+            "el trabajo de vuelta automática terminó en {}: mira el trabajo y el registro",
+            outcome.as_deref().unwrap_or("desconocido")
+        )),
+        Err(_) => Err(
+            "el trabajo de vuelta automática no terminó en el plazo de espera: mira el trabajo y el registro"
+                .to_owned(),
+        ),
+    }
 }
 
 async fn resolver_desde_estado(
@@ -1142,6 +1315,14 @@ mod tests {
             rollback_blocked_until_ms: None,
             protection_until_ms: None,
             notified_digest: None,
+            observation_status: None,
+            observation_started_at_ms: None,
+            observation_until_ms: None,
+            observation_signal: None,
+            observation_message: None,
+            observation_origin: None,
+            observation_container_id: None,
+            observation_restart_count: None,
         }
     }
 

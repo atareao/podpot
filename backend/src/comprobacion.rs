@@ -30,7 +30,8 @@ use tokio::sync::{Mutex, Semaphore};
 
 use crate::ajustes::{AjustesError, EstadoActualizaciones};
 use crate::modelo::{
-    EstadoVueltaAtras, InstantaneaModelo, Referencia, Servicio, identificador_resuelto,
+    EstadoObservacion, EstadoVueltaAtras, InstantaneaModelo, Referencia, Servicio,
+    identificador_resuelto,
 };
 use crate::podman::Inventario;
 
@@ -192,6 +193,31 @@ pub struct ImagenAnteriorGuardada {
     /// Último digest avisado por webhook.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notified_digest: Option<String>,
+    /// Observación automática: `watching`, `cancelled`,
+    /// `expired`, `reverted_auto` o `reverted`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_status: Option<String>,
+    /// Inicio de la ventana de observación.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_started_at_ms: Option<i64>,
+    /// Fin de la ventana de observación.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_until_ms: Option<i64>,
+    /// Señal que disparó o cerró la observación.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_signal: Option<String>,
+    /// Mensaje en llano de la observación.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_message: Option<String>,
+    /// Origen observado: `podpot` o `native_timer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_origin: Option<String>,
+    /// Contenedor observado al armar, si se conocía.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_container_id: Option<String>,
+    /// Contador de reinicios base al armar.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_restart_count: Option<i64>,
 }
 
 /// El estado de la comprobación periódica para la página.
@@ -1217,6 +1243,16 @@ pub fn anotar_actualizacion(
                 if fusionada.notified_digest.is_none() {
                     fusionada.notified_digest = previa.notified_digest;
                 }
+                if nueva.origin == "entity" {
+                    fusionada.observation_status = previa.observation_status.clone();
+                    fusionada.observation_started_at_ms = previa.observation_started_at_ms;
+                    fusionada.observation_until_ms = previa.observation_until_ms;
+                    fusionada.observation_signal = previa.observation_signal.clone();
+                    fusionada.observation_message = previa.observation_message.clone();
+                    fusionada.observation_origin = previa.observation_origin.clone();
+                    fusionada.observation_container_id = previa.observation_container_id.clone();
+                    fusionada.observation_restart_count = previa.observation_restart_count;
+                }
                 if nueva.origin == "entity" && previa.reverted {
                     fusionada.reverted = true;
                     fusionada.reverted_at_ms = previa.reverted_at_ms;
@@ -1286,6 +1322,11 @@ pub fn marcar_revertidas(
                 anotacion.rollback_blocked_until_ms =
                     Some(ahora.saturating_add(i64::from(plazo_dias).saturating_mul(DIA_MS)));
                 anotacion.protection_until_ms = None;
+                if anotacion.observation_status.as_deref() == Some("watching") {
+                    anotacion.observation_status = Some("reverted".to_owned());
+                    anotacion.observation_message =
+                        Some("observación cerrada por la vuelta atrás".to_owned());
+                }
                 if let Ok(valor) = toml::Value::try_from(&anotacion) {
                     actualizaciones.insert(servicio.clone(), valor);
                 }
@@ -1321,6 +1362,14 @@ pub fn descartar_vuelta_atras(
                 anotacion.reverted_at_ms = None;
                 anotacion.rollback_blocked_until_ms = None;
                 anotacion.protection_until_ms = None;
+                anotacion.observation_status = None;
+                anotacion.observation_started_at_ms = None;
+                anotacion.observation_until_ms = None;
+                anotacion.observation_signal = None;
+                anotacion.observation_message = None;
+                anotacion.observation_origin = None;
+                anotacion.observation_container_id = None;
+                anotacion.observation_restart_count = None;
                 if let Ok(valor) = toml::Value::try_from(&anotacion) {
                     actualizaciones.insert(servicio.clone(), valor);
                 }
@@ -1361,6 +1410,14 @@ pub fn marcar_digest_avisado(estado: &EstadoActualizaciones, servicio: &str, dig
                 rollback_blocked_until_ms: None,
                 protection_until_ms: None,
                 notified_digest: None,
+                observation_status: None,
+                observation_started_at_ms: None,
+                observation_until_ms: None,
+                observation_signal: None,
+                observation_message: None,
+                observation_origin: None,
+                observation_container_id: None,
+                observation_restart_count: None,
             });
         anotacion.notified_digest = Some(digest);
         if let Ok(valor) = toml::Value::try_from(&anotacion) {
@@ -1368,6 +1425,219 @@ pub fn marcar_digest_avisado(estado: &EstadoActualizaciones, servicio: &str, dig
         }
         tabla.insert("updates".to_owned(), toml::Value::Table(actualizaciones));
     });
+}
+
+/// Una observación a armar sobre una anotación vigente.
+#[derive(Debug, Clone)]
+pub struct ObservacionNueva {
+    /// Archivo del servicio.
+    pub service_id: String,
+    /// Inicio de la ventana.
+    pub started_at_ms: i64,
+    /// Fin de la ventana.
+    pub until_ms: i64,
+    /// Origen: `podpot` o `native_timer`.
+    pub origin: String,
+    /// Contenedor observado, si se conoce.
+    pub container_id: Option<String>,
+    /// Contador de reinicios base, si se leyó.
+    pub restart_count: Option<i64>,
+    /// Candidata observada, si cambió por el nativo.
+    pub candidate_image_id: Option<String>,
+    /// Anterior rotada al armar por el nativo: la que
+    /// corría antes del cambio observado.
+    pub previous_image_id: Option<String>,
+    /// Digest de la anterior rotada, si se conoce.
+    pub previous_image_digest: Option<String>,
+}
+
+/// Arma observaciones solo sobre anotaciones con anterior
+/// conocida y sin revertir. Devuelve las armadas.
+pub fn armar_observaciones(
+    estado: &EstadoActualizaciones,
+    nuevas: &[ObservacionNueva],
+) -> Vec<String> {
+    let nuevas: Vec<ObservacionNueva> = nuevas.to_vec();
+    estado
+        .mutar(|tabla| {
+            let mut actualizaciones = tabla
+                .get("updates")
+                .and_then(|valor| valor.as_table().cloned())
+                .unwrap_or_default();
+            let mut armadas = Vec::new();
+            for nueva in &nuevas {
+                if let Some(mut anotacion) = actualizaciones
+                    .get(&nueva.service_id)
+                    .and_then(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
+                    && !anotacion.reverted
+                    && (anotacion.previous_image_id.is_some()
+                        || anotacion.previous_image_digest.is_some())
+                {
+                    anotacion.observation_status = Some("watching".to_owned());
+                    anotacion.observation_started_at_ms = Some(nueva.started_at_ms);
+                    anotacion.observation_until_ms = Some(nueva.until_ms);
+                    anotacion.observation_signal = None;
+                    anotacion.observation_message = Some(
+                        "en observación tras actualizar: si la imagen nueva rompe el servicio dentro de la ventana, podpot volverá atrás solo"
+                            .to_owned(),
+                    );
+                    anotacion.observation_origin = Some(nueva.origin.clone());
+                    anotacion.observation_container_id = nueva.container_id.clone();
+                    anotacion.observation_restart_count = nueva.restart_count;
+                    if nueva.candidate_image_id.is_some() {
+                        anotacion.candidate_image_id = nueva.candidate_image_id.clone();
+                    }
+                    if nueva.previous_image_id.is_some() {
+                        anotacion.previous_image_id = nueva.previous_image_id.clone();
+                        anotacion.previous_image_digest = nueva.previous_image_digest.clone();
+                        anotacion.previous_repo_digests = nueva
+                            .previous_image_digest
+                            .clone()
+                            .into_iter()
+                            .collect();
+                        anotacion.updated_at_ms = nueva.started_at_ms;
+                        anotacion.candidate_digest = None;
+                        anotacion.notified_digest = None;
+                    }
+                    if let Ok(valor) = toml::Value::try_from(&anotacion) {
+                        actualizaciones.insert(nueva.service_id.clone(), valor);
+                        armadas.push(nueva.service_id.clone());
+                    }
+                }
+            }
+            tabla.insert("updates".to_owned(), toml::Value::Table(actualizaciones));
+            armadas
+        })
+        .unwrap_or_default()
+}
+
+/// Fija contenedor y contador base si el armado no los
+/// pudo leer: la primera lectura acotada los deja puestos
+/// sin reescribir la ventana.
+pub fn fijar_base_observacion(
+    estado: &EstadoActualizaciones,
+    servicio: &str,
+    container_id: Option<String>,
+    restart_count: Option<i64>,
+) {
+    let vigente = anotaciones(estado).get(servicio).is_some_and(|a| {
+        a.observation_status.as_deref() == Some("watching") && a.observation_restart_count.is_none()
+    });
+    if !vigente {
+        return;
+    }
+    let servicio = servicio.to_owned();
+    let _ = estado.mutar(|tabla| {
+        let mut actualizaciones = tabla
+            .get("updates")
+            .and_then(|valor| valor.as_table().cloned())
+            .unwrap_or_default();
+        if let Some(mut anotacion) = actualizaciones
+            .get(&servicio)
+            .and_then(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
+        {
+            anotacion.observation_container_id = container_id;
+            anotacion.observation_restart_count = restart_count;
+            if let Ok(valor) = toml::Value::try_from(&anotacion) {
+                actualizaciones.insert(servicio, valor);
+            }
+        }
+        tabla.insert("updates".to_owned(), toml::Value::Table(actualizaciones));
+    });
+}
+
+/// Cancela observaciones vigentes a mano. Devuelve las
+/// canceladas de verdad.
+pub fn cancelar_observaciones(
+    estado: &EstadoActualizaciones,
+    servicios: &[String],
+    ahora: i64,
+) -> Vec<String> {
+    cerrar_observaciones(
+        estado,
+        servicios,
+        ahora,
+        "cancelled",
+        Some("manual"),
+        "observación cancelada a mano: parar o reiniciar durante la ventana deja la vuelta atrás en manos de la persona",
+        true,
+    )
+}
+
+/// Cierra observaciones con estado, señal y mensaje.
+/// Con `solo_vigentes`, solo toca las que siguen en ventana.
+pub fn cerrar_observaciones(
+    estado: &EstadoActualizaciones,
+    servicios: &[String],
+    ahora: i64,
+    status: &str,
+    signal: Option<&str>,
+    message: &str,
+    solo_vigentes: bool,
+) -> Vec<String> {
+    let servicios: Vec<String> = servicios.to_vec();
+    let status = status.to_owned();
+    let signal = signal.map(str::to_owned);
+    let message = message.to_owned();
+    estado
+        .mutar(|tabla| {
+            let mut actualizaciones = tabla
+                .get("updates")
+                .and_then(|valor| valor.as_table().cloned())
+                .unwrap_or_default();
+            let mut cerradas = Vec::new();
+            for servicio in &servicios {
+                if let Some(mut anotacion) = actualizaciones
+                    .get(servicio)
+                    .and_then(|valor| valor.clone().try_into::<ImagenAnteriorGuardada>().ok())
+                    && (anotacion.observation_status.as_deref() == Some("watching")
+                        || (!solo_vigentes
+                            && anotacion.observation_status.as_deref() == Some("reverted")))
+                    && (!solo_vigentes
+                        || anotacion
+                            .observation_until_ms
+                            .is_some_and(|hasta| hasta > ahora))
+                {
+                    anotacion.observation_status = Some(status.clone());
+                    anotacion.observation_signal = signal.clone();
+                    anotacion.observation_message = Some(message.clone());
+                    if let Ok(valor) = toml::Value::try_from(&anotacion) {
+                        actualizaciones.insert(servicio.clone(), valor);
+                        cerradas.push(servicio.clone());
+                    }
+                }
+            }
+            tabla.insert("updates".to_owned(), toml::Value::Table(actualizaciones));
+            cerradas
+        })
+        .unwrap_or_default()
+}
+
+/// Si una anotación está en observación vigente.
+pub fn observacion_vigente(anotacion: &ImagenAnteriorGuardada, ahora: i64) -> bool {
+    anotacion.observation_status.as_deref() == Some("watching")
+        && anotacion
+            .observation_until_ms
+            .is_some_and(|hasta| hasta > ahora)
+}
+
+/// Observaciones vigentes anotadas, ordenadas.
+pub fn observaciones_vigentes(
+    estado: &EstadoActualizaciones,
+    ahora: i64,
+) -> Vec<ImagenAnteriorGuardada> {
+    anotaciones(estado)
+        .into_values()
+        .filter(|anotacion| observacion_vigente(anotacion, ahora))
+        .collect()
+}
+
+/// Próximo fin de ventana entre las vigentes, si lo hay.
+pub fn proximo_fin_observacion(estado: &EstadoActualizaciones, ahora: i64) -> Option<i64> {
+    observaciones_vigentes(estado, ahora)
+        .iter()
+        .filter_map(|anotacion| anotacion.observation_until_ms)
+        .min()
 }
 
 /// Aplica las marcas vigentes a la instantánea: disponible,
@@ -1413,9 +1683,24 @@ pub fn aplicar_marcas(
             }
         } else if let Some(anotacion) = anotacion {
             estado_vuelta_atras(anotacion, servicio, inventario, plazo_dias, ahora)
+        } else if matches!(
+            servicio.auto_update_policy.effective.as_deref(),
+            Some("registry") | Some("local")
+        ) {
+            EstadoVueltaAtras {
+                status: "none".to_owned(),
+                message: Some(
+                    "no hay imagen anterior guardada: si el temporizador nativo actualiza este servicio, podpot no podrá volver atrás solo"
+                        .to_owned(),
+                ),
+                ..EstadoVueltaAtras::default()
+            }
         } else {
             EstadoVueltaAtras::default()
         };
+        servicio.observation = anotacion
+            .map(|anotacion| estado_observacion(anotacion, ahora))
+            .unwrap_or_default();
     }
     for tarjeta in &mut foto.cards {
         tarjeta.update_available_services = foto
@@ -1430,6 +1715,42 @@ pub fn aplicar_marcas(
             .filter(|s| s.card_id == tarjeta.id && s.update_reverted)
             .map(|s| s.id.clone())
             .collect();
+        tarjeta.observed_services = foto
+            .services
+            .iter()
+            .filter(|s| s.card_id == tarjeta.id && s.observation.status == "watching")
+            .map(|s| s.id.clone())
+            .collect();
+    }
+}
+
+/// El estado de observación de una anotación.
+fn estado_observacion(anotacion: &ImagenAnteriorGuardada, ahora: i64) -> EstadoObservacion {
+    let Some(status) = anotacion.observation_status.clone() else {
+        return EstadoObservacion::default();
+    };
+    let (status, message) = if status == "watching"
+        && !anotacion
+            .observation_until_ms
+            .is_some_and(|hasta| hasta > ahora)
+    {
+        (
+            "expired".to_owned(),
+            Some(
+                "la ventana de observación cerró sin señal de fallo: la vuelta atrás manual sigue disponible durante el plazo"
+                    .to_owned(),
+            ),
+        )
+    } else {
+        (status, anotacion.observation_message.clone())
+    };
+    EstadoObservacion {
+        status,
+        message,
+        started_at_ms: anotacion.observation_started_at_ms,
+        until_ms: anotacion.observation_until_ms,
+        signal: anotacion.observation_signal.clone(),
+        origin: anotacion.observation_origin.clone(),
     }
 }
 
@@ -2549,6 +2870,14 @@ mod tests {
             rollback_blocked_until_ms: None,
             protection_until_ms: None,
             notified_digest: None,
+            observation_status: None,
+            observation_started_at_ms: None,
+            observation_until_ms: None,
+            observation_signal: None,
+            observation_message: None,
+            observation_origin: None,
+            observation_container_id: None,
+            observation_restart_count: None,
         };
         // Sin revertir manda el plazo vigente desde la anotación.
         assert_eq!(

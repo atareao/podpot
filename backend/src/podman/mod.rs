@@ -258,6 +258,37 @@ pub trait ReetiquetadorPodman: Send + Sync + fmt::Debug {
     async fn reetiquetar(&self, imagen_id: &str, referencia: &str) -> Result<(), PodmanError>;
 }
 
+/// Inspección acotada de un contenedor observado: solo
+/// lo que la vuelta automática necesita juzgar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InspeccionContenedor {
+    /// Identificador del contenedor.
+    pub container_id: String,
+    /// Identificador de la imagen en uso, si se lee.
+    pub image_id: Option<String>,
+    /// Estado del contenedor, si se lee.
+    pub estado: Option<String>,
+    /// Contador de reinicios, si la API lo da.
+    pub restart_count: Option<i64>,
+    /// Salud: `healthy`, `unhealthy`, `starting` o ausente.
+    pub health_status: Option<String>,
+    /// Periodo de arranque del healthcheck, en ms.
+    pub health_start_period_ms: Option<i64>,
+    /// Arranque del contenedor, en ms desde la época.
+    pub started_at_ms: Option<i64>,
+}
+
+/// El puerto de inspección acotada, separado del inventario.
+///
+/// Solo sabe inspeccionar el contenedor que la vigilancia
+/// resolvió desde el modelo: ni listar, ni mutar, ni entrar.
+/// Fuera de ventana nadie lo llama.
+#[async_trait]
+pub trait InspectorPodman: Send + Sync + fmt::Debug {
+    /// La inspección del contenedor, o por qué no se leyó.
+    async fn inspeccionar(&self, contenedor: &str) -> Result<InspeccionContenedor, PodmanError>;
+}
+
 /// Una muestra cruda de consumo de un contenedor.
 ///
 /// Contadores y no porcentaje: el porcentaje es delta entre

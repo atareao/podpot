@@ -63,6 +63,42 @@ pub(crate) fn registrar_accion(
     );
 }
 
+/// Cancela a mano las observaciones vigentes de unos
+/// servicios: parar o reiniciar durante la ventana deja la
+/// vuelta atrás en manos de la persona, dicho en el registro.
+pub(crate) fn cancelar_observacion_manual(
+    state: &crate::state::AppState,
+    identidad: Option<&SessionIdentity>,
+    servicios: &[String],
+) {
+    let ahora = crate::comprobacion::ahora_ms();
+    let hay_vigentes = crate::comprobacion::anotaciones(&state.estado_actualizaciones)
+        .values()
+        .any(|a| {
+            servicios.contains(&a.service_id) && crate::comprobacion::observacion_vigente(a, ahora)
+        });
+    if !hay_vigentes {
+        return;
+    }
+    let canceladas = crate::comprobacion::cancelar_observaciones(
+        &state.estado_actualizaciones,
+        servicios,
+        ahora,
+    );
+    for servicio in &canceladas {
+        registrar_accion(
+            identidad,
+            "rollback-observation-cancel",
+            servicio,
+            "cancelled",
+        );
+    }
+    if !canceladas.is_empty() {
+        state.despertar_vigilancia.notify_one();
+        avisar_modelo(state);
+    }
+}
+
 /// Avisa al canal del modelo de que debe reconstruir la instantánea.
 ///
 /// Tras acciones y escrituras conocidas de podpot: el aviso no lleva

@@ -198,13 +198,20 @@ el Quadlet, reinicia solo lo que corría, marca la
 actualización revertida y bloquea la candidata en
 comprobación y actualización global hasta que caduque el
 plazo de Ajustes o se descarte, con la limpieza sin
-ofrecer la anterior protegida. Ver
+ofrecer la anterior protegida. La vuelta atrás automática
+también está: tras actualizar, el servicio queda en
+observación durante la ventana de Ajustes y, ante unidad
+fallida, bucle de reinicios o healthcheck *unhealthy*
+tras su periodo de arranque declarado, podpot vuelve
+atrás solo y avisa por el webhook, con vigilancia acotada
+que duerme fuera de ventana. Ver
 [`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md),
-[`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md)
-y [`docs/vuelta-atras-manual.md`](docs/vuelta-atras-manual.md).
+[`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md),
+[`docs/vuelta-atras-manual.md`](docs/vuelta-atras-manual.md)
+y [`docs/vuelta-atras-automatica.md`](docs/vuelta-atras-automatica.md).
 
 Lo que podpot **todavía no es**, cada cosa con su fase:
-la vuelta atrás automática (resto de la fase 5),
+el cierre de la fase 5,
 y el despliegue especificado completo con el HOME
 entero montado e interfaz bilingüe (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor

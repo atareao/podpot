@@ -401,6 +401,42 @@ impl Default for EstadoVueltaAtras {
     }
 }
 
+/// Estado de observación automática de un servicio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EstadoObservacion {
+    /// `none`, `watching`, `cancelled`, `expired`,
+    /// `reverted_auto` o `reverted`.
+    pub status: String,
+    /// Mensaje en llano, si lo hay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Inicio de la ventana.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<i64>,
+    /// Fin de la ventana.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until_ms: Option<i64>,
+    /// Señal que disparó o cerró la observación.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    /// Origen: `podpot` o `native_timer`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+impl Default for EstadoObservacion {
+    fn default() -> Self {
+        Self {
+            status: "none".to_owned(),
+            message: None,
+            started_at_ms: None,
+            until_ms: None,
+            signal: None,
+            origin: None,
+        }
+    }
+}
+
 /// Un servicio: un `.container` con sus tres verdades.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Servicio {
@@ -433,6 +469,8 @@ pub struct Servicio {
     pub update_reverted: bool,
     /// Vuelta atrás disponible o motivo de no ofrecerla.
     pub rollback: EstadoVueltaAtras,
+    /// Observación automática tras actualizar.
+    pub observation: EstadoObservacion,
     /// `LogDriver=` declarado, en crudo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_driver: Option<String>,
@@ -524,6 +562,8 @@ pub struct Tarjeta {
     pub update_available_services: Vec<String>,
     /// Servicios revertidos con bloqueo vigente.
     pub reverted_services: Vec<String>,
+    /// Servicios en observación vigente.
+    pub observed_services: Vec<String>,
     /// Cambio guardado aún no aplicado en la tarjeta.
     pub pending_change: CambioPendiente,
     /// Discrepancias de sus servicios, agregadas.
@@ -2701,6 +2741,7 @@ fn construir_servicio(
         update_available: false,
         update_reverted: false,
         rollback: EstadoVueltaAtras::default(),
+        observation: EstadoObservacion::default(),
         log_driver: preparado.datos.log_driver.clone(),
         file: capa_archivo(&preparado),
         systemd,
@@ -3123,6 +3164,7 @@ fn construir_tarjetas(servicios: &[Servicio], recursos: &[Recurso]) -> Vec<Tarje
                 auto_update_policy: politica_tarjeta,
                 update_available_services: Vec::new(),
                 reverted_services: Vec::new(),
+                observed_services: Vec::new(),
                 pending_change: pendiente,
                 discrepancies: discrepancias,
             }

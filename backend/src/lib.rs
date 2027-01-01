@@ -49,6 +49,7 @@ pub mod state;
 pub mod systemd;
 pub mod temporizador;
 pub mod trabajos;
+pub mod vigilancia;
 pub mod webhook;
 
 #[cfg(test)]

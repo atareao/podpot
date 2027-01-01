@@ -157,6 +157,7 @@ export function servicioDelModelo(
       status: 'none',
       message: 'no hay imagen anterior anotada de una actualización por podpot',
     },
+    observation: { status: 'none' },
     pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
@@ -244,6 +245,7 @@ export function tarjetaDelModelo(
     },
     update_available_services: [],
     reverted_services: [],
+    observed_services: [],
     pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
@@ -319,6 +321,9 @@ export function modeloDelPanel(
           .map((servicio) => servicio.id),
         reverted_services: grupo
           .filter((servicio) => servicio.update_reverted)
+          .map((servicio) => servicio.id),
+        observed_services: grupo
+          .filter((servicio) => servicio.observation.status === 'watching')
           .map((servicio) => servicio.id),
         pending_change: pendienteDeTarjeta([
           ...grupo.map((servicio) => servicio.pending_change),

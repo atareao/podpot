@@ -129,6 +129,17 @@ export interface EstadoVueltaAtras {
   protection_until_ms?: number
 }
 
+/** Estado de observación automática de un servicio. */
+export interface EstadoObservacion {
+  /** `none`, `watching`, `cancelled`, `expired`, `reverted_auto`, `reverted` o `blocked`. */
+  status: string
+  message?: string
+  started_at_ms?: number
+  until_ms?: number
+  signal?: string
+  origin?: string
+}
+
 /** Un servicio: un `.container` con sus tres verdades. */
 export interface ServicioDelModelo {
   /** Identidad: el nombre de archivo. */
@@ -148,6 +159,8 @@ export interface ServicioDelModelo {
   update_reverted: boolean
   /** Vuelta atrás disponible o motivo de no ofrecerla. */
   rollback: EstadoVueltaAtras
+  /** Observación automática tras actualizar. */
+  observation: EstadoObservacion
   log_driver?: string
   file: CapaArchivo
   systemd: CapaSystemd
@@ -200,6 +213,8 @@ export interface TarjetaDelModelo {
   update_available_services: string[]
   /** Servicios revertidos con bloqueo vigente. */
   reverted_services: string[]
+  /** Servicios en observación vigente. */
+  observed_services: string[]
   pending_change: CambioPendiente
   discrepancies: Discrepancia[]
 }

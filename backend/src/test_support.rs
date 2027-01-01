@@ -21,7 +21,8 @@ use crate::config::Config;
 use crate::editor::generador::ValidadorQuadlet;
 use crate::editor::generador::fake::FakeGenerador;
 use crate::podman::fake::{
-    FakeBorrado, FakeDescarga, FakeInventario, FakeMedicion, FakeReetiquetado, FakeTerminal,
+    FakeBorrado, FakeDescarga, FakeInspector, FakeInventario, FakeMedicion, FakeReetiquetado,
+    FakeTerminal,
 };
 use crate::podman::{
     BorradorPodman, DescargadorPodman, FuenteInventario, MedidorPodman, ReetiquetadorPodman,
@@ -850,6 +851,7 @@ async fn montar_con_reetiquetado(
             borrado_podman,
             descarga_podman,
             reetiquetado_podman,
+            Arc::new(FakeInspector::new()),
             medidor_podman,
             terminal_podman,
             generador,

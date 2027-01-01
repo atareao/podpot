@@ -43,8 +43,8 @@ use crate::api::response::ApiResponse;
 use crate::api::{avisar_modelo, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::comprobacion::{
-    ImagenAnteriorGuardada, ahora_ms, anotaciones, anotar_actualizacion, completar_candidatas,
-    vista_anotada,
+    ImagenAnteriorGuardada, ObservacionNueva, ahora_ms, anotaciones, anotar_actualizacion,
+    armar_observaciones, completar_candidatas, vista_anotada,
 };
 use crate::error::AppError;
 use crate::modelo::{
@@ -1550,6 +1550,14 @@ fn ejecutar(
                         rollback_blocked_until_ms: None,
                         protection_until_ms: None,
                         notified_digest: None,
+                        observation_status: None,
+                        observation_started_at_ms: None,
+                        observation_until_ms: None,
+                        observation_signal: None,
+                        observation_message: None,
+                        observation_origin: None,
+                        observation_container_id: None,
+                        observation_restart_count: None,
                     }
                 })
                 .collect();
@@ -1773,6 +1781,7 @@ fn ejecutar(
             let mut sin_cambio = 0usize;
             let mut descargados_parados = 0usize;
             let mut fallidos = 0usize;
+            let mut observados = 0usize;
             for servicio in &servicios {
                 let pendiente = ElementoTrabajo::pendiente(&servicio.id, &servicio.unit);
                 let mut resultado = pendiente.clone();
@@ -1839,10 +1848,48 @@ fn ejecutar(
                                                         .as_str()
                                                         .to_owned(),
                                                 );
-                                                resultado.message = Some(
-                                                    "actualizado y reiniciado con la imagen nueva"
-                                                        .to_owned(),
+                                                let ventana =
+                                                    estado.ajustes.actuales().rollback_window_minutes;
+                                                let inspeccion = match &servicio.expected_name {
+                                                    Some(nombre) => estado
+                                                        .inspector_podman
+                                                        .inspeccionar(nombre)
+                                                        .await
+                                                        .ok(),
+                                                    None => None,
+                                                };
+                                                let ahora = ahora_ms();
+                                                let armadas = armar_observaciones(
+                                                    &estado.estado_actualizaciones,
+                                                    &[ObservacionNueva {
+                                                        service_id: servicio.id.clone(),
+                                                        started_at_ms: ahora,
+                                                        until_ms: ahora
+                                                            + i64::from(ventana) * 60_000,
+                                                        origin: "podpot".to_owned(),
+                                                        container_id: inspeccion
+                                                            .as_ref()
+                                                            .map(|i| i.container_id.clone()),
+                                                        restart_count: inspeccion
+                                                            .as_ref()
+                                                            .and_then(|i| i.restart_count),
+                                                        candidate_image_id: None,
+                                                        previous_image_id: None,
+                                                        previous_image_digest: None,
+                                                    }],
                                                 );
+                                                observados += armadas.len();
+                                                estado
+                                                    .despertar_vigilancia
+                                                    .notify_one();
+                                                resultado.message = Some(if armadas.is_empty() {
+                                                    "actualizado y reiniciado con la imagen nueva"
+                                                        .to_owned()
+                                                } else {
+                                                    format!(
+                                                        "actualizado y reiniciado con la imagen nueva; observación abierta durante {ventana} minuto(s): si rompe dentro de la ventana, podpot volverá atrás solo"
+                                                    )
+                                                });
                                                 reiniciados += 1;
                                             }
                                             Err(error) => {
@@ -1851,8 +1898,30 @@ fn ejecutar(
                                                 resultado.status = "error".to_owned();
                                                 resultado.code =
                                                     Some("restart_failed".to_owned());
+                                                let ventana =
+                                                    estado.ajustes.actuales().rollback_window_minutes;
+                                                let ahora = ahora_ms();
+                                                let armadas = armar_observaciones(
+                                                    &estado.estado_actualizaciones,
+                                                    &[ObservacionNueva {
+                                                        service_id: servicio.id.clone(),
+                                                        started_at_ms: ahora,
+                                                        until_ms: ahora
+                                                            + i64::from(ventana) * 60_000,
+                                                        origin: "podpot".to_owned(),
+                                                        container_id: None,
+                                                        restart_count: None,
+                                                        candidate_image_id: None,
+                                                        previous_image_id: None,
+                                                        previous_image_digest: None,
+                                                    }],
+                                                );
+                                                observados += armadas.len();
+                                                estado
+                                                    .despertar_vigilancia
+                                                    .notify_one();
                                                 resultado.message = Some(format!(
-                                                    "la imagen nueva está descargada pero {} no se pudo reiniciar: {message}",
+                                                    "la imagen nueva está descargada pero {} no se pudo reiniciar: {message}; observación abierta: si la unidad queda fallida dentro de la ventana, podpot volverá atrás solo",
                                                     servicio.id
                                                 ));
                                                 fallidos += 1;
@@ -1949,7 +2018,9 @@ fn ejecutar(
                 &format!(
                     "Update de {} hecho: {reiniciados} reiniciado(s) con imagen nueva, {sin_cambio} sin cambio, {descargados_parados} descargado(s) sin reiniciar por estar parado(s) y {fallidos} fallido(s){}",
                     plan.target_name,
-                    if reiniciados > 0 {
+                    if observados > 0 {
+                        "; observación abierta: el éxito no se cierra hasta que la ventana pase sin señal de fallo"
+                    } else if reiniciados > 0 {
                         "; la imagen anterior queda guardada y protegida en limpieza"
                     } else {
                         ""
@@ -2317,7 +2388,7 @@ mod tests {
         assert!(
             trabajo["data"]["output"]
                 .to_string()
-                .contains("anterior queda guardada y protegida en limpieza"),
+                .contains("observación abierta: el éxito no se cierra"),
             "{trabajo}"
         );
     }

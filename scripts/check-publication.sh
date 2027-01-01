@@ -233,7 +233,7 @@ fi
 if grep -qE 'fase 4 en curso' AGENTS.md; then
     fail "AGENTS.md vende la fase 4 como en curso o en local"
 fi
-if grep -qiE 'governed auto-update is in|settings page is in|automatic rollback is in' README.md; then
+if grep -qiE 'governed auto-update is in|settings page is in' README.md; then
     fail "README.md vende la fase 5 como hecha"
 fi
 if grep -qiE 'auto-update gobernado ya está|ajustes ya están|vuelta atrás automática ya está' README.es.md; then
@@ -311,7 +311,7 @@ else
     grep -q 'puerta de release' docs/politica-autoactualizacion.md \
         || fail "la guía de política no dice la puerta de release abierta"
 fi
-if grep -qiE 'shown, not governed|timer is not governed|automatic rollback is in|checking is in' README.md; then
+if grep -qiE 'shown, not governed|timer is not governed|checking is in' README.md; then
     fail "README.md vende la política como no gobernada o el resto como hecho"
 fi
 if grep -qiE 'se enseña, no se gobierna|aún no se gobierna|vuelta atrás automática ya está|comprobación ya está' README.es.md; then
@@ -371,15 +371,9 @@ else
     grep -q 'puerta de release' docs/actualizacion-global-periodica.md \
         || fail "la guía global no dice la puerta de release abierta"
 fi
-if grep -qiE 'automatic rollback is in' README.md; then
-    fail "README.md vende la vuelta atrás automática como hecha"
-fi
-if grep -qiE 'vuelta atrás automática ya está' README.es.md; then
-    fail "README.es.md vende la vuelta atrás automática como hecha"
-fi
 
 # Fase 5 PR 6: la vuelta atrás manual es el estado; la
-# automática y la vigilancia no se venden como hechas.
+# automática es el PR 7.
 if [ ! -f docs/vuelta-atras-manual.md ]; then
     fail "falta la guía de vuelta atrás docs/vuelta-atras-manual.md"
 else
@@ -395,8 +389,26 @@ else
         || fail "la guía de vuelta atrás no dice la puerta de release abierta"
 fi
 
+# Fase 5 PR 7: la vuelta atrás automática es el estado;
+# el cierre de la fase no se vende como hecho.
+if [ ! -f docs/vuelta-atras-automatica.md ]; then
+    fail "falta la guía de vuelta automática docs/vuelta-atras-automatica.md"
+else
+    grep -q 'docs/vuelta-atras-automatica\.md' README.md \
+        || fail "README.md no enlaza la guía de vuelta automática"
+    grep -q 'docs/vuelta-atras-automatica\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía de vuelta automática"
+    grep -q 'coste cero' docs/vuelta-atras-automatica.md \
+        || fail "la guía de vuelta automática no dice el coste cero fuera de ventana"
+    grep -q 'puerta de release' docs/vuelta-atras-automatica.md \
+        || fail "la guía de vuelta automática no dice la puerta de release abierta"
+fi
+if grep -qiE 'phase 5 is closed|fase 5 está cerrada' README.md README.es.md; then
+    fail "README vende la fase 5 como cerrada"
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME, política gobernada, temporizador gobernado, comprobación sin descargar, actualización global, periódica y vuelta atrás manual de la fase 5 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME, política gobernada, temporizador gobernado, comprobación sin descargar, actualización global, periódica, vuelta atrás manual y automática de la fase 5 como estado."

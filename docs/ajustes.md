@@ -8,7 +8,8 @@ con lista exacta —ver
 hora de comprobación y el aviso de disponible mandan
 desde el PR 5; el plazo de vuelta atrás manda desde el
 PR 6 —ver `docs/vuelta-atras-manual.md`— y la ventana
-automática mandará en el PR 7; el webhook manda desde
+automática manda desde el PR 7 —ver
+`docs/vuelta-atras-automatica.md`—; el webhook manda desde
 el PR 1.
 
 Las preferencias de funcionamiento viven en la página
@@ -56,7 +57,8 @@ del contenedor. HOME completo sigue siendo fase 6.
 - URL del webhook de fallida y recuperación, vacía para
   apagar. Manda al guardar, sin reiniciar.
 - Ventana de vuelta atrás automática, de 1 a 60
-  minutos —manda en el PR 7—, y plazo de protección de
+  minutos —manda al armar la observación, sin reescribir
+  ventanas abiertas—, y plazo de protección de
   la imagen anterior, de 1 a 90 días, que manda en la
   vuelta atrás manual desde el PR 6.
 

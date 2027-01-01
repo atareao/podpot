@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::borrado::{BloqueoDelPlan, Conservado, exige_parada, objeto_de, quien_usa};
 use crate::api::modelo::{construir, fallo_publicable, unidades_de_tarjeta};
 use crate::api::response::ApiResponse;
-use crate::api::{avisar_modelo, registrar_accion};
+use crate::api::{avisar_modelo, cancelar_observacion_manual, registrar_accion};
 use crate::auth::middleware::{SessionIdentity, exigir_autenticacion_reciente};
 use crate::error::AppError;
 use crate::modelo::{InstantaneaModelo, Recurso, Servicio};
@@ -637,6 +637,15 @@ pub async fn ejecutar_down(
     }
 
     let identidad = identidad.map(|Extension(i)| i);
+    cancelar_observacion_manual(
+        &state,
+        identidad.as_ref(),
+        &plan
+            .services
+            .iter()
+            .map(|servicio| servicio.service_id.clone())
+            .collect::<Vec<_>>(),
+    );
     let actor = identidad
         .as_ref()
         .map(|identidad| identidad.sub.clone())

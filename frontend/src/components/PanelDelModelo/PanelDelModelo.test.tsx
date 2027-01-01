@@ -366,6 +366,66 @@ describe('panel del modelo', () => {
     ).toBeEnabled()
   })
 
+  it('la observación vive en tarjeta y servicio y la ficha dice hasta cuándo', async () => {
+    const usuario = userEvent.setup()
+    const web = servicioDelModelo({
+      id: 'web.container',
+      card_id: 'label:atareao',
+      card_name: 'atareao',
+      observation: {
+        status: 'watching',
+        message:
+          'en observación tras actualizar: si la imagen nueva rompe el servicio dentro de la ventana, podpot volverá atrás solo',
+        until_ms: 1_700_000_600_000,
+        origin: 'podpot',
+      },
+    })
+    montar(modeloDelPanel({ services: [web] }))
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    const webFila = within(atareao).getByRole('listitem', {
+      name: 'Servicio web.container',
+    })
+    expect(within(webFila).getByText('En observación')).toBeInTheDocument()
+    expect(within(atareao).getAllByText('En observación')).toHaveLength(2)
+
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Ficha del servicio web.container' }),
+    )
+    const ficha = await screen.findByRole('dialog')
+    await within(ficha).findByText('Ficha de web.container')
+    expect(
+      within(ficha).getByText('Observación tras actualizar'),
+    ).toBeInTheDocument()
+    expect(within(ficha).getByText(/En ventana hasta las/)).toBeInTheDocument()
+  })
+
+  it('la ficha dice la revertida automática con su señal', async () => {
+    const usuario = userEvent.setup()
+    const web = servicioDelModelo({
+      id: 'web.container',
+      card_id: 'label:atareao',
+      card_name: 'atareao',
+      update_reverted: true,
+      observation: {
+        status: 'reverted_auto',
+        signal: 'restart_loop',
+        message:
+          'revertida automática por restart_loop: la imagen anterior volvió y la candidata queda bloqueada durante el plazo',
+      },
+    })
+    montar(modeloDelPanel({ services: [web] }))
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    await usuario.click(
+      within(atareao).getByRole('button', { name: 'Ficha del servicio web.container' }),
+    )
+    const ficha = await screen.findByRole('dialog')
+    await within(ficha).findByText('Ficha de web.container')
+    expect(
+      within(ficha).getByText(/Revertida automática por bucle de reinicios/),
+    ).toBeInTheDocument()
+  })
+
   it('el diálogo de vuelta atrás enseña el plan exacto y ejecuta la lista', async () => {
     const usuario = userEvent.setup()
     const web = servicioDelModelo({

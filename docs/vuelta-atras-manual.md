@@ -1,7 +1,8 @@
 # Vuelta atrás manual
 
-Estado: hecho en local en el PR 6 de la fase 5. La vuelta
-atrás automática y la vigilancia son el PR 7; el cierre el
+Estado: hecho en el PR 6 de la fase 5, fusionado en el
+#117, con la vuelta atrás automática del PR 7 en local
+—ver `docs/vuelta-atras-automatica.md`—; el cierre es el
 PR 8. La puerta de release sigue abierta sin excepción:
 nada de esto autoriza fusionar a `main` ni publicar
 release hasta probar el ejemplo en la máquina de Lorenzo
