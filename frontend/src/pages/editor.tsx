@@ -21,6 +21,8 @@ import { claves } from '../hooks/claves'
 import { borrarBorrador, guardarBorrador, leerBorrador } from '../lib/borradorDeEdicion'
 import { diferenciaPorLineas } from '../lib/diferencia'
 import { plantillaDeRecurso, plantillaDeServicio } from '../lib/plantillas'
+import { obtenerAjustes } from '../api/ajustes'
+import { etiquetaDePolitica } from '../lib/politica'
 import type { TipoDeRecurso } from '../lib/plantillas'
 import type {
   DetalleConflicto,
@@ -130,6 +132,7 @@ export default function Editor({ modo }: Props) {
   const [desenlace, setDesenlace] = useState<Desenlace | null>(null)
   const [pendienteReauth, setPendienteReauth] = useState(false)
   const [borradorNoCabe, setBorradorNoCabe] = useState(false)
+  const [avisoPolitica, setAvisoPolitica] = useState<string | null>(null)
   const abiertoPara = useRef<string | null>(null)
 
   const retorno = useMemo(() => {
@@ -185,8 +188,35 @@ export default function Editor({ modo }: Props) {
         const estado = await estadoDelGenerador()
         const borrador = leerBorrador(archivo, 'crear')
         setGenerador(estado)
-        setTexto(borrador ? borrador.texto : plantilla)
-        setTextoBase(plantilla)
+        // La plantilla de servicio lleva la política por
+        // defecto de Ajustes, dicha antes de guardar. Si
+        // Ajustes no responde se dice y la plantilla nace
+        // sin política: no se finge el defecto. Un
+        // borrador de creación manda sobre la plantilla.
+        let plantillaFinal = plantilla
+        const tipo = parametros.get('tipo')
+        const esServicio =
+          tipo !== 'volume' && tipo !== 'network' && tipo !== 'image' && tipo !== 'build'
+        if (esServicio) {
+          try {
+            const ajustes = await obtenerAjustes()
+            plantillaFinal = plantillaDeServicio(
+              parametros.get('tarjeta') ?? undefined,
+              ajustes.default_auto_update,
+            )
+            setAvisoPolitica(
+              ajustes.default_auto_update === 'none'
+                ? 'La política por defecto de Ajustes es sin autoactualización: la plantilla no escribe AutoUpdate=.'
+                : `La plantilla lleva AutoUpdate=${ajustes.default_auto_update}, la política por defecto de Ajustes (${etiquetaDePolitica(ajustes.default_auto_update)}). Edítala o quítala antes de guardar si no la quieres.`,
+            )
+          } catch {
+            setAvisoPolitica(
+              'Ajustes no respondió: la plantilla nace sin política de autoactualización, sin fingir el defecto.',
+            )
+          }
+        }
+        setTexto(borrador ? borrador.texto : plantillaFinal)
+        setTextoBase(plantillaFinal)
         setHuellaBase(null)
       }
     } catch (error) {
@@ -205,7 +235,7 @@ export default function Editor({ modo }: Props) {
     } finally {
       setCargando(false)
     }
-  }, [archivo, modo, plantilla, identidad])
+  }, [archivo, modo, plantilla, identidad, parametros])
 
   useEffect(() => {
     const clave = `${modo}:${archivo}`
@@ -398,9 +428,8 @@ export default function Editor({ modo }: Props) {
         {modo === 'crear' && (
           <Paragraph type="secondary" style={{ margin: 0 }}>
             Plantilla mínima precargada: edítala y guarda para crear el archivo. Nada se
-            arranca al crear y abandonar sin guardar no deja nada escrito. La plantilla no
-            escribe <Text code>AutoUpdate=</Text>: la política de actualización llega en la
-            fase 5.
+            arranca al crear y abandonar sin guardar no deja nada escrito.
+            {avisoPolitica !== null && <> {avisoPolitica}</>}
           </Paragraph>
         )}
 

@@ -145,9 +145,34 @@ export function servicioDelModelo(
     },
     references: [],
     dependencies: [],
+    auto_update_policy: {
+      declared: 'none',
+      effective: null,
+      pending: false,
+      warnings: [],
+    },
     pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
+  }
+}
+
+/**
+ * El resumen de política de una tarjeta se deriva de sus
+ * servicios como hace el backend: mezclada dicha
+ * mezclada, activos y pendientes por identidad.
+ */
+function politicaDeTarjeta(grupo: ServicioDelModelo[]) {
+  const declaradas = [...new Set(grupo.map((s) => s.auto_update_policy.declared))]
+  return {
+    status: declaradas.length > 1 ? 'mixed' : (declaradas[0] ?? 'none'),
+    active_services: grupo
+      .filter((s) => ['registry', 'local'].includes(s.auto_update_policy.declared))
+      .map((s) => s.id),
+    pending_services: grupo
+      .filter((s) => s.auto_update_policy.pending)
+      .map((s) => s.id),
+    warnings: [...new Set(grupo.flatMap((s) => s.auto_update_policy.warnings))],
   }
 }
 
@@ -205,6 +230,12 @@ export function tarjetaDelModelo(
     service_ids: [],
     resource_ids: [],
     shared_resource_ids: [],
+    auto_update_policy: {
+      status: 'none',
+      active_services: [],
+      pending_services: [],
+      warnings: [],
+    },
     pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
@@ -274,6 +305,7 @@ export function modeloDelPanel(
         shared_resource_ids: resources
           .filter((recurso) => recurso.shared && resourceIds.includes(recurso.id))
           .map((recurso) => recurso.id),
+        auto_update_policy: politicaDeTarjeta(grupo),
         pending_change: pendienteDeTarjeta([
           ...grupo.map((servicio) => servicio.pending_change),
           ...resources

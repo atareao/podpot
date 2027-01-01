@@ -19,6 +19,8 @@ import { mensajeDeError } from '../api/errores'
 import { ErrorDeApi, esErrorDeReautenticacion } from '../api/envelope'
 import { irAReautenticar } from '../api/sesion'
 import { claves } from '../hooks/claves'
+import { DialogoPolitica } from '../components/PanelDelModelo/DialogoPolitica'
+import type { ResultadoDePolitica } from '../types/modelo'
 import type { Ajustes as VistaAjustes, GuardarAjustes } from '../types/ajustes'
 
 const ORIGENES: Record<string, string> = {
@@ -66,15 +68,17 @@ function erroresPorClave(error: unknown): Record<string, string> {
  * Ajustes persistentes en HOME, aplicados sin reiniciar.
  * Arranque y cerradura no se tocan desde aquí: puerto,
  * hosts y OIDC siguen en el Quadlet. La política por
- * defecto y la comprobación se guardan ya, pero empiezan
- * a mandar cuando lleguen sus piezas de la fase 5; el
- * webhook manda desde este guardado.
+ * defecto manda ya al crear servicios y se puede aplicar
+ * a los existentes con plan exacto; la comprobación se
+ * guarda ya y empieza a mandar cuando llegue su pieza de
+ * la fase 5; el webhook manda desde este guardado.
  */
 export default function Ajustes() {
   const { notification } = App.useApp()
   const queryClient = useQueryClient()
   const [parametros] = useSearchParams()
   const [borradorGuardado, setBorradorGuardado] = useState<Borrador | null>(null)
+  const [aplicandoDefecto, setAplicandoDefecto] = useState(false)
 
   const consulta = useQuery({
     queryKey: claves.ajustes,
@@ -253,9 +257,30 @@ export default function Ajustes() {
                   }
                 />
                 <Typography.Text type="secondary">
-                  Se guarda ya, pero todavía no se aplica a ningún servicio: empieza a
-                  mandar al crear servicios cuando llegue esa pieza de la fase 5.
+                  Manda en la plantilla de cada servicio nuevo, enseñada en el editor
+                  antes de guardar. A los existentes solo se aplica con el botón, con
+                  la lista exacta y confirmación; nada se reinicia ni se descarga.
                 </Typography.Text>
+                <div style={{ marginTop: 8 }}>
+                  <Button
+                    disabled={
+                      vista === undefined ||
+                      borrador === null ||
+                      borrador.default_auto_update !== vista.default_auto_update
+                    }
+                    onClick={() => setAplicandoDefecto(true)}
+                  >
+                    Aplicar a existentes
+                  </Button>
+                  {vista !== undefined &&
+                    borrador !== null &&
+                    borrador.default_auto_update !== vista.default_auto_update && (
+                      <Typography.Text type="secondary" style={{ marginLeft: 8 }}>
+                        Guarda primero la política nueva: el botón aplica la guardada,
+                        no el borrador.
+                      </Typography.Text>
+                    )}
+                </div>
                 {errorDe('default_auto_update')}
               </div>
               <div>
@@ -432,6 +457,31 @@ export default function Ajustes() {
             </Button>
           </div>
         </Space>
+      )}
+      {aplicandoDefecto && (
+        <DialogoPolitica
+          destino="defecto"
+          id=""
+          nombre="los existentes"
+          alCerrar={() => setAplicandoDefecto(false)}
+          alTerminar={(resultado: ResultadoDePolitica) => {
+            setAplicandoDefecto(false)
+            void queryClient.invalidateQueries({ queryKey: claves.modelo })
+            void queryClient.invalidateQueries({ queryKey: claves.acciones })
+            const cambiados = resultado.files.filter(
+              (a) => a.status === 'changed',
+            ).length
+            notification.success({
+              message: resultado.unchanged
+                ? 'Política por defecto: sin cambios en los existentes.'
+                : `Política por defecto aplicada en ${cambiados} archivo(s), recargada y sin reiniciar nada: pendiente hasta recrear cada contenedor.`,
+            })
+          }}
+          alReautenticar={() => {
+            setAplicandoDefecto(false)
+            irAReautenticar('/ajustes?reautenticado=1')
+          }}
+        />
       )}
     </section>
   )

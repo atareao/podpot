@@ -50,6 +50,11 @@ vi.mock('../../api/editor', () => ({
   borrarTarjeta: vi.fn(),
 }))
 
+vi.mock('../../api/politica', () => ({
+  planPolitica: vi.fn(),
+  ejecutarPolitica: vi.fn(),
+}))
+
 vi.mock('../../api/modelo', () => ({
   planDownTarjeta: vi.fn(),
   ejecutarDownTarjeta: vi.fn(),
@@ -199,6 +204,7 @@ function montar(
             onDownTerminado={onDownTerminado}
             onBuildTerminado={onBuildTerminado}
             onUpdateTerminado={onUpdateTerminado}
+            onPoliticaTerminada={vi.fn()}
             onEtiquetaTerminada={conEtiqueta ? onEtiquetaTerminada : undefined}
             onReautenticar={vi.fn()}
             enCurso={null}
@@ -230,6 +236,36 @@ describe('panel del modelo', () => {
     const solo = screen.getByRole('listitem', { name: 'Tarjeta solo' })
     expect(within(solo).getByText(/Tarjeta propia/)).toBeInTheDocument()
     expect(within(solo).getByText('solo.container')).toBeInTheDocument()
+  })
+
+  it('la tarjeta mezclada se dice mezclada y la pendiente se marca', () => {
+    const web = servicioDelModelo({
+      id: 'web.container',
+      card_id: 'label:atareao',
+      card_name: 'atareao',
+      auto_update_policy: {
+        declared: 'registry',
+        effective: 'none',
+        pending: true,
+        warnings: ['el temporizador de autoactualización aún no se gobierna desde el panel'],
+      },
+    })
+    const db = servicioDelModelo({
+      id: 'db.container',
+      card_id: 'label:atareao',
+      card_name: 'atareao',
+    })
+    montar(modeloDelPanel({ services: [web, db] }))
+
+    const atareao = screen.getByRole('listitem', { name: 'Tarjeta atareao' })
+    expect(within(atareao).getByText('AutoUpdate: mezclada')).toBeInTheDocument()
+    expect(within(atareao).getByText('Política pendiente de aplicar')).toBeInTheDocument()
+    expect(
+      within(atareao).getByRole('button', { name: 'Política de la tarjeta atareao' }),
+    ).toBeInTheDocument()
+    expect(
+      within(atareao).getByRole('button', { name: 'Política de web.container' }),
+    ).toBeInTheDocument()
   })
 
   it('el botón de logs de la tarjeta abre su visor', async () => {

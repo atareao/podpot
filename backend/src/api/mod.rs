@@ -21,6 +21,7 @@ pub mod jobs;
 pub mod limpieza;
 pub mod logs;
 pub mod modelo;
+pub mod politica;
 pub mod quadlets;
 pub mod response;
 pub mod security;
@@ -158,6 +159,30 @@ pub fn router(state: AppState) -> Router {
 
     let mutaciones = Router::new()
         .route("/settings", axum::routing::put(ajustes::guardar_ajustes))
+        .route(
+            "/settings/default-auto-update/apply/plan",
+            post(politica::plan_aplicar_defecto),
+        )
+        .route(
+            "/settings/default-auto-update/apply",
+            post(politica::ejecutar_aplicar_defecto),
+        )
+        .route(
+            "/model/cards/{id}/auto-update/plan",
+            post(politica::plan_tarjeta),
+        )
+        .route(
+            "/model/cards/{id}/auto-update",
+            post(politica::ejecutar_tarjeta),
+        )
+        .route(
+            "/model/entities/{file}/auto-update/plan",
+            post(politica::plan_servicio),
+        )
+        .route(
+            "/model/entities/{file}/auto-update",
+            post(politica::ejecutar_servicio),
+        )
         .route("/jobs/{id}/cancel", post(jobs::cancelar))
         .route("/cleanup/plan", post(limpieza::plan_limpieza))
         .route("/cleanup", post(limpieza::ejecutar_limpieza))

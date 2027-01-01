@@ -162,6 +162,19 @@ const CODE_CARD_MOVE_BLOCKED: &str = "card_move_blocked";
 /// restauró —o se intentó— y el detalle trae las listas exactas.
 const CODE_PARTIAL_CARD_MOVE: &str = "partial_card_move";
 
+/// El código de un cambio de política bloqueado antes
+/// de tocar disco; el detalle trae el archivo y el
+/// motivo.
+const CODE_AUTO_UPDATE_BLOCKED: &str = "auto_update_blocked";
+
+/// El código de una escritura de política parcial en
+/// modo estricto; el detalle trae las listas exactas.
+const CODE_PARTIAL_AUTO_UPDATE: &str = "partial_auto_update";
+
+/// El código de un plan de política cuya membresía o
+/// política de Ajustes cambió desde el plan.
+const CODE_AUTO_UPDATE_PLAN_CHANGED: &str = "auto_update_plan_changed";
+
 /// El código de un borrado bloqueado antes de tocar nada; el detalle
 /// trae el motivo y quién usa el recurso si el bloqueo es por uso.
 const CODE_DELETE_BLOCKED: &str = "delete_blocked";
@@ -374,6 +387,16 @@ pub enum AppError {
     #[error("{0}")]
     UpdatePlanChanged(String),
 
+    /// El preflight de política bloqueó la ejecución
+    /// sin tocar nada.
+    #[error("{0}")]
+    AutoUpdateBlocked(String),
+
+    /// La membresía o el defecto cambió entre el plan
+    /// de política y su ejecución.
+    #[error("{0}")]
+    AutoUpdatePlanChanged(String),
+
     /// El contenedor no tiene ninguna shell de la lista.
     #[error("{0}")]
     TerminalNoShell(String),
@@ -554,6 +577,12 @@ impl IntoResponse for AppError {
             Self::UpdateBlocked(motivo) => (StatusCode::CONFLICT, CODE_UPDATE_BLOCKED, motivo),
             Self::UpdatePlanChanged(motivo) => {
                 (StatusCode::CONFLICT, CODE_UPDATE_PLAN_CHANGED, motivo)
+            }
+            Self::AutoUpdateBlocked(motivo) => {
+                (StatusCode::CONFLICT, CODE_AUTO_UPDATE_BLOCKED, motivo)
+            }
+            Self::AutoUpdatePlanChanged(motivo) => {
+                (StatusCode::CONFLICT, CODE_AUTO_UPDATE_PLAN_CHANGED, motivo)
             }
             Self::TerminalNoShell(motivo) => (
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -814,6 +843,65 @@ fn traducir_editor(causa: EditorError) -> ErrorResponse {
             ErrorResponse::con_detalle(
                 StatusCode::BAD_GATEWAY,
                 CODE_PARTIAL_CARD_MOVE,
+                mensaje,
+                serde_json::json!({
+                    "failed_file": fallo,
+                    "reason": motivo,
+                    "restored": restaurados,
+                    "not_restored": no_restaurados,
+                    "backups": copias
+                        .iter()
+                        .map(|(file_name, backup_id)| serde_json::json!({
+                            "file_name": file_name,
+                            "backup_id": backup_id,
+                        }))
+                        .collect::<Vec<_>>(),
+                }),
+            )
+        }
+        EditorError::BloqueoPolitica { file_name, motivo } => {
+            tracing::debug!(motivo = %motivo, "cambio de política bloqueado");
+            let mut detalle = serde_json::Map::new();
+            detalle.insert(
+                "reason".to_owned(),
+                serde_json::Value::String(motivo.clone()),
+            );
+            if let Some(file_name) = file_name {
+                detalle.insert("file_name".to_owned(), serde_json::Value::String(file_name));
+            }
+            ErrorResponse::con_detalle(
+                StatusCode::CONFLICT,
+                CODE_AUTO_UPDATE_BLOCKED,
+                motivo,
+                serde_json::Value::Object(detalle),
+            )
+        }
+        EditorError::ParcialPolitica(detalle) => {
+            let crate::editor::ParcialPoliticaDetalle {
+                fallo,
+                motivo,
+                restaurados,
+                no_restaurados,
+                copias,
+            } = *detalle;
+            tracing::error!(
+                fichero = %fallo,
+                restaurados = ?restaurados,
+                sin_restaurar = ?no_restaurados,
+                "escritura de política parcial"
+            );
+            let mensaje = if no_restaurados.is_empty() {
+                format!(
+                    "la escritura de política quedó parcial al fallar {fallo} y lo escrito se restauró: {motivo}"
+                )
+            } else {
+                format!(
+                    "la escritura de política quedó parcial al fallar {fallo} y no todo se pudo restaurar: las copias previas quedaron listadas"
+                )
+            };
+            ErrorResponse::con_detalle(
+                StatusCode::BAD_GATEWAY,
+                CODE_PARTIAL_AUTO_UPDATE,
                 mensaje,
                 serde_json::json!({
                     "failed_file": fallo,

@@ -296,8 +296,30 @@ if grep -qiE 'se muda a ajustes ahí' README.es.md; then
     fail "README.es.md vende la mudanza del webhook como pendiente"
 fi
 
+# Fase 5 PR 2: la política gobernada es el estado; el
+# temporizador, la comprobación y la vuelta atrás no se
+# venden como hechos.
+if [ ! -f docs/politica-autoactualizacion.md ]; then
+    fail "falta la guía de política docs/politica-autoactualizacion.md"
+else
+    grep -q 'docs/politica-autoactualizacion\.md' README.md \
+        || fail "README.md no enlaza la guía de política"
+    grep -q 'docs/politica-autoactualizacion\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía de política"
+    grep -q 'pendiente de aplicar' docs/politica-autoactualizacion.md \
+        || fail "la guía de política no dice la marca pendiente"
+    grep -q 'puerta de release' docs/politica-autoactualizacion.md \
+        || fail "la guía de política no dice la puerta de release abierta"
+fi
+if grep -qiE 'shown, not governed|timer is governed from the panel|rollback is in' README.md; then
+    fail "README.md vende la política como no gobernada o el resto como hecho"
+fi
+if grep -qiE 'se enseña, no se gobierna|temporizador ya se gobierna|vuelta atrás ya está' README.es.md; then
+    fail "README.es.md vende la política como no gobernada o el resto como hecho"
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4 y Ajustes en HOME de la fase 5 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME y política gobernada de la fase 5 como estado."

@@ -749,6 +749,7 @@ mod tests {
             blocked: false,
             image: imagen.map(str::to_owned),
             auto_update: None,
+            auto_update_policy: Default::default(),
             log_driver: None,
             file: archivo(id, "container"),
             systemd: systemd("web.service"),
