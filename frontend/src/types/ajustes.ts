@@ -28,6 +28,7 @@ export interface Ajustes {
   webhook_legacy_tapped: boolean
   rollback_window_minutes: number
   rollback_retention_days: number
+  language: 'auto' | 'es' | 'en' | string
   origins: Record<string, 'default' | 'file' | 'legacy_env' | string>
   unknown_keys: string[]
   file_error: string | null
@@ -46,5 +47,6 @@ export interface GuardarAjustes {
   webhook_url: string | null
   rollback_window_minutes: number
   rollback_retention_days: number
+  language: string
   fingerprint: HuellaAjustes | null
 }

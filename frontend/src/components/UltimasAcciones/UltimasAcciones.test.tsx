@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { obtenerUltimasAcciones } from '../../api/acciones'
 import type { UltimasAcciones as Respuesta } from '../../types/acciones'
 import { UltimasAcciones } from './UltimasAcciones'
+import { ConIdioma } from '../../../tests/idioma'
 
 vi.mock('../../api/acciones', () => ({
   obtenerUltimasAcciones: vi.fn(),
@@ -20,7 +21,9 @@ function montar(respuesta: Respuesta) {
   render(
     <QueryClientProvider client={cliente}>
       <AppDeAntd>
-        <UltimasAcciones />
+        <ConIdioma>
+          <UltimasAcciones />
+        </ConIdioma>
       </AppDeAntd>
     </QueryClientProvider>,
   )

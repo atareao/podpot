@@ -209,6 +209,10 @@ pub fn router(state: AppState) -> Router {
     let mutaciones = Router::new()
         .route("/settings", axum::routing::put(ajustes::guardar_ajustes))
         .route(
+            "/settings/language",
+            axum::routing::put(ajustes::guardar_idioma),
+        )
+        .route(
             "/settings/default-auto-update/apply/plan",
             post(politica::plan_aplicar_defecto),
         )

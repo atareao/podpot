@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Alert, Spin } from 'antd'
 import { useSesion } from '../../hooks/useSesion'
 import Portada from '../../pages/portada'
+import { useIdioma } from '../../i18n/Idioma'
 
 export interface SoloConSesionProps {
   children: ReactNode
@@ -27,6 +28,7 @@ export interface SoloConSesionProps {
  */
 export function SoloConSesion({ children }: SoloConSesionProps) {
   const { modo, sesion, cargando, error, noPermitido } = useSesion()
+  const { t } = useIdioma()
 
   if (cargando) {
     return (
@@ -34,7 +36,7 @@ export function SoloConSesion({ children }: SoloConSesionProps) {
         style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 24 }}
       >
         <Spin size="small" />
-        <span role="status">Comprobando la sesión…</span>
+        <span role="status">{t('shell.sessionChecking')}</span>
       </div>
     )
   }
@@ -47,8 +49,8 @@ export function SoloConSesion({ children }: SoloConSesionProps) {
       <Alert
         type="error"
         showIcon
-        message="No se pudo contactar con el servidor"
-        description="Revisa tu conexión y vuelve a intentarlo."
+        message={t('shell.serverUnreachable')}
+        description={t('shell.serverUnreachableHint')}
       />
     )
   }

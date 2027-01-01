@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { obtenerDespliegue } from '../../api/despliegue'
 import type { Despliegue } from '../../types/despliegue'
 import { ZonaDeDespliegue } from './ZonaDeDespliegue'
+import { ConIdioma } from '../../../tests/idioma'
 
 vi.mock('../../api/despliegue', () => ({
   obtenerDespliegue: vi.fn(),
@@ -20,7 +21,9 @@ function montar(respuesta: Despliegue) {
   render(
     <QueryClientProvider client={cliente}>
       <AppDeAntd>
-        <ZonaDeDespliegue />
+        <ConIdioma>
+          <ZonaDeDespliegue />
+        </ConIdioma>
       </AppDeAntd>
     </QueryClientProvider>,
   )

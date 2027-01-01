@@ -46,8 +46,8 @@ rellenada y aprobación expresa.
    SELinux leído con diagnóstico y salidas sin
    desactivarlo, identidad propia automática que falla
    hacia proteger y zona de despliegue en la principal.
-3. **Publicación preparada y botón de versión.** Hecho
-   en local en `feature/release-readiness`: GHCR y
+3. **Publicación preparada y botón de versión.**
+   Fusionado como #122: GHCR y
    versionado semántico con minor por ruptura escritos,
    workflow de release auditado sin ejecutarlo ni
    tocarlo con los cambios para la interfaz web
@@ -55,10 +55,15 @@ rellenada y aprobación expresa.
    podpot al pulsar sobre el cliente v2 —digest de
    `latest` y etiquetas— y vuelta atrás de podpot
    documentada con digest fijado. Sin publicar nada.
-4. **Cimientos de traducción.** Pendiente: archivos por
-   idioma, mecanismo propio con presupuesto medido en
-   CI, selector y preferencia en Ajustes aplicada sin
-   reiniciar, y shell bilingüe entero.
+4. **Cimientos de traducción.** Hecho en local en
+   `feature/i18n-foundations`: diccionarios por idioma
+   y zona con claves tipadas y paridad en CI, mecanismo
+   propio con chunk diferido por idioma y presupuesto
+   de 96 KiB medido en CI, preferencia en Ajustes y
+   selector en cabecera aplicados al instante sin
+   reiniciar ni reautenticar, y shell, principal sin
+   tarjetas y Ajustes bilingües; el resto del panel
+   sigue en español hasta el PR 5.
 5. **Panel entero bilingüe.** Pendiente: todas las zonas
    y errores de usuario en español e inglés, salida
    cruda de herramientas marcada y barrido de textos sin

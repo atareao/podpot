@@ -24,6 +24,7 @@ import {
 } from '../api/editor'
 import { irAReautenticar } from '../api/sesion'
 import Unidades from './unidades'
+import { ConIdioma } from '../../tests/idioma'
 
 // La capa de red se dobla entera: las pruebas de pantalla no hablan con la API.
 vi.mock('../api/modelo', () => ({
@@ -167,12 +168,14 @@ function montar() {
   return render(
     <QueryClientProvider client={cliente}>
       <AppDeAntd>
-        <MemoryRouter>
-          <Routes>
+        <ConIdioma>
+          <MemoryRouter>
+            <Routes>
             <Route path="/" element={<Unidades />} />
             <Route path="/editar/:archivo" element={<EditorFalso />} />
-          </Routes>
-        </MemoryRouter>
+            </Routes>
+          </MemoryRouter>
+        </ConIdioma>
       </AppDeAntd>
     </QueryClientProvider>,
   )

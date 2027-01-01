@@ -1,91 +1,89 @@
 import { Alert, Button, Spin, Tag, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { obtenerUltimasAcciones } from '../../api/acciones'
-import { mensajeDeError } from '../../api/errores'
 import { claves } from '../../hooks/claves'
+import { useIdioma } from '../../i18n/Idioma'
+import type { Clave } from '../../i18n/tipos'
 
-/** La acción en lenguaje llano; lo desconocido se dice crudo. */
-const ACCIONES: Record<string, string> = {
-  start: 'Arranque',
-  stop: 'Parada',
-  restart: 'Reinicio',
-  down: 'Down',
-  'down-plan': 'Plan de Down',
-  build: 'Build',
-  'build-plan': 'Plan de Build',
-  update: 'Update',
-  'update-plan': 'Plan de Update',
-  'create-content': 'Crear',
-  'edit-content': 'Editar',
-  'restore-content': 'Restaurar',
-  'open-reference': 'Abrir referenciado',
-  'list-reference-backups': 'Copias de referenciado',
-  'edit-reference': 'Editar referenciado',
-  'restore-reference': 'Restaurar referenciado',
-  'move-card-plan': 'Plan de mover',
-  'move-card': 'Mover servicio',
-  'rename-card-plan': 'Plan de renombrar',
-  'rename-card': 'Renombrar tarjeta',
-  'delete-card-plan': 'Plan de borrado',
-  'delete-entity-plan': 'Plan de borrado',
-  'delete-card': 'Borrar tarjeta',
-  'delete-entity': 'Borrar',
-  'delete-stop': 'Parar para borrar',
-  'delete-file': 'Borrar archivo',
-  'delete-reload': 'Recarga tras borrar',
-  'delete-real-object': 'Borrar objeto real',
-  'cancel-job': 'Cancelar trabajo',
-  login: 'Inicio de sesión',
-  reauth: 'Reautenticación',
-  logout: 'Cierre de sesión',
-  webhook: 'Aviso webhook',
-  terminal: 'Terminal',
-  cleanup: 'Limpieza',
-  'cleanup-plan': 'Plan de limpieza',
-  'settings-save': 'Guardar ajustes',
-  'auto-update-plan': 'Plan de política',
-  'auto-update': 'Cambiar política',
-  'auto-update-default-apply-plan': 'Plan de aplicar el defecto',
-  'auto-update-default-apply': 'Aplicar el defecto',
-  'timer-enable': 'Activar el temporizador',
-  'timer-disable': 'Parar el temporizador',
-  'timer-schedule': 'Cambiar la hora del temporizador',
-  'timer-schedule-remove': 'Quitar la hora propia',
-  'timer-run': 'Actualización inmediata',
-  'update-check': 'Comprobar actualizaciones',
-  'update-check-dry-run': 'Comprobación en seco',
-  'update-check-periodic': 'Comprobación periódica',
-  'self-version-check': 'Comprobar versión de podpot',
-  'update-global-plan': 'Plan de actualización global',
-  'update-global': 'Actualización global',
-  'rollback-plan': 'Plan de vuelta atrás',
-  rollback: 'Vuelta atrás',
-  'rollback-discard-plan': 'Plan de descartar la vuelta atrás',
-  'rollback-discard': 'Descartar la vuelta atrás',
-  'rollback-auto': 'Vuelta atrás automática',
-  'rollback-observation-cancel': 'Observación cancelada a mano',
-  'rollback-observation-expired': 'Observación cerrada sin señal',
-  'rollback-observation-armed': 'Observación armada',
-}
+/** Acciones conocidas: su etiqueta llana vive en el diccionario. */
+const ACCIONES = new Set([
+  'start',
+  'stop',
+  'restart',
+  'down',
+  'down-plan',
+  'build',
+  'build-plan',
+  'update',
+  'update-plan',
+  'create-content',
+  'edit-content',
+  'restore-content',
+  'open-reference',
+  'list-reference-backups',
+  'edit-reference',
+  'restore-reference',
+  'move-card-plan',
+  'move-card',
+  'rename-card-plan',
+  'rename-card',
+  'delete-card-plan',
+  'delete-entity-plan',
+  'delete-card',
+  'delete-entity',
+  'delete-stop',
+  'delete-file',
+  'delete-reload',
+  'delete-real-object',
+  'cancel-job',
+  'login',
+  'reauth',
+  'logout',
+  'webhook',
+  'terminal',
+  'cleanup',
+  'cleanup-plan',
+  'settings-save',
+  'auto-update-plan',
+  'auto-update',
+  'auto-update-default-apply-plan',
+  'auto-update-default-apply',
+  'timer-enable',
+  'timer-disable',
+  'timer-schedule',
+  'timer-schedule-remove',
+  'timer-run',
+  'update-check',
+  'update-check-dry-run',
+  'update-check-periodic',
+  'self-version-check',
+  'update-global-plan',
+  'update-global',
+  'rollback-plan',
+  'rollback',
+  'rollback-discard-plan',
+  'rollback-discard',
+  'rollback-auto',
+  'rollback-observation-cancel',
+  'rollback-observation-expired',
+  'rollback-observation-armed',
+  'settings-language',
+])
 
-/** El resultado en lenguaje llano; lo desconocido, crudo. */
-const RESULTADOS: Record<string, string> = {
-  ok: 'bien',
-  error: 'error',
-  blocked: 'bloqueada',
-  denied: 'denegada',
-  accepted: 'aceptada',
-  partial: 'parcial',
-  cancelled: 'cancelada',
-  'already-absent': 'ya no estaba',
-  available: 'disponible',
-  up_to_date: 'al día',
-  not_checkable: 'no comprobable',
-}
-
-function hora(timestampMs: number): string {
-  return new Date(timestampMs).toLocaleString('es-ES', { hour12: false })
-}
+/** Resultados conocidos: su etiqueta llana vive en el diccionario. */
+const RESULTADOS = new Set([
+  'ok',
+  'error',
+  'blocked',
+  'denied',
+  'accepted',
+  'partial',
+  'cancelled',
+  'already-absent',
+  'available',
+  'up_to_date',
+  'not_checkable',
+])
 
 /**
  * La zona de últimas acciones de la pantalla principal: hora,
@@ -97,6 +95,7 @@ function hora(timestampMs: number): string {
  * sondeo: cada lectura lee el journal en el servidor.
  */
 export function UltimasAcciones() {
+  const { t, mensajeError, formatoFechaHora } = useIdioma()
   const consulta = useQuery({
     queryKey: claves.acciones,
     queryFn: ({ signal }) => obtenerUltimasAcciones(signal),
@@ -111,28 +110,28 @@ export function UltimasAcciones() {
           level={2}
           style={{ marginTop: 0 }}
         >
-          Últimas acciones
+          {t('home.lastActions')}
         </Typography.Title>
         <Button
           size="small"
           loading={consulta.isFetching}
           onClick={() => void consulta.refetch()}
         >
-          Actualizar
+          {t('shell.refresh')}
         </Button>
       </div>
 
-      {consulta.isPending && <Spin tip="Cargando últimas acciones…" />}
+      {consulta.isPending && <Spin tip={t('home.lastActionsLoading')} />}
 
       {consulta.error !== null && (
         <Alert
           type="error"
           showIcon
-          message="No se pudieron cargar las últimas acciones"
-          description={mensajeDeError(consulta.error)}
+          message={t('home.lastActionsError')}
+          description={mensajeError(consulta.error)}
           action={
             <Button size="small" onClick={() => void consulta.refetch()}>
-              Reintentar
+              {t('shell.retry')}
             </Button>
           }
         />
@@ -142,8 +141,8 @@ export function UltimasAcciones() {
         <>
           <Typography.Paragraph type="secondary">
             {datos.source === 'journal'
-              ? 'Desde el journal de podpot.'
-              : 'Solo desde el arranque de podpot: el journal no se alcanza.'}
+              ? t('home.lastActionsFromJournal')
+              : t('home.lastActionsFromBoot')}
           </Typography.Paragraph>
 
           {datos.journal.state === 'degraded' && (
@@ -151,7 +150,7 @@ export function UltimasAcciones() {
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              message="Journal no alcanzable"
+              message={t('home.journalUnreachable')}
               description={
                 <>
                   {datos.journal.reason !== undefined && (
@@ -169,8 +168,7 @@ export function UltimasAcciones() {
 
           {datos.actions.length === 0 ? (
             <Typography.Paragraph>
-              Sin acciones registradas en esta ventana. Antes del arranque
-              puede haber historia que aquí no se ve.
+              {t('home.lastActionsEmpty')}
             </Typography.Paragraph>
           ) : (
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -187,16 +185,16 @@ export function UltimasAcciones() {
                   }}
                 >
                   <Typography.Text type="secondary">
-                    {hora(accion.timestamp_ms)}
+                    {formatoFechaHora(accion.timestamp_ms)}
                   </Typography.Text>
                   <Typography.Text strong>
-                    {ACCIONES[accion.action] ?? accion.action}
+                    {ACCIONES.has(accion.action) ? t(`home.action.${accion.action}` as Clave) : accion.action}
                   </Typography.Text>
                   <Typography.Text style={{ wordBreak: 'break-all' }}>
                     {accion.target}
                   </Typography.Text>
                   <Typography.Text type="secondary">
-                    {accion.actor === 'sin-sesion' ? 'sin sesión' : accion.actor}
+                    {accion.actor === 'sin-sesion' ? t('home.noSession') : accion.actor}
                   </Typography.Text>
                   <Tag
                     color={
@@ -207,7 +205,7 @@ export function UltimasAcciones() {
                           : 'default'
                     }
                   >
-                    {RESULTADOS[accion.result] ?? accion.result}
+                    {RESULTADOS.has(accion.result) ? t(`home.result.${accion.result}` as Clave) : accion.result}
                   </Tag>
                 </li>
               ))}

@@ -1,32 +1,14 @@
 import { Alert, Button, Spin, Tag, Typography } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { obtenerDespliegue } from '../../api/despliegue'
-import { mensajeDeError } from '../../api/errores'
 import { claves } from '../../hooks/claves'
+import { useIdioma } from '../../i18n/Idioma'
+import type { Clave } from '../../i18n/tipos'
 
-/** El origen del generador en lenguaje llano. */
-const ORIGEN_GENERADOR: Record<string, string> = {
-  declared: 'declarado en el despliegue',
-  detected: 'detectado en una ruta conocida',
-  none: 'sin generador alcanzable',
-}
-
-/** Quién manda la identidad propia, en lenguaje llano. */
-const ORIGEN_IDENTIDAD: Record<string, string> = {
-  declared: 'manda la declarada',
-  detected: 'manda la detectada',
-  both: 'declarada y detectada coinciden',
-  conflict: 'conflicto: se protege la unión',
-  none: 'sin identificar',
-}
-
-/** El modo SELinux en lenguaje llano. */
-const MODO_SELINUX: Record<string, string> = {
-  enforcing: 'enforcing',
-  permissive: 'permissive',
-  absent: 'no se ve desde el contenedor',
-  unknown: 'desconocido',
-}
+/** Orígenes y modos conocidos: su texto llano vive en el diccionario. */
+const ORIGEN_GENERADOR = new Set(['declared', 'detected', 'none'])
+const ORIGEN_IDENTIDAD = new Set(['declared', 'detected', 'both', 'conflict', 'none'])
+const MODO_SELINUX = new Set(['absent', 'unknown'])
 
 /**
  * La zona de despliegue de la pantalla principal: el
@@ -38,6 +20,7 @@ const MODO_SELINUX: Record<string, string> = {
  * identidad contra una foto fresca en el servidor.
  */
 export function ZonaDeDespliegue() {
+  const { t, mensajeError } = useIdioma()
   const consulta = useQuery({
     queryKey: claves.despliegue,
     queryFn: ({ signal }) => obtenerDespliegue(signal),
@@ -54,28 +37,28 @@ export function ZonaDeDespliegue() {
           level={2}
           style={{ marginTop: 0 }}
         >
-          Despliegue
+          {t('home.deployment')}
         </Typography.Title>
         <Button
           size="small"
           loading={consulta.isFetching}
           onClick={() => void consulta.refetch()}
         >
-          Actualizar
+          {t('shell.refresh')}
         </Button>
       </div>
 
-      {consulta.isPending && <Spin tip="Cargando el despliegue…" />}
+      {consulta.isPending && <Spin tip={t('home.deploymentLoading')} />}
 
       {consulta.error !== null && (
         <Alert
           type="error"
           showIcon
-          message="No se pudo cargar el despliegue"
-          description={mensajeDeError(consulta.error)}
+          message={t('home.deploymentError')}
+          description={mensajeError(consulta.error)}
           action={
             <Button size="small" onClick={() => void consulta.refetch()}>
-              Reintentar
+              {t('shell.retry')}
             </Button>
           }
         />
@@ -84,15 +67,15 @@ export function ZonaDeDespliegue() {
       {datos !== undefined && generador !== undefined && identidad !== undefined && (
         <>
           <Typography.Paragraph>
-            Generador Quadlet:{' '}
+            {t('home.generator')}{' '}
             {generador.available ? (
               <>
                 <Typography.Text code>{generador.path}</Typography.Text>{' '}
-                <Tag>{ORIGEN_GENERADOR[generador.source] ?? generador.source}</Tag>{' '}
-                versión {generador.version ?? 'desconocida'}
+                <Tag>{ORIGEN_GENERADOR.has(generador.source) ? t(`home.generatorOrigin.${generador.source}` as Clave) : generador.source}</Tag>{' '}
+                {t('home.generatorVersion', { version: generador.version ?? t('home.unknownVersion') })}
               </>
             ) : (
-              <Tag color="warning">sin generador alcanzable: solo lectura</Tag>
+              <Tag color="warning">{t('home.generatorUnavailable')}</Tag>
             )}
           </Typography.Paragraph>
           {!generador.available && generador.message !== undefined && (
@@ -100,24 +83,24 @@ export function ZonaDeDespliegue() {
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              message="El editor queda en solo lectura"
+              message={t('home.editorReadOnly')}
               description={generador.message}
             />
           )}
           <Typography.Paragraph>
-            Podman del servidor: versión {datos.podman_version ?? 'desconocida'}
+            {t('home.podmanVersion', { version: datos.podman_version ?? t('home.unknownVersion') })}
           </Typography.Paragraph>
           {datos.version_warning !== undefined && (
             <Alert
               type="warning"
               showIcon
               style={{ marginBottom: 16 }}
-              message="El generador y el servidor difieren de versión"
+              message={t('home.versionMismatch')}
               description={datos.version_warning}
             />
           )}
           <Typography.Paragraph>
-            Identidad propia:{' '}
+            {t('home.selfIdentity')}{' '}
             <Tag
               color={
                 identidad.status === 'conflict' || identidad.status === 'ambiguous'
@@ -127,12 +110,12 @@ export function ZonaDeDespliegue() {
                     : 'success'
               }
             >
-              {ORIGEN_IDENTIDAD[identidad.source] ?? identidad.source}
+              {ORIGEN_IDENTIDAD.has(identidad.source) ? t(`home.identityOrigin.${identidad.source}` as Clave) : identidad.source}
             </Tag>{' '}
             {identidad.message}
           </Typography.Paragraph>
           <Typography.Paragraph>
-            SELinux: {MODO_SELINUX[datos.selinux.status] ?? datos.selinux.status}.{' '}
+            {t('home.selinux', { mode: MODO_SELINUX.has(datos.selinux.status) ? t(`home.selinuxMode.${datos.selinux.status}` as Clave) : datos.selinux.status })}{' '}
             {datos.selinux.message}
           </Typography.Paragraph>
         </>

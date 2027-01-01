@@ -25,8 +25,34 @@ function respuesta(status: number, cuerpo: unknown): Response {
 
 const SIN_SESION = { error: { code: 'unauthorized', message: 'no hay sesión' } }
 
+const AJUSTES = {
+  default_auto_update: 'none',
+  check_frequency: 'daily',
+  check_time: '04:00',
+  webhook_update_available: false,
+  webhook_url: null,
+  webhook_state: 'off',
+  webhook_legacy_tapped: false,
+  rollback_window_minutes: 10,
+  rollback_retention_days: 7,
+  language: 'auto',
+  origins: {},
+  unknown_keys: [],
+  file_error: null,
+  read_only: null,
+  path_warnings: [],
+  path: '/home/tester/.config/podpot/settings.toml',
+  fingerprint: null,
+  update_state: { path: null, read_only: null, file_error: null, services: 0 },
+}
+
 function instalarFetch(manejador: (url: string) => Response) {
-  const fetch = vi.fn(async (entrada: RequestInfo | URL) => manejador(String(entrada)))
+  const fetch = vi.fn(async (entrada: RequestInfo | URL) => {
+    const url = String(entrada)
+    // El proveedor de idioma lee Ajustes con sesión o en disabled.
+    if (url.endsWith('/api/v1/settings')) return respuesta(200, { data: AJUSTES })
+    return manejador(url)
+  })
   vi.stubGlobal('fetch', fetch)
   return fetch
 }

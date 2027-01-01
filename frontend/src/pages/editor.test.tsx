@@ -63,6 +63,7 @@ function ajustesConDefecto(politica: string): Ajustes {
     webhook_legacy_tapped: false,
     rollback_window_minutes: 10,
     rollback_retention_days: 7,
+    language: 'auto',
     origins: {},
     unknown_keys: [],
     file_error: null,

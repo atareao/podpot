@@ -1,9 +1,11 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useEffect, useRef } from 'react'
 import type { CSSProperties } from 'react'
 import { Route, Routes } from 'react-router-dom'
-import { Button, ConfigProvider, Space, Spin, theme, Typography } from 'antd'
+import { App as AppDeAntd, Button, ConfigProvider, Space, Spin, theme, Typography } from 'antd'
 import { MoonOutlined, SunOutlined } from '@ant-design/icons'
 import { ErrorBoundary } from './components/ErrorBoundary/ErrorBoundary'
+import { SelectorDeIdioma } from './components/SelectorDeIdioma'
+import { ProveedorDeIdioma, useIdioma } from './i18n/Idioma'
 import { SoloConSesion } from './components/SoloConSesion/SoloConSesion'
 import { useCerrarSesion, useSesion } from './hooks/useSesion'
 import { useTema } from './hooks/useTema'
@@ -30,6 +32,25 @@ const Actualizaciones = lazy(() => import('./pages/actualizaciones'))
  * tema elegido.
  */
 export default function App() {
+  return (
+    <ProveedorDeIdioma>
+      <Aplicacion />
+    </ProveedorDeIdioma>
+  )
+}
+
+function Aplicacion() {
+  const { t, localeAntd, errorIdioma, mensajeError } = useIdioma()
+  const { notification } = AppDeAntd.useApp()
+  const errorAvisado = useRef<unknown>(null)
+  useEffect(() => {
+    if (errorIdioma === null || errorAvisado.current === errorIdioma) return
+    errorAvisado.current = errorIdioma
+    notification.error({
+      message: t('shell.languageSaveError'),
+      description: mensajeError(errorIdioma),
+    })
+  }, [errorIdioma, mensajeError, notification, t])
   const { sesion } = useSesion()
   const cerrarSesion = useCerrarSesion()
   const { tema, alternarTema } = useTema()
@@ -42,6 +63,7 @@ export default function App() {
 
   return (
     <ConfigProvider
+      locale={localeAntd}
       theme={{ algorithm: tema === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm, cssVar: true }}
     >
       <div className="podpot-raiz" data-podpot-tema={tema} style={variablesDeFondo}>
@@ -56,22 +78,23 @@ export default function App() {
                 {sesion.email !== '' ? sesion.email : sesion.sub}
               </Typography.Text>
             )}
+            <SelectorDeIdioma />
             <Button
               type="text"
               size="small"
-              aria-label={tema === 'dark' ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
+              aria-label={tema === 'dark' ? t('shell.themeToLight') : t('shell.themeToDark')}
               icon={tema === 'dark' ? <SunOutlined /> : <MoonOutlined />}
               onClick={alternarTema}
             />
             <Button size="small" onClick={() => cerrarSesion.mutate()}>
-              Cerrar sesión
+              {t('shell.logout')}
             </Button>
           </Space>
         </div>
       </header>
 
       <main className="podpot-contenido">
-        <ErrorBoundary>
+        <ErrorBoundary textos={{ titulo: t('shell.viewFailed'), reintentar: t('shell.retry') }}>
           <Routes>
             <Route
               path="/"
@@ -93,7 +116,7 @@ export default function App() {
               path="/editar/:archivo"
               element={
                 <SoloConSesion>
-                  <Suspense fallback={<Spin tip="Cargando el editor…" />}>
+                  <Suspense fallback={<Spin tip={t('shell.loadingEditor')} />}>
                     <Editor modo="editar" />
                   </Suspense>
                 </SoloConSesion>
@@ -103,7 +126,7 @@ export default function App() {
               path="/editar-referencia/:entidad"
               element={
                 <SoloConSesion>
-                  <Suspense fallback={<Spin tip="Cargando el editor…" />}>
+                  <Suspense fallback={<Spin tip={t('shell.loadingEditor')} />}>
                     <Editor modo="referenciado" />
                   </Suspense>
                 </SoloConSesion>
@@ -113,7 +136,7 @@ export default function App() {
               path="/crear/editor"
               element={
                 <SoloConSesion>
-                  <Suspense fallback={<Spin tip="Cargando el editor…" />}>
+                  <Suspense fallback={<Spin tip={t('shell.loadingEditor')} />}>
                     <Editor modo="crear" />
                   </Suspense>
                 </SoloConSesion>
@@ -123,7 +146,7 @@ export default function App() {
               path="/limpieza"
               element={
                 <SoloConSesion>
-                  <Suspense fallback={<Spin tip="Cargando la limpieza…" />}>
+                  <Suspense fallback={<Spin tip={t('shell.loadingCleanup')} />}>
                     <Limpieza />
                   </Suspense>
                 </SoloConSesion>
@@ -133,7 +156,7 @@ export default function App() {
               path="/ajustes"
               element={
                 <SoloConSesion>
-                  <Suspense fallback={<Spin tip="Cargando los ajustes…" />}>
+                  <Suspense fallback={<Spin tip={t('shell.loadingSettings')} />}>
                     <Ajustes />
                   </Suspense>
                 </SoloConSesion>
@@ -143,7 +166,7 @@ export default function App() {
               path="/actualizaciones"
               element={
                 <SoloConSesion>
-                  <Suspense fallback={<Spin tip="Cargando las actualizaciones…" />}>
+                  <Suspense fallback={<Spin tip={t('shell.loadingUpdates')} />}>
                     <Actualizaciones />
                   </Suspense>
                 </SoloConSesion>

@@ -239,14 +239,21 @@ procedure is written down, with the release workflow
 audited in dry run and the changes it needs listed for
 the web interface. See
 [`docs/publicacion.md`](docs/publicacion.md) (Spanish).
-What podpot is **not** yet, each with its phase: bilingual
-interface and guides (phase 6). Phases 0
+Translation foundations are in: dictionaries by language
+and zone with typed keys, a language preference in
+Settings and a header selector applied instantly without
+restarting, and the shell, the home zones and the whole
+Settings page in Spanish and English. What podpot is
+**not** yet, each with its phase: the whole panel
+bilingual —cards, editor, cleanup, updates and terminal
+stay in Spanish until the next PR— and bilingual guides
+(phase 6). Phases 0
 (security and publishing), 1 (the new model), 2 (safe
 editor and layered lifecycle), 3 (complete actions and
 journald logs), 4 (usage, terminal and protected
 cleanup) and 5 (governed updates and settings) are
 closed in `development`; phase 6 is under way with its
-first three PRs done. See
+first four PRs done. See
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`

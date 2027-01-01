@@ -65,3 +65,12 @@ La ventana de vuelta atrás de Ajustes SHALL mandar al armar cada observación, 
 #### Scenario: Reinicio en ventana
 - **WHEN** podpot reinicia con una observación abierta sin vencer
 - **THEN** la vigilancia SHALL retomarla hasta su fin anotado
+
+### Requirement: Idioma en Ajustes
+
+La preferencia `language` SHALL vivir en
+`settings.toml` con valores `auto`, `es` y `en`,
+origen enseñado como el resto y degradado de solo
+lectura dicho sin fingir persistencia. Guardarla SHALL
+aplicarla sin reiniciar y NO SHALL tocar arranque ni
+cerradura.
