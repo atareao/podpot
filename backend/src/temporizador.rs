@@ -30,8 +30,10 @@ pub const NOMBRE_DROP_IN: &str = "50-podpot.conf";
 /// La marca de cabecera del drop-in propio.
 const MARCA: &str = "# Escrito por podpot: hora del temporizador de autoactualización.";
 
-/// El montaje exacto que falta sin directorio de drop-ins.
-pub const MONTAJE_DROP_INS: &str = "Volume=%h/.config/systemd/user/podman-auto-update.timer.d:%h/.config/systemd/user/podman-auto-update.timer.d";
+/// El montaje exacto que falta sin HOME alcanzable: el
+/// despliegue completo monta HOME entero y el directorio
+/// de drop-ins vive dentro.
+pub const MONTAJE_HOME: &str = "Volume=%h:%h";
 
 /// Un bloqueo de la hora propia, dicho en llano.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -123,7 +125,7 @@ pub fn leer_horario(directorio: Option<&Path>, declarados: &[String]) -> Horario
             drop_ins: Vec::new(),
             foreign_drop_ins: Vec::new(),
             read_only: true,
-            missing_mount: Some(MONTAJE_DROP_INS.to_owned()),
+            missing_mount: Some(MONTAJE_HOME.to_owned()),
             blockers: vec![bloqueo_sin_montaje()],
         };
     };
@@ -209,7 +211,7 @@ pub fn leer_horario(directorio: Option<&Path>, declarados: &[String]) -> Horario
         drop_ins,
         foreign_drop_ins: foreign,
         read_only: !escribible,
-        missing_mount: (!escribible).then(|| MONTAJE_DROP_INS.to_owned()),
+        missing_mount: (!escribible).then(|| MONTAJE_HOME.to_owned()),
         blockers,
     }
 }
@@ -220,10 +222,7 @@ fn bloqueo_sin_montaje() -> BloqueoHorario {
         message: "el directorio de drop-ins del temporizador no es escribible \
                   desde podpot: la hora se enseña en solo lectura"
             .to_owned(),
-        remedy: format!(
-            "añade el montaje {MONTAJE_DROP_INS} al Quadlet de podpot, crea el \
-             directorio en el anfitrión si no existe y reinicia podpot"
-        ),
+        remedy: format!("añade el montaje {MONTAJE_HOME} al Quadlet de podpot y reinicia podpot"),
     }
 }
 
@@ -421,6 +420,6 @@ mod tests {
     fn sin_directorio_la_hora_es_solo_lectura_con_montaje() {
         let leido = leer_horario(None, &[]);
         assert!(leido.read_only);
-        assert_eq!(leido.missing_mount.as_deref(), Some(MONTAJE_DROP_INS));
+        assert_eq!(leido.missing_mount.as_deref(), Some(MONTAJE_HOME));
     }
 }

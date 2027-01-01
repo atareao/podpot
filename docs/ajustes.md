@@ -28,20 +28,16 @@ absolutos; uno relativo se ignora y se dice en la página.
 Cada valor enseña su origen: valor seguro por defecto,
 archivo de Ajustes o variable heredada.
 
-## Montajes mínimos
+## Montaje de HOME
 
-El ejemplo monta en la misma ruta dentro y fuera:
-
-```ini
-Volume=%h/.config/podpot:%h/.config/podpot
-Volume=%h/.local/state/podpot:%h/.local/state/podpot
-```
-
-Crea los directorios en el anfitrión antes de arrancar
-si no existen. Sin montaje alcanzable o escribible,
-Ajustes se enseña en solo lectura con el montaje exacto
-que falta: no se finge persistencia en memoria ni dentro
-del contenedor. HOME completo sigue siendo fase 6.
+El despliegue completo monta HOME entero en escritura y
+en la misma ruta dentro y fuera —`Volume=%h:%h`, ver
+[`docs/despliegue.md`](despliegue.md)—, y ajustes y
+estado viven dentro sin montaje propio. Sin HOME
+alcanzable o escribible, Ajustes se enseña en
+solo lectura con el montaje exacto que falta: no se
+finge
+persistencia en memoria ni dentro del contenedor.
 
 ## Qué se guarda
 

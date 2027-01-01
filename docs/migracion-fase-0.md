@@ -1,5 +1,10 @@
 # Migración a la fase 0 de podpot
 
+*Histórico de la fase 0. La puerta de instalación vigente
+es [`docs/despliegue.md`](despliegue.md), con el despliegue
+completo de HOME entero y sockets; esta guía se conserva
+para quien venga de compose, SQLite u OIDC opcional.*
+
 Guía para pasar de un despliegue anterior —compose, SQLite y OIDC
 opcional— al despliegue de la fase 0: contenedor rootless con su propio
 Quadlet, OIDC genérico obligatorio fuera de loopback con lista permitida,

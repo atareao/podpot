@@ -64,16 +64,13 @@ con su copia previa, y vuelve al horario de paquete.
 La verdad del horario es systemd; *Ajustes* no guarda
 una segunda hora.
 
-Sin el montaje del directorio de drop-ins la hora se
-enseña en solo lectura con el montaje exacto:
-
-`Volume=%h/.config/systemd/user/podman-auto-update.timer.d:%h/.config/systemd/user/podman-auto-update.timer.d`
-
-Crea el directorio en el anfitrión antes de arrancar
-si no existe. Activar, parar y lanzar la inmediata
-van por D-Bus y no necesitan ese montaje. No se
-adelanta HOME completo: es un montaje mínimo más,
-como los de ajustes y estado.
+El directorio de drop-ins vive dentro de HOME y el
+despliegue completo monta HOME entero —`Volume=%h:%h`,
+ver [`docs/despliegue.md`](despliegue.md)—, sin montaje
+propio. Sin HOME alcanzable la hora se enseña en solo
+lectura con el montaje exacto que falta. Activar, parar
+y lanzar la inmediata van por D-Bus y no necesitan ese
+montaje.
 
 ## La inmediata
 

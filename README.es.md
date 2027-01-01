@@ -150,9 +150,9 @@ solo por esta página. Ver
 Ajustes ya está: las preferencias persisten en HOME
 (`~/.config/podpot/settings.toml`), se aplican sin reiniciar
 y enseñan de dónde sale cada valor, con el estado de
-actualizaciones separado y sin base de datos; sin los
-montajes mínimos la página es de solo lectura y nombra el
-montaje exacto. La política por defecto manda en los
+actualizaciones separado y sin base de datos; sin HOME
+montado la página es de solo lectura y nombra el montaje
+exacto. La política por defecto manda en los
 servicios nuevos y se puede aplicar a los existentes con
 lista exacta; la comprobación periódica, el plazo de
 vuelta atrás y la ventana automática ya mandan. Ver
@@ -209,15 +209,26 @@ que duerme fuera de ventana. Ver
 [`docs/vuelta-atras-manual.md`](docs/vuelta-atras-manual.md)
 y [`docs/vuelta-atras-automatica.md`](docs/vuelta-atras-automatica.md).
 
-Lo que podpot **todavía no es**, cada cosa con su fase:
-el despliegue especificado completo con el HOME
-entero montado e interfaz bilingüe (fase 6). Las fases 0
+El despliegue especificado completo ya está: el Quadlet
+de ejemplo monta HOME entero en escritura en la misma
+ruta dentro y fuera más el directorio de ejecución del
+usuario —bus y socket de Podman—, con journal, generador
+del anfitrión y zona horaria comentados en solo lectura,
+sin reetiquetado SELinux por defecto y cada pieza ausente
+degradada y dicha con su remedio exacto. Ver
+[`docs/despliegue.md`](docs/despliegue.md). Lo que podpot
+**todavía no es**, cada cosa con su fase: generador
+gobernado con su versión dicha, diagnóstico SELinux e
+identidad propia automática (fase 6, PR siguiente),
+publicación preparada con botón de versión (fase 6) e
+interfaz y guías bilingües (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
 seguro y ciclo de vida por capas), 3 (acciones completas y
 logs de journald), 4 (consumo, terminal y limpieza
 protegida) y 5 (actualizaciones gobernadas y ajustes)
-están cerradas en `development` al fusionar este cierre;
-ver `plans/PLAN-033-ARCHIVED.md`,
+están cerradas en `development`; la fase 6 está en curso
+con su PR 1 hecho en local; ver
+`plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`
 y la guía del editor
@@ -226,7 +237,8 @@ Nada de esto autoriza release: el ejemplo Quadlet aún tiene
 que probarse en una máquina real —generador montado y
 journal montado y leído de verdad, consumo y terminal
 contra Podman real, limpieza sin tocar lo referenciado en
-casa, ajustes persistidos con los montajes del ejemplo y
+casa, HOME entero montado con los referenciados
+repartidos editables, ajustes persistidos en HOME y
 política cambiada contra Podman real con la etiqueta
 efectiva comprobada tras recrear, temporizador contra
 systemd real, comprobación contra registros reales,
@@ -317,8 +329,13 @@ completo es obligatorio aunque el ejemplo publique el puerto solo en
 público declarado en `PODPOT_ALLOWED_HOSTS`; publicar en una IP de VPN es
 decisión tuya y no apaga OIDC. Fija una versión o un digest de imagen en
 producción y actualiza a mano; podpot no se autoactualiza a sí mismo. El
-socket de Podman montado equivale en la práctica a actuar como tu
-usuario rootless, y por eso la lista permitida no es opcional.
+ejemplo monta HOME entero en escritura en la misma ruta dentro y
+fuera más el directorio de ejecución del usuario; la guía de
+despliegue es [`docs/despliegue.md`](docs/despliegue.md), con qué
+monta cada línea, qué degrada sin ella y SELinux sin reetiquetado
+por defecto. El socket de Podman montado más HOME en escritura
+equivale en la práctica a actuar como tu usuario rootless, y por
+eso la lista permitida no es opcional.
 
 ¿Vienes de compose, SQLite u OIDC opcional? La guía de migración es
 [`docs/migracion-fase-0.md`](docs/migracion-fase-0.md): parar el
