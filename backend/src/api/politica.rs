@@ -318,7 +318,7 @@ async fn componer_plan(
     let tuberia = pipeline(state);
 
     for servicio in &resolucion.servicios {
-        let propia = servicio.protected || state.config.es_quadlet_propia(&servicio.id);
+        let propia = servicio.protected || state.identidad_actual().es_quadlet_propia(&servicio.id);
         if resolucion.aplicar_defecto && propia {
             exclusions.push(BloqueoDelPlan {
                 code: "protected_unit".to_owned(),
@@ -427,10 +427,9 @@ async fn componer_plan(
     }
     if destino == PoliticaDefecto::None
         && hay_cambios
-        && resolucion
-            .servicios
-            .iter()
-            .any(|servicio| servicio.protected || state.config.es_quadlet_propia(&servicio.id))
+        && resolucion.servicios.iter().any(|servicio| {
+            servicio.protected || state.identidad_actual().es_quadlet_propia(&servicio.id)
+        })
     {
         warnings.push(
             "quitar la política de podpot no corta nada: el panel sigue en marcha".to_owned(),
@@ -447,7 +446,7 @@ async fn componer_plan(
         requires_reauth: resolucion.aplicar_defecto
             || (destino == PoliticaDefecto::None
                 && resolucion.servicios.iter().any(|servicio| {
-                    (servicio.protected || state.config.es_quadlet_propia(&servicio.id))
+                    (servicio.protected || state.identidad_actual().es_quadlet_propia(&servicio.id))
                         && servicio.auto_update_policy.declared != "none"
                 })),
         files,
@@ -561,7 +560,7 @@ fn guarda(
     // declarada a una política activa: ya declarada a
     // mano y destino igual no activa nada nuevo.
     let propia_cambia = resolucion.servicios.iter().any(|servicio| {
-        (servicio.protected || state.config.es_quadlet_propia(&servicio.id))
+        (servicio.protected || state.identidad_actual().es_quadlet_propia(&servicio.id))
             && servicio.auto_update_policy.declared != destino.as_str()
     });
     if propia_cambia && destino != PoliticaDefecto::None {

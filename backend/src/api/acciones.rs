@@ -42,13 +42,23 @@ pub struct UltimasAcciones {
 pub async fn ultimas(State(state): State<AppState>) -> ApiResponse<UltimasAcciones> {
     let memoria = acciones::ventana();
 
-    let Some(identidad) = state.config.identidad_propia.as_ref() else {
+    // La unidad sale de la identidad resuelta: la declarada
+    // si está, si no la detectada inequívoca. Sin foto que
+    // la resuelva se construye una; en conflicto o sin señal
+    // no se elige journal en silencio.
+    let mut identidad = state.identidad_actual();
+    if identidad.unidad_para_journal().is_none() && identidad.status == "none" {
+        let _ = super::modelo::construir(&state).await;
+        identidad = state.identidad_actual();
+    }
+    let Some(unidad) = identidad.unidad_para_journal().map(str::to_owned) else {
         return ApiResponse::new(UltimasAcciones {
             source: "memory",
             journal: EstadoDeJournal::degradado(
-                "la unidad propia no está declarada: sin PODPOT_SELF_UNIT y \
-                 PODPOT_SELF_QUADLET no se sabe qué journal leer y no se \
-                 adivina ninguna unidad por nombre",
+                format!(
+                    "{} Sin unidad inequívoca no se sabe qué journal leer",
+                    identidad.message
+                ),
                 None,
             ),
             actions: memoria,
@@ -57,7 +67,7 @@ pub async fn ultimas(State(state): State<AppState>) -> ApiResponse<UltimasAccion
 
     match state
         .registros
-        .cola_de_unidad(&identidad.unit, ESCANEO_DE_JOURNAL)
+        .cola_de_unidad(&unidad, ESCANEO_DE_JOURNAL)
         .await
     {
         Ok(lineas) => {

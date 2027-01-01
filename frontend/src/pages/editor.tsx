@@ -296,6 +296,7 @@ export default function Editor({ modo }: Props) {
           available: false,
           message: detalle?.message ?? error.message,
           searched_paths: detalle?.searched_paths ?? [],
+          source: 'none',
         })
       } else if (error instanceof ErrorDeApi && error.code === 'reference_not_editable') {
         const detalle = detalleDe<DetalleNoEditable>(error)
@@ -467,6 +468,22 @@ export default function Editor({ modo }: Props) {
             message="Esta es la Quadlet de podpot"
             description="Se edita validada como las demás, pero no se aplica hasta el siguiente reinicio: guardar no corta el panel."
           />
+        )}
+
+        {modo !== 'referenciado' && generador?.available && (
+          <Paragraph type="secondary" style={{ margin: 0 }}>
+            Valida el generador del anfitrión{' '}
+            {generador.source === 'declared'
+              ? 'declarado en el despliegue'
+              : 'detectado en una ruta conocida'}
+            {generador.path !== undefined && (
+              <>
+                {' '}
+                en <Text code>{generador.path}</Text>
+              </>
+            )}
+            , versión {generador.version ?? 'desconocida'}.
+          </Paragraph>
         )}
 
         {sinGenerador && generador && (

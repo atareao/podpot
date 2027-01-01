@@ -11,7 +11,11 @@
 //!
 //! Sin generador alcanzable no se guarda ningún Quadlet. Es un estado
 //! declarado, no un error de arranque: abrir y leer sigue
-//! funcionando y guardar se bloquea con el motivo.
+//! funcionando y guardar se bloquea con el motivo y el montaje
+//! exacto. El generador es el del anfitrión montado, nunca uno
+//! empaquetado: al arrancar se le pide la versión sin efectos y
+//! se enseña, porque un generador de otra versión juzgando claves
+//! que el servidor no conoce —o al revés— se dice, no se disimula.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -64,6 +68,12 @@ pub struct EstadoGenerador {
     pub message: Option<String>,
     /// Las rutas buscadas cuando no hay ninguna.
     pub searched_paths: Vec<String>,
+    /// Quién manda la ruta: `declared`, `detected` o `none`.
+    pub source: String,
+    /// La versión leída en la sonda de arranque, si se leyó.
+    /// Sin ella es desconocida dicha, no compatibilidad supuesta.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// El puerto de validación: lo único que el pipeline conoce del
@@ -127,6 +137,18 @@ pub struct GeneradorQuadlet {
     home: Option<PathBuf>,
     /// El directorio de ejecución del despliegue, si se conoce.
     runtime: Option<PathBuf>,
+    /// El desenlace de la sonda de versión de arranque.
+    sonda: std::sync::RwLock<Sonda>,
+}
+
+/// Lo que la sonda de versión aprendió al arrancar.
+#[derive(Debug, Default)]
+struct Sonda {
+    /// La versión leída, si la salida traía una legible.
+    version: Option<String>,
+    /// Por qué no corre dentro, si no corre: guardar se
+    /// bloquea con este motivo y el montaje exacto.
+    error: Option<String>,
 }
 
 impl GeneradorQuadlet {
@@ -154,6 +176,50 @@ impl GeneradorQuadlet {
             ruta,
             home,
             runtime,
+            sonda: std::sync::RwLock::new(Sonda::default()),
+        }
+    }
+
+    /// La sonda de arranque: pedir la versión sin efectos.
+    ///
+    /// Salida sin versión legible es desconocida dicha y el
+    /// generador sigue disponible —un generador viejo puede
+    /// rechazar la bandera y juzgar bien en `--dryrun`—. Si
+    /// no se puede ejecutar o el cargador dinámico lo tumba
+    /// por librerías, no está alcanzable: el montado no corre
+    /// dentro y guardar se bloquea con el error.
+    pub async fn detectar(&self) {
+        let Some(ruta) = &self.ruta else {
+            return;
+        };
+        let desenlace = sondear_version(ruta).await;
+        let mut sonda = self
+            .sonda
+            .write()
+            .unwrap_or_else(|envenenado| envenenado.into_inner());
+        match desenlace {
+            Ok(version) => sonda.version = version,
+            Err(motivo) => sonda.error = Some(motivo),
+        }
+    }
+
+    /// El mensaje de sin generador con el montaje exacto.
+    fn mensaje_sin_generador(&self) -> String {
+        match &self.declarada {
+            Some(ruta) => format!(
+                "el generador Quadlet declarado en {} no existe dentro del contenedor: monta Volume={}:{}:ro en el Quadlet de podpot o corrige PODPOT_QUADLET_GENERATOR; la declarada manda y no se cae a otra ruta en silencio. Sin generador alcanzable el editor queda en solo lectura",
+                ruta.display(),
+                ruta.display(),
+                ruta.display()
+            ),
+            None => format!(
+                "el generador Quadlet no está alcanzable: monta el del anfitrión en solo lectura en la ruta que tu distribución tenga —{}— y declara PODPOT_QUADLET_GENERATOR con esa ruta si no es una conocida. Sin generador alcanzable el editor queda en solo lectura",
+                RUTAS_CONOCIDAS
+                    .iter()
+                    .map(|ruta| format!("Volume={ruta}:{ruta}:ro"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         }
     }
 
@@ -190,12 +256,16 @@ impl GeneradorQuadlet {
         candidatos: &[(String, String)],
     ) -> Result<(), EditorError> {
         let Some(ruta) = &self.ruta else {
-            return Err(self.no_alcanzable(
-                "el generador Quadlet no está alcanzable: montar el del anfitrión \
-                 y declarar PODPOT_QUADLET_GENERATOR para poder guardar"
-                    .to_owned(),
-            ));
+            return Err(self.no_alcanzable(self.mensaje_sin_generador()));
         };
+        if let Some(error) = &self
+            .sonda
+            .read()
+            .unwrap_or_else(|envenenado| envenenado.into_inner())
+            .error
+        {
+            return Err(self.no_alcanzable(error.clone()));
+        }
 
         let contexto = preparar_contexto(raiz, candidatos)
             .await
@@ -221,7 +291,12 @@ impl GeneradorQuadlet {
         }
 
         let mut hijo = comando.spawn().map_err(|causa| {
-            self.no_alcanzable(format!("no se pudo ejecutar el generador Quadlet: {causa}"))
+            self.no_alcanzable(format!(
+                "no se pudo ejecutar el generador Quadlet en {}: {causa}. Revisa el montaje Volume={}:{}:ro y que el binario corra dentro de la imagen",
+                ruta.display(),
+                ruta.display(),
+                ruta.display()
+            ))
         })?;
 
         let salida = hijo.stdout.take().map(leer_acotado);
@@ -286,29 +361,49 @@ impl GeneradorQuadlet {
 #[async_trait]
 impl ValidadorQuadlet for GeneradorQuadlet {
     fn estado(&self) -> EstadoGenerador {
-        match &self.ruta {
-            Some(ruta) => EstadoGenerador {
+        let sonda = self
+            .sonda
+            .read()
+            .unwrap_or_else(|envenenado| envenenado.into_inner());
+        let source = if self.declarada.is_some() {
+            "declared"
+        } else if self.ruta.is_some() {
+            "detected"
+        } else {
+            "none"
+        }
+        .to_owned();
+        match (&self.ruta, &sonda.error) {
+            (Some(ruta), None) => EstadoGenerador {
                 available: true,
                 path: Some(ruta.display().to_string()),
                 message: None,
                 searched_paths: Vec::new(),
+                source,
+                version: sonda.version.clone(),
             },
-            None => EstadoGenerador {
+            (Some(ruta), Some(error)) => EstadoGenerador {
+                available: false,
+                path: Some(ruta.display().to_string()),
+                message: Some(error.clone()),
+                searched_paths: vec![ruta.display().to_string()],
+                source,
+                version: None,
+            },
+            (None, _) => EstadoGenerador {
                 available: false,
                 path: self
                     .declarada
                     .as_ref()
                     .map(|ruta| ruta.display().to_string()),
-                message: Some(
-                    "el generador Quadlet no está alcanzable: montar el del \
-                     anfitrión y declarar PODPOT_QUADLET_GENERATOR para poder guardar"
-                        .to_owned(),
-                ),
+                message: Some(self.mensaje_sin_generador()),
                 searched_paths: self
                     .buscadas()
                     .iter()
                     .map(|ruta| ruta.display().to_string())
                     .collect(),
+                source,
+                version: None,
             },
         }
     }
@@ -330,6 +425,90 @@ impl ValidadorQuadlet for GeneradorQuadlet {
     ) -> Result<(), EditorError> {
         self.juzgar(raiz, candidatos).await
     }
+}
+
+/// Pide la versión al generador sin efectos, con plazo corto.
+///
+/// `Ok(Some)` con la versión leída, `Ok(None)` si corre pero
+/// su salida no trae una legible y `Err` con el motivo si no
+/// corre dentro —ejecución imposible, plazo o cargador
+/// dinámico sin librerías—.
+async fn sondear_version(ruta: &Path) -> Result<Option<String>, String> {
+    let mut comando = tokio::process::Command::new(ruta);
+    comando
+        .arg("-version")
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let mut hijo = comando.spawn().map_err(|causa| {
+        format!(
+            "el generador Quadlet montado en {} no corre dentro del contenedor: {causa}. Revisa el montaje Volume={}:{}:ro y casa la distribución del anfitrión con la imagen base; sin generador que corra el editor queda en solo lectura",
+            ruta.display(),
+            ruta.display(),
+            ruta.display()
+        )
+    })?;
+    let salida = hijo.stdout.take().map(leer_acotado);
+    let errores = hijo.stderr.take().map(leer_acotado);
+    let salida = tokio::spawn(async move {
+        match salida {
+            Some(futuro) => futuro.await,
+            None => Vec::new(),
+        }
+    });
+    let errores = tokio::spawn(async move {
+        match errores {
+            Some(futuro) => futuro.await,
+            None => Vec::new(),
+        }
+    });
+    let estado = match tokio::time::timeout(Duration::from_secs(2), hijo.wait()).await {
+        Ok(Ok(estado)) => estado,
+        Ok(Err(causa)) => {
+            salida.abort();
+            errores.abort();
+            return Err(format!(
+                "el generador Quadlet montado en {} no terminó de forma usable al pedirle la versión: {causa}; el editor queda en solo lectura",
+                ruta.display()
+            ));
+        }
+        Err(_) => {
+            let _ = hijo.kill().await;
+            salida.abort();
+            errores.abort();
+            return Err(format!(
+                "el generador Quadlet montado en {} no contestó a la sonda de versión en 2 segundos; el editor queda en solo lectura",
+                ruta.display()
+            ));
+        }
+    };
+    let texto = format!(
+        "{}{}",
+        String::from_utf8_lossy(&salida.await.unwrap_or_default()),
+        String::from_utf8_lossy(&errores.await.unwrap_or_default())
+    );
+    if let Some(version) = crate::despliegue::version_de_texto(&texto) {
+        return Ok(Some(version));
+    }
+    // Sin versión legible: si el cargador dinámico lo tumbó,
+    // no corre dentro; si solo rechazó la bandera, juzgará
+    // en --dryrun y la versión queda desconocida dicha.
+    let cargador = [
+        "error while loading shared libraries",
+        "cannot open shared object",
+        "GLIBC_",
+        "version `GLIBC",
+    ];
+    if !estado.success() && cargador.iter().any(|marca| texto.contains(marca)) {
+        return Err(format!(
+            "el generador Quadlet montado en {} no corre dentro del contenedor por librerías: {}. Casa la distribución del anfitrión con la imagen base; sin generador que corra el editor queda en solo lectura",
+            ruta.display(),
+            texto.trim().lines().next().unwrap_or_default()
+        ));
+    }
+    Ok(None)
 }
 
 /// Si la salida del generador trae el bloque de la unidad esperada.
@@ -558,12 +737,15 @@ pub mod fake {
         /// para medir que un conjunto no escribe ninguno.
         RechazaEn(String, String),
         NoAlcanzable,
+        /// Montado pero sin correr dentro por librerías.
+        NoCorre,
     }
 
     /// Un generador en memoria que contesta lo que se le programó.
     #[derive(Debug)]
     pub struct FakeGenerador {
         modo: Modo,
+        version: Option<String>,
         llamadas: AtomicU32,
         contextos: Mutex<Vec<Vec<String>>>,
         conjuntos: Mutex<Vec<Vec<String>>>,
@@ -590,9 +772,22 @@ pub mod fake {
             Self::con(Modo::NoAlcanzable)
         }
 
+        /// Un doble montado que no corre dentro por librerías.
+        pub fn no_corre() -> Self {
+            Self::con(Modo::NoCorre)
+        }
+
+        /// Un doble que valida y dice esta versión en la sonda.
+        pub fn con_version(version: &str) -> Self {
+            let mut doble = Self::con(Modo::Valida);
+            doble.version = Some(version.to_owned());
+            doble
+        }
+
         fn con(modo: Modo) -> Self {
             Self {
                 modo,
+                version: None,
                 llamadas: AtomicU32::new(0),
                 contextos: Mutex::new(Vec::new()),
                 conjuntos: Mutex::new(Vec::new()),
@@ -636,9 +831,14 @@ pub mod fake {
                 }
                 Modo::RechazaEn(_, _) => Ok(()),
                 Modo::NoAlcanzable => Err(EditorError::GeneradorNoAlcanzable {
-                    motivo: "el generador Quadlet no está alcanzable".to_owned(),
+                    motivo: "el generador Quadlet no está alcanzable: monta Volume=/usr/lib/systemd/user-generators/podman-user-generator:/usr/lib/systemd/user-generators/podman-user-generator:ro".to_owned(),
                     ruta: None,
                     buscadas: vec!["/ruta/buscada/podman-user-generator".into()],
+                }),
+                Modo::NoCorre => Err(EditorError::GeneradorNoAlcanzable {
+                    motivo: "el generador Quadlet montado no corre dentro del contenedor por librerías: casa la distribución del anfitrión con la imagen base".to_owned(),
+                    ruta: Some("/ruta/de/prueba/podman-user-generator".into()),
+                    buscadas: vec!["/ruta/de/prueba/podman-user-generator".into()],
                 }),
             }
         }
@@ -651,14 +851,26 @@ pub mod fake {
                 Modo::NoAlcanzable => EstadoGenerador {
                     available: false,
                     path: None,
-                    message: Some("el generador Quadlet no está alcanzable".to_owned()),
+                    message: Some("el generador Quadlet no está alcanzable: monta Volume=/usr/lib/systemd/user-generators/podman-user-generator:/usr/lib/systemd/user-generators/podman-user-generator:ro".to_owned()),
                     searched_paths: vec!["/ruta/buscada/podman-user-generator".to_owned()],
+                    source: "none".to_owned(),
+                    version: None,
+                },
+                Modo::NoCorre => EstadoGenerador {
+                    available: false,
+                    path: Some("/ruta/de/prueba/podman-user-generator".to_owned()),
+                    message: Some("el generador Quadlet montado no corre dentro del contenedor por librerías: casa la distribución del anfitrión con la imagen base".to_owned()),
+                    searched_paths: vec!["/ruta/de/prueba/podman-user-generator".to_owned()],
+                    source: "declared".to_owned(),
+                    version: None,
                 },
                 _ => EstadoGenerador {
                     available: true,
                     path: Some("/ruta/de/prueba/podman-user-generator".to_owned()),
                     message: None,
                     searched_paths: Vec::new(),
+                    source: "detected".to_owned(),
+                    version: self.version.clone(),
                 },
             }
         }
@@ -728,7 +940,7 @@ pub mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::{genero_la_unidad, salida_ensenada};
+    use super::{GeneradorQuadlet, ValidadorQuadlet, genero_la_unidad, salida_ensenada};
 
     /// La salida enseñada es la cola recortada con su marca, y los
     /// errores van delante de la salida normal.
@@ -777,5 +989,88 @@ mod tests {
             salida_ensenada(b"fallo\n", b"unidad generada\n"),
             "fallo\nunidad generada"
         );
+    }
+
+    /// Un generador de mentira ejecutable en un temporal.
+    fn generador_de_mentira(cuerpo: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temporal");
+        let ruta = dir.path().join("podman-user-generator");
+        std::fs::write(&ruta, format!("#!/bin/sh\n{cuerpo}\n")).expect("script");
+        std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o755))
+            .expect("ejecutable");
+        (dir, ruta)
+    }
+
+    /// La sonda lee la versión y el estado la enseña con su
+    /// origen declarado.
+    #[tokio::test]
+    async fn la_sonda_lee_la_version() {
+        let (_dir, ruta) = generador_de_mentira("echo 'podman version 5.4.2'");
+        let generador = GeneradorQuadlet::new(Some(ruta), None, None);
+        generador.detectar().await;
+        let estado = generador.estado();
+        assert!(estado.available, "{estado:?}");
+        assert_eq!(estado.source, "declared");
+        assert_eq!(estado.version.as_deref(), Some("5.4.2"));
+    }
+
+    /// Sin versión legible sigue disponible: desconocida
+    /// dicha, no compatibilidad inventada.
+    #[tokio::test]
+    async fn sin_version_legible_sigue_disponible() {
+        let (_dir, ruta) =
+            generador_de_mentira("echo 'flag provided but not defined: -version' >&2; exit 2");
+        let generador = GeneradorQuadlet::new(Some(ruta), None, None);
+        generador.detectar().await;
+        let estado = generador.estado();
+        assert!(estado.available, "{estado:?}");
+        assert_eq!(estado.version, None);
+    }
+
+    /// Montado sin correr por librerías: no alcanzable con
+    /// el error y guardar bloqueado.
+    #[tokio::test]
+    async fn montado_sin_correr_bloquea_guardar() {
+        let (dir, ruta) = generador_de_mentira(
+            "echo 'error while loading shared libraries: libsystemd.so.0: cannot open shared object file' >&2; exit 127",
+        );
+        let generador = GeneradorQuadlet::new(Some(ruta), None, None);
+        generador.detectar().await;
+        let estado = generador.estado();
+        assert!(!estado.available, "{estado:?}");
+        assert!(
+            estado
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("librerías"),
+            "{estado:?}"
+        );
+        let error = generador
+            .validar(dir.path(), "web.container", "[Container]\nImage=nginx\n")
+            .await
+            .expect_err("guardar bloqueado");
+        assert!(error.to_string().contains("librerías"), "{error}");
+    }
+
+    /// La declarada que falta manda: montaje exacto y sin
+    /// caer a otra ruta en silencio.
+    #[test]
+    fn declarada_que_falta_dice_el_montaje_exacto() {
+        let generador = GeneradorQuadlet::new(
+            Some("/no-existe-podpot/podman-user-generator".into()),
+            None,
+            None,
+        );
+        let estado = generador.estado();
+        assert!(!estado.available);
+        assert_eq!(estado.source, "declared");
+        let mensaje = estado.message.unwrap_or_default();
+        assert!(
+            mensaje.contains("Volume=/no-existe-podpot/podman-user-generator:/no-existe-podpot/podman-user-generator:ro"),
+            "{mensaje}"
+        );
+        assert!(mensaje.contains("no se cae a otra ruta"), "{mensaje}");
     }
 }

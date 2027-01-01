@@ -21,6 +21,8 @@ use super::{
 pub struct FakeInventario {
     /// La foto a entregar, o `None` para fingir la capa caída.
     foto: std::sync::Mutex<Option<Inventario>>,
+    /// La versión del servidor a decir, si se programó.
+    version: Option<String>,
 }
 
 impl FakeInventario {
@@ -28,6 +30,7 @@ impl FakeInventario {
     pub fn new() -> Self {
         Self {
             foto: std::sync::Mutex::new(Some(Inventario::default())),
+            version: None,
         }
     }
 
@@ -35,6 +38,7 @@ impl FakeInventario {
     pub fn con(foto: Inventario) -> Self {
         Self {
             foto: std::sync::Mutex::new(Some(foto)),
+            version: None,
         }
     }
 
@@ -42,7 +46,14 @@ impl FakeInventario {
     pub fn caido() -> Self {
         Self {
             foto: std::sync::Mutex::new(None),
+            version: None,
         }
+    }
+
+    /// Dice esta versión del servidor en la lectura.
+    pub fn con_version(mut self, version: &str) -> Self {
+        self.version = Some(version.to_owned());
+        self
     }
 
     /// Sustituye la foto: el mundo cambió entre dos lecturas.
@@ -62,6 +73,10 @@ impl Default for FakeInventario {
 
 #[async_trait]
 impl FuenteInventario for FakeInventario {
+    async fn version(&self) -> Option<String> {
+        self.version.clone()
+    }
+
     async fn inventario(&self) -> Result<Inventario, PodmanError> {
         let foto = self
             .foto

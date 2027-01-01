@@ -342,7 +342,7 @@ pub(crate) fn exige_parada(servicio: &Servicio) -> bool {
 /// sabe si corre: tampoco se borra a ciegas.
 fn bloqueos_de_servicio(state: &AppState, servicio: &Servicio) -> Vec<BloqueoDelPlan> {
     let mut bloqueos = Vec::new();
-    if servicio.protected || state.config.es_quadlet_propia(&servicio.id) {
+    if servicio.protected || state.identidad_actual().es_quadlet_propia(&servicio.id) {
         bloqueos.push(BloqueoDelPlan {
             code: "protected_unit".to_owned(),
             message: "esta es la unidad de podpot y no se puede borrar desde el panel".to_owned(),
@@ -473,7 +473,7 @@ async fn resolver_tarjeta(state: &AppState, card_id: &str) -> Result<Resolucion,
     if tarjeta.protected
         || servicios
             .iter()
-            .any(|s| state.config.es_quadlet_propia(&s.id))
+            .any(|s| state.identidad_actual().es_quadlet_propia(&s.id))
     {
         bloqueos.push(BloqueoDelPlan {
             code: "protected_unit".to_owned(),

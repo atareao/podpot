@@ -62,7 +62,7 @@ beforeEach(() => {
     content: '[Container]\nImage=web\n',
     fingerprint: HUELLA,
     backups: [],
-    generator: { available: true, searched_paths: [] },
+    generator: { available: true, searched_paths: [], source: 'detected' },
     protected: false,
   })
   vi.mocked(restaurarCopia).mockResolvedValue({

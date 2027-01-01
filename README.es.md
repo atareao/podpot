@@ -215,19 +215,26 @@ ruta dentro y fuera más el directorio de ejecución del
 usuario —bus y socket de Podman—, con journal, generador
 del anfitrión y zona horaria comentados en solo lectura,
 sin reetiquetado SELinux por defecto y cada pieza ausente
-degradada y dicha con su remedio exacto. Ver
+degradada y dicha con su remedio exacto. El generador es
+el del anfitrión montado y nunca uno empaquetado: sin
+declararlo se prueban las rutas conocidas y la zona de
+despliegue de la pantalla principal dice cuál responde,
+con qué versión y si difiere de la del servidor; la
+identidad propia se reconoce también sin declararla
+—contenedor propio cruzado con el inventario—, con lo
+declarado mandando y la unión protegida en conflicto; y
+el modo SELinux se lee y se enseña con su diagnóstico y
+salidas sin desactivarlo. Ver
 [`docs/despliegue.md`](docs/despliegue.md). Lo que podpot
-**todavía no es**, cada cosa con su fase: generador
-gobernado con su versión dicha, diagnóstico SELinux e
-identidad propia automática (fase 6, PR siguiente),
-publicación preparada con botón de versión (fase 6) e
-interfaz y guías bilingües (fase 6). Las fases 0
+**todavía no es**, cada cosa con su fase: publicación
+preparada con botón de versión (fase 6) e interfaz y
+guías bilingües (fase 6). Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
 seguro y ciclo de vida por capas), 3 (acciones completas y
 logs de journald), 4 (consumo, terminal y limpieza
 protegida) y 5 (actualizaciones gobernadas y ajustes)
 están cerradas en `development`; la fase 6 está en curso
-con su PR 1 hecho en local; ver
+con sus PR 1 y 2 hechos; ver
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`

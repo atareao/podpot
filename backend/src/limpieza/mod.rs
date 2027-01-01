@@ -838,6 +838,7 @@ mod tests {
                 externals: Vec::new(),
                 unsupported_files: Vec::new(),
                 discrepancies: Vec::new(),
+                self_identity: crate::despliegue::IdentidadResuelta::solo_declarada(None),
             },
             inventario: Some(inventario),
             bloqueos: Vec::new(),

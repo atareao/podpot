@@ -31,6 +31,27 @@ vi.mock('../api/acciones', () => ({
   }),
 }))
 
+vi.mock('../api/despliegue', () => ({
+  obtenerDespliegue: vi.fn().mockResolvedValue({
+    generator: {
+      available: true,
+      path: '/usr/lib/systemd/user-generators/podman-user-generator',
+      searched_paths: [],
+      source: 'detected',
+      version: '5.4.2',
+    },
+    podman_version: '5.4.2',
+    self_identity: {
+      status: 'detected',
+      source: 'detected',
+      detected: [{ unit: 'podpot.service', quadlet: 'podpot.container' }],
+      protected: [{ unit: 'podpot.service', quadlet: 'podpot.container' }],
+      message: 'identidad propia detectada en la prueba',
+    },
+    selinux: { status: 'absent', message: 'sin SELinux en la prueba' },
+  }),
+}))
+
 vi.mock('../api/quadlets', () => ({
   obtenerQuadlet: vi.fn(),
 }))

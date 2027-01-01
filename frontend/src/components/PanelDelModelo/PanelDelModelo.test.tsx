@@ -811,7 +811,7 @@ describe('panel del modelo', () => {
   })
 
   const HUELLA_PLAN = { size: 42, modified_at: 1, digest: 'abc' }
-  const GENERADOR_OK = { available: true, searched_paths: [] }
+  const GENERADOR_OK = { available: true, searched_paths: [], source: 'detected' }
 
   it('mover enseña el plan exacto y la unión antes de confirmar', async () => {
     const usuario = userEvent.setup()

@@ -74,6 +74,7 @@ pub(crate) async fn construir(state: &AppState) -> InstantaneaModelo {
     // Las marcas salen del estado anotado y caducan solas:
     // disponible si cambió la imagen, revertida si caducó
     // el bloqueo, vuelta atrás si la anterior ya no está.
+    state.recordar_identidad(foto.self_identity.clone());
     crate::comprobacion::aplicar_marcas(
         &mut foto,
         &state.estado_actualizaciones,

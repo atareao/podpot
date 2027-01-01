@@ -172,9 +172,11 @@ pub const ALLOWED_HOSTS_VAR: &str = "PODPOT_ALLOWED_HOSTS";
 
 /// La variable con la unidad propia declarada, por ejemplo `podpot.service`.
 ///
-/// Junto a [`SELF_QUADLET_VAR`] declara la identidad propia provisional:
-/// parar esa unidad se bloquea y reiniciarla pide reautenticación. Sin
-/// declaración podpot no adivina por nombre.
+/// Junto a [`SELF_QUADLET_VAR`] declara la identidad propia:
+/// parar esa unidad se bloquea y reiniciarla pide reautenticación.
+/// Lo declarado manda si está; sin declaración la detección por
+/// contenedor propio cubre su ausencia y sin señal no se adivina
+/// por nombre.
 pub const SELF_UNIT_VAR: &str = "PODPOT_SELF_UNIT";
 
 /// La variable con el fichero Quadlet propio declarado, por ejemplo
@@ -604,9 +606,16 @@ pub struct Config {
     pub secret: Option<SecretString>,
     /// La identidad propia declarada, si el despliegue la declara.
     ///
-    /// `None` sin `PODPOT_SELF_UNIT`/`PODPOT_SELF_QUADLET`: no hay unidad
-    /// protegida y no se adivina ninguna por nombre.
+    /// `None` sin `PODPOT_SELF_UNIT`/`PODPOT_SELF_QUADLET`: la
+    /// detección por contenedor propio cubre su ausencia y sin
+    /// señal no se adivina ninguna por nombre.
     pub identidad_propia: Option<IdentidadPropia>,
+    /// El identificador del contenedor propio, si el despliegue
+    /// lo deja ver. No sale del entorno: lo resuelve el arranque
+    /// desde `/run/.containerenv` o el cgroup del proceso y lo
+    /// deja aquí para que cada foto resuelva la identidad
+    /// contra su inventario. `None` fuera de un contenedor.
+    pub contenedor_propio_id: Option<String>,
     /// La ruta declarada del generador Quadlet, si se declaró.
     ///
     /// `None` sin [`QUADLET_GENERATOR_VAR`]: la implementación real
@@ -697,6 +706,7 @@ impl Config {
             auth,
             secret,
             identidad_propia: identidad_propia(&leer)?,
+            contenedor_propio_id: None,
             quadlet_generator: quadlet_generator(&leer)?,
             journalctl: journalctl(&leer)?,
             journal_dirs: journal_dirs(&leer)?,
@@ -799,11 +809,19 @@ impl Config {
 
         let propia = match &self.identidad_propia {
             Some(propia) => format!(
-                " unidad_propia={} quadlet_propia={}",
+                " unidad_propia={} quadlet_propia={} identidad=declarada",
                 propia.unit, propia.quadlet
             ),
-            None => String::new(),
+            None => " identidad=sin-declarar".to_owned(),
         };
+        let propia = format!(
+            "{propia} contenedor_propio={}",
+            if self.contenedor_propio_id.is_some() {
+                "detectado"
+            } else {
+                "sin-detectar"
+            }
+        );
 
         format!(
             "bind_address={} systemd={} log_filter={} panel={} quadlets={} podman_socket={} \

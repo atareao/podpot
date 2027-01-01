@@ -15,6 +15,7 @@ pub mod borrado;
 pub mod build;
 pub mod comprobacion;
 pub mod consumo;
+pub mod despliegue;
 pub mod down;
 pub mod editor;
 pub mod health;
@@ -153,6 +154,7 @@ pub fn router(state: AppState) -> Router {
     // acordarse.
     let lecturas = Router::new()
         .route("/model", get(modelo::instantanea))
+        .route("/deployment", get(despliegue::obtener))
         .route("/actions", get(acciones::ultimas))
         .route("/settings", get(ajustes::obtener_ajustes))
         .route(

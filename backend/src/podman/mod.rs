@@ -456,6 +456,15 @@ pub trait TerminalPodman: Send + Sync + fmt::Debug {
 pub trait FuenteInventario: Send + Sync + fmt::Debug {
     /// La foto completa del inventario, o el error que la impide.
     async fn inventario(&self) -> Result<Inventario, PodmanError>;
+
+    /// La versión del servidor Podman, si se puede leer.
+    ///
+    /// Para contrastarla con la del generador montado: un
+    /// generador de otra versión juzgando se dice. Sin
+    /// lectura es desconocida y no tumba nada.
+    async fn version(&self) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]

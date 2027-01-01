@@ -89,7 +89,7 @@ function abierto(campos: Partial<ContenidoAbierto> = {}): ContenidoAbierto {
     content: CONTENIDO,
     fingerprint: HUELLA,
     backups: [],
-    generator: { available: true, path: '/usr/lib/podman/quadlet', searched_paths: [] },
+    generator: { available: true, path: '/usr/lib/podman/quadlet', searched_paths: [], source: 'detected' },
     protected: false,
     ...campos,
   }
@@ -215,6 +215,7 @@ beforeEach(() => {
     available: true,
     path: '/usr/lib/podman/quadlet',
     searched_paths: [],
+    source: 'detected',
   })
   vi.mocked(obtenerAjustes).mockResolvedValue(ajustesConDefecto('none'))
 })
@@ -337,6 +338,7 @@ describe('editor de texto', () => {
           available: false,
           message: 'no se encuentra el generador Quadlet',
           searched_paths: ['/usr/lib/podman/quadlet'],
+          source: 'none',
         },
       }),
     )

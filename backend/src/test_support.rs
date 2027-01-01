@@ -605,6 +605,26 @@ pub async fn entorno_oidc_con_extra(
     montar_con_vars(systemd, None, &vars, Arc::new(FakeJournal::new())).await
 }
 
+/// Un entorno para la lectura de despliegue: systemd,
+/// inventario y generador inyectados, con variables extra
+/// para la identidad declarada y el id propio de pruebas.
+pub async fn entorno_con_despliegue(
+    systemd: Arc<dyn SystemdClient>,
+    inventario: Arc<dyn FuenteInventario>,
+    generador: Arc<FakeGenerador>,
+    extra: &[(&str, &str)],
+) -> Entorno {
+    montar_con_todo(
+        systemd,
+        None,
+        extra,
+        Arc::new(FakeJournal::new()),
+        inventario,
+        generador,
+    )
+    .await
+}
+
 /// Un entorno con el doble del generador que se le inyecte.
 ///
 /// Es la puerta del editor: la prueba programa si el generador valida,
@@ -893,7 +913,7 @@ pub fn config_de_prueba_con_vars(
         .expect("la ruta de casa de prueba es UTF-8")
         .to_owned();
 
-    Config::from_source(|clave| match clave {
+    let mut config = Config::from_source(|clave| match clave {
         "BIND_ADDRESS" => Some("127.0.0.1:8080".to_owned()),
         "PODPOT_SYSTEMD" => Some("fake".to_owned()),
         "PODPOT_STATIC_DIR" => panel.clone(),
@@ -916,7 +936,15 @@ pub fn config_de_prueba_con_vars(
             .find(|(nombre, _)| *nombre == otra)
             .map(|(_, valor)| (*valor).to_owned()),
     })
-    .expect("la configuración de prueba tiene que ser válida")
+    .expect("la configuración de prueba tiene que ser válida");
+    // Solo de pruebas: el id del contenedor propio no es una
+    // variable del producto; en producción lo resuelve el
+    // arranque desde containerenv o el cgroup.
+    config.contenedor_propio_id = extra
+        .iter()
+        .find(|(nombre, _)| *nombre == "PODPOT_TEST_OWN_CONTAINER_ID")
+        .map(|(_, valor)| (*valor).to_owned());
+    config
 }
 
 /// Un cliente que falla siempre, con el error que diga su fábrica.
