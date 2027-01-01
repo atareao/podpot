@@ -271,7 +271,7 @@ describe('diálogo de terminal', () => {
     ).toBeInTheDocument()
     expect(
       within(dialogo).getByText(
-        'el contenedor no tiene ninguna shell de la lista (/bin/bash, /bin/sh, /bin/ash): no se inventa una',
+        'El contenedor no tiene shell: no se inventa una.',
       ),
     ).toBeInTheDocument()
     expect(diagnosticarTerminal).toHaveBeenCalledWith('web.container')

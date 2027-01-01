@@ -614,7 +614,7 @@ describe('borrado por capas desde el panel', () => {
     await usuario.click(within(dialogo).getByRole('button', { name: 'Sí, borrar' }))
 
     expect(
-      await within(dialogo).findByText('el objetivo cambió desde el plan'),
+      await within(dialogo).findByText('El borrado está bloqueado.'),
     ).toBeInTheDocument()
     expect(vi.mocked(obtenerModelo)).toHaveBeenCalledTimes(1)
   })

@@ -506,7 +506,7 @@ describe('editor de texto', () => {
     await usuario.click(screen.getByRole('button', { name: 'Crear' }))
 
     expect(
-      await screen.findByText('ya existe una quadlet con ese nombre'),
+      await screen.findByText('Ya existe un archivo con ese nombre.'),
     ).toBeInTheDocument()
     expect(screen.queryByText(/Panel \//)).not.toBeInTheDocument()
   })

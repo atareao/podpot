@@ -128,7 +128,7 @@ describe('Consumo', () => {
     })
     expect(within(grupo).getByText('12.3 %')).toBeInTheDocument()
     expect(within(grupo).getByText('26.0 MiB')).toBeInTheDocument()
-    expect(within(grupo).getByText('of 512.0 MiB')).toBeInTheDocument()
+    expect(within(grupo).getByText(/of 512\.0 MiB/)).toBeInTheDocument()
     expect(
       within(grupo).getByText(
         'Partial: 2 of 3 running services with a sample, 2 with CPU',
