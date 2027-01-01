@@ -342,8 +342,30 @@ if grep -qiE 'comprobación en seco ya está|comprobación periódica ya está' 
     fail "README.es.md vende la comprobación como hecha"
 fi
 
+# Fase 5 PR 4: la comprobación sin descargar es el
+# estado; actualizar desde la lista, la periódica y la
+# vuelta atrás no se venden como hechos.
+if [ ! -f docs/comprobacion-actualizaciones.md ]; then
+    fail "falta la guía de comprobación docs/comprobacion-actualizaciones.md"
+else
+    grep -q 'docs/comprobacion-actualizaciones\.md' README.md \
+        || fail "README.md no enlaza la guía de comprobación"
+    grep -q 'docs/comprobacion-actualizaciones\.md' README.es.md \
+        || fail "README.es.md no enlaza la guía de comprobación"
+    grep -q 'sin descargar' docs/comprobacion-actualizaciones.md \
+        || fail "la guía de comprobación no dice sin descargar"
+    grep -q 'puerta de release' docs/comprobacion-actualizaciones.md \
+        || fail "la guía de comprobación no dice la puerta de release abierta"
+fi
+if grep -qiE 'periodic checking is in|rollback is in|update from the list is in' README.md; then
+    fail "README.md vende la periódica, la vuelta atrás o actualizar desde la lista como hechos"
+fi
+if grep -qiE 'comprobación periódica ya está|vuelta atrás ya está|actualizar desde la lista ya está' README.es.md; then
+    fail "README.es.md vende la periódica, la vuelta atrás o actualizar desde la lista como hechos"
+fi
+
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME, política gobernada y temporizador gobernado de la fase 5 como estado."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, Ajustes en HOME, política gobernada, temporizador gobernado y comprobación sin descargar de la fase 5 como estado."

@@ -58,9 +58,21 @@ armada y aprobación expresa—.
    sin temporizador avisadas y en seco dicha pendiente
    del PR 4, aviso real en el modelo, montaje mínimo de
    drop-ins en el ejemplo y guía
-   `docs/temporizador-autoactualizacion.md`. Pendiente
+   `docs/temporizador-autoactualizacion.md`. Fusionado
+   en el #113.
+4. **Comprobación manual sin descargar.** Hecho en
+   local en `feature/update-check`: cliente directo de
+   registro v2 con token, credencial solo del
+   `AuthFile=` alcanzable o del archivo del usuario
+   montado, redirecciones seguras y errores
+   clasificados; comparación local para `local`,
+   `.image` y `.build` sin ejecutar nada; fuentes
+   deduplicadas sin resolver nombres cortos; trabajo
+   sin reautenticación con lista agrupada, marca que
+   caduca, estado anotado y en seco sobre políticas
+   efectivas; guía
+   `docs/comprobacion-actualizaciones.md`. Pendiente
    de subida, CI y fusión por orden expresa.
-4. Comprobación manual sin descargar. Pendiente.
 5. Actualizar seleccionados o todo y comprobación
    periódica. Pendiente.
 6. Vuelta atrás manual y protección en limpieza.

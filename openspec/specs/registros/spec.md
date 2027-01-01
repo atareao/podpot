@@ -296,3 +296,10 @@ Activar, parar, cambiar o quitar la hora y lanzar la inmediata SHALL quedar en e
 #### Scenario: Hora cambiada registrada
 - **WHEN** se cambia la hora del temporizador
 - **THEN** el registro SHALL decir la hora nueva sin llevar contenido del drop-in
+
+### Requirement: Comprobación registrada con resumen
+La comprobación manual y la en seco SHALL registrarse con actor, origen y resumen por conteos, sin una línea por servicio y sin credenciales, digests con token ni contenido.
+
+#### Scenario: Comprobación terminada
+- **WHEN** una comprobación manual termina
+- **THEN** últimas acciones SHALL enseñar una entrada con su resumen

@@ -871,3 +871,10 @@ La API SHALL servir la vista del temporizador en lectura tras el gate y activar,
 #### Scenario: Activar sin reautenticación
 - **WHEN** se pide activar sin autenticación reciente
 - **THEN** SHALL contestar `reauth_required` sin tocar el temporizador
+
+### Requirement: Rutas de comprobación tras la cerradura
+La lectura de la última comprobación SHALL vivir tras el gate y lanzar la manual o la en seco SHALL vivir en mutaciones con guarda CSRF, cuerpos cerrados y sin reautenticación reciente, contestando el trabajo aceptado.
+
+#### Scenario: Comprobar sin reautenticar
+- **WHEN** una sesión válida sin autenticación reciente pide comprobar
+- **THEN** SHALL aceptarse como trabajo sin pedir reautenticación

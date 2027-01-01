@@ -52,6 +52,8 @@ const ACCIONES: Record<string, string> = {
   'timer-schedule': 'Cambiar la hora del temporizador',
   'timer-schedule-remove': 'Quitar la hora propia',
   'timer-run': 'Actualización inmediata',
+  'update-check': 'Comprobar actualizaciones',
+  'update-check-dry-run': 'Comprobación en seco',
 }
 
 /** El resultado en lenguaje llano; lo desconocido, crudo. */

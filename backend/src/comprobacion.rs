@@ -1,0 +1,1921 @@
+//! Comprobación de actualizaciones sin descargar.
+//!
+//! Pregunta al registro por el digest de la etiqueta con
+//! la API v2 directa —el endpoint compat de distribución
+//! no existe en el suelo Podman 5.2— y compara en local
+//! para `local`, `.image` y `.build` sin ejecutar nada.
+//! Comprobar no descarga capas, no ejecuta unidades y no
+//! reinicia: lista disponible, al día o no comprobable
+//! con motivo y salida, y anota la última comprobación
+//! en el estado persistente para que la marca de la
+//! tarjeta sobreviva al reinicio sin base de datos.
+//!
+//! La credencial, cuando la hay, sale del `AuthFile=`
+//! declarado y alcanzable o del archivo de autenticación
+//! del usuario montado, vive solo en memoria durante el
+//! flujo de token y nunca entra en registro, errores ni
+//! estado.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tokio::sync::{Mutex, Semaphore};
+
+use crate::ajustes::{AjustesError, EstadoActualizaciones};
+use crate::modelo::{InstantaneaModelo, Referencia, Servicio, identificador_resuelto};
+use crate::podman::Inventario;
+
+/// Plazo por fuente de registro: una casa con muchos
+/// registros no cuelga la comprobación entera.
+pub const PLAZO_FUENTE: Duration = Duration::from_secs(20);
+/// Fuentes a la vez como máximo, como el colector.
+const CONCURRENCIA: usize = 4;
+/// Cuerpo de manifiesto más grande que se lee en GET.
+const TOPE_MANIFIESTO: usize = 4 * 1024 * 1024;
+/// Redirecciones que se siguen a mano como máximo.
+const MAX_REDIRECCIONES: usize = 5;
+/// `Accept` de índice y manifiesto, OCI y Docker.
+const ACCEPT_MANIFIESTO: &str = "application/vnd.oci.image.index.v1+json, \
+    application/vnd.docker.distribution.manifest.list.v2+json, \
+    application/vnd.oci.image.manifest.v1+json, \
+    application/vnd.docker.distribution.manifest.v2+json";
+
+/// El resultado de comprobar un servicio.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResultadoServicio {
+    /// Archivo `.container` del servicio.
+    pub service_id: String,
+    /// Nombre visible del servicio.
+    pub service_name: String,
+    /// Tarjeta del servicio.
+    pub card_id: String,
+    /// Nombre de la tarjeta.
+    pub card_name: String,
+    /// Unidad del servicio.
+    pub unit: String,
+    /// Imagen declarada en `Image=`, si la hay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_image: Option<String>,
+    /// Vía: `registry`, `image`, `build` o `local`.
+    pub source_kind: String,
+    /// `available`, `up_to_date` o `not_checkable`.
+    pub status: String,
+    /// Código estable del motivo, si no está al día.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Motivo en lenguaje llano.
+    pub message: String,
+    /// Salida en lenguaje llano, si la hay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<String>,
+    /// Digest remoto conocido, si el registro lo dio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_digest: Option<String>,
+    /// Identificador de la imagen del contenedor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_image_id: Option<String>,
+    /// Digest de la imagen del contenedor al comprobar:
+    /// si cambia, la marca caduca.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_image_digest: Option<String>,
+    /// Identificador que resuelve la imagen declarada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_image_id: Option<String>,
+    /// Cuándo se comprobó, en milisegundos.
+    pub checked_at_ms: i64,
+}
+
+/// La última comprobación anotada, con su resumen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UltimaComprobacion {
+    /// Cuándo terminó, en milisegundos.
+    pub checked_at_ms: i64,
+    /// `manual` o `dry_run`.
+    pub origin: String,
+    /// Servicios con actualización disponible.
+    pub available: usize,
+    /// Servicios al día.
+    pub up_to_date: usize,
+    /// Servicios no comprobables.
+    pub not_checkable: usize,
+    /// Si se pudo anotar en el estado persistente.
+    pub annotated: bool,
+    /// Por qué no se pudo anotar, si es el caso.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotation_error: Option<String>,
+    /// Montaje exacto que falta para anotar, si falta.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_mount: Option<String>,
+}
+
+/// La vista de comprobación para la página.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VistaComprobacion {
+    /// La última comprobación, si la hubo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_check: Option<UltimaComprobacion>,
+    /// Resultado anotado por servicio, ordenado.
+    pub services: Vec<ResultadoServicio>,
+}
+
+/// Una referencia de registro ya parseada.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenciaRegistro {
+    /// Host del registro, con puerto si lo lleva.
+    pub registry: String,
+    /// Repositorio sin registro ni etiqueta.
+    pub repository: String,
+    /// Etiqueta pedida.
+    pub tag: String,
+    /// Digest fijado en la referencia, si va por digest.
+    pub pinned_digest: Option<String>,
+}
+
+impl ReferenciaRegistro {
+    /// La clave de deduplicación y del doble.
+    pub fn clave(&self) -> String {
+        format!("{}/{}:{}", self.registry, self.repository, self.tag)
+    }
+
+    /// El host que sirve la API v2: Docker Hub responde
+    /// en su host de registro, no en el de la referencia.
+    fn host_api(&self) -> &str {
+        match self.registry.as_str() {
+            "docker.io" | "index.docker.io" | "registry-1.docker.io" => "registry-1.docker.io",
+            otro => otro,
+        }
+    }
+
+    /// Si el registro es loopback: solo ahí vale HTTP.
+    fn es_loopback(&self) -> bool {
+        let host = self
+            .registry
+            .rsplit_once(':')
+            .filter(|(_, puerto)| puerto.chars().all(|c| c.is_ascii_digit()))
+            .map(|(host, _)| host)
+            .unwrap_or(&self.registry);
+        matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1") || host.starts_with("127.")
+    }
+}
+
+/// Por qué una referencia no se puede comprobar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorComprobacion {
+    /// Código estable.
+    pub code: String,
+    /// Motivo en lenguaje llano, sin credenciales.
+    pub message: String,
+    /// Salida en lenguaje llano, si la hay.
+    pub remedy: Option<String>,
+    /// Espera de `Retry-After`, si el registro la dio.
+    pub retry_after_secs: Option<u64>,
+}
+
+impl ErrorComprobacion {
+    fn nuevo(code: &str, message: String, remedy: Option<String>) -> Self {
+        Self {
+            code: code.to_owned(),
+            message,
+            remedy,
+            retry_after_secs: None,
+        }
+    }
+}
+
+/// Una credencial de registro en memoria.
+///
+/// El `Debug` no la enseña: ni usuario ni secreto salen
+/// por un registro descuidado.
+pub struct Credencial {
+    usuario: String,
+    secreto: String,
+}
+
+impl fmt::Debug for Credencial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Credencial").finish_non_exhaustive()
+    }
+}
+
+/// El puerto de comprobación de registro.
+///
+/// Solo sabe pedir el digest de una etiqueta sin
+/// descargar capas: ni pull, ni token persistido, ni
+/// credenciales fuera de la llamada.
+#[async_trait]
+pub trait ComprobadorRegistro: Send + Sync + fmt::Debug {
+    /// El digest que el registro da para la etiqueta.
+    async fn digest_remoto(
+        &self,
+        referencia: &ReferenciaRegistro,
+        credencial: Option<&Credencial>,
+    ) -> Result<String, ErrorComprobacion>;
+}
+
+/// Parsea una referencia cualificada de registro.
+///
+/// Nombre corto sin cualificar es error dicho: Podman lo
+/// resolvería con su configuración de registros no
+/// cualificados, que podpot no lee, y asumir Docker Hub
+/// inventaría el digest.
+pub fn parsear_referencia(imagen: &str) -> Result<ReferenciaRegistro, ErrorComprobacion> {
+    let imagen = imagen.trim();
+    let (nombre, pinned_digest) = match imagen.split_once('@') {
+        Some((nombre, digest)) => (nombre, Some(digest.to_owned())),
+        None => (imagen, None),
+    };
+    if let Some(digest) = &pinned_digest
+        && !digest_valido(digest)
+    {
+        return Err(ErrorComprobacion::nuevo(
+            "invalid_reference",
+            format!("la referencia {imagen} lleva un digest que no casa con sha256"),
+            Some("corrige la referencia en el Quadlet".to_owned()),
+        ));
+    }
+    let (sin_etiqueta, tag) = match nombre.rsplit_once(':') {
+        Some((base, etiqueta)) if !base.ends_with('/') && !etiqueta.contains('/') => {
+            (base, etiqueta.to_owned())
+        }
+        _ => (nombre, "latest".to_owned()),
+    };
+    let (registry, repository) = match sin_etiqueta.split_once('/') {
+        Some((primero, resto))
+            if primero.contains('.') || primero.contains(':') || primero == "localhost" =>
+        {
+            (primero.to_lowercase(), resto.to_owned())
+        }
+        _ => {
+            return Err(ErrorComprobacion::nuevo(
+                "short_name",
+                format!(
+                    "la imagen {imagen} no está cualificada con su registro y podpot no asume cuál es"
+                ),
+                Some(
+                    "cualifica la imagen con su registro, por ejemplo docker.io/library/nginx:latest"
+                        .to_owned(),
+                ),
+            ));
+        }
+    };
+    if repository.is_empty()
+        || !repository
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-/".contains(c))
+        || tag.is_empty()
+    {
+        return Err(ErrorComprobacion::nuevo(
+            "invalid_reference",
+            format!("la referencia {imagen} no es una referencia de registro utilizable"),
+            Some("corrige la referencia en el Quadlet".to_owned()),
+        ));
+    }
+    Ok(ReferenciaRegistro {
+        registry,
+        repository,
+        tag,
+        pinned_digest,
+    })
+}
+
+/// Si un digest casa con `sha256:` y 64 hexadecimales.
+fn digest_valido(digest: &str) -> bool {
+    digest
+        .strip_prefix("sha256:")
+        .is_some_and(|hex| hex.len() == 64 && hex.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Si la imagen declarada es local sin registro.
+pub fn es_local(imagen: &str) -> bool {
+    let imagen = imagen.trim();
+    if let Some(hex) = imagen.strip_prefix("sha256:") {
+        return hex.len() >= 12 && hex.chars().all(|c| c.is_ascii_hexdigit());
+    }
+    if imagen.len() == 64 && imagen.chars().all(|c| c.is_ascii_hexdigit()) {
+        return true;
+    }
+    imagen.split('/').next() == Some("localhost")
+}
+
+/// El cliente real de registro v2 sobre `reqwest`.
+#[derive(Debug)]
+pub struct ClienteRegistro {
+    http: reqwest::Client,
+}
+
+impl Default for ClienteRegistro {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClienteRegistro {
+    /// Cliente sin redirecciones automáticas: se siguen
+    /// a mano para no mandar la autorización a otro host
+    /// ni bajar a HTTP fuera de loopback.
+    pub fn new() -> Self {
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(PLAZO_FUENTE)
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self { http }
+    }
+
+    /// Una petición de manifiesto siguiendo redirecciones
+    /// seguras y el flujo de token una sola vez.
+    async fn manifiesto(
+        &self,
+        referencia: &ReferenciaRegistro,
+        credencial: Option<&Credencial>,
+    ) -> Result<String, ErrorComprobacion> {
+        let esquema = if referencia.es_loopback() {
+            "http"
+        } else {
+            "https"
+        };
+        let mut url = format!(
+            "{esquema}://{}/v2/{}/manifests/{}",
+            referencia.host_api(),
+            referencia.repository,
+            referencia.tag
+        );
+        let mut metodo_get = false;
+        let mut token: Option<String> = None;
+        let mut redirecciones = 0;
+        loop {
+            let mut peticion = if metodo_get {
+                self.http.get(&url)
+            } else {
+                self.http.head(&url)
+            }
+            .header(reqwest::header::ACCEPT, ACCEPT_MANIFIESTO);
+            // La autorización solo viaja al host del
+            // registro o al que el token ya autorizó en la
+            // misma petición: tras redirigir a otro host
+            // no se reenvía.
+            let mismo_host = mismo_host(&url, referencia.host_api());
+            if mismo_host {
+                if let Some(token) = &token {
+                    peticion = peticion.bearer_auth(token);
+                } else if let Some(credencial) = credencial {
+                    peticion = peticion.basic_auth(&credencial.usuario, Some(&credencial.secreto));
+                }
+            }
+            let respuesta = peticion.send().await.map_err(|error| {
+                if error.is_timeout() {
+                    ErrorComprobacion::nuevo(
+                        "registry_timeout",
+                        format!(
+                            "el registro {} no contestó en {} segundos",
+                            referencia.registry,
+                            PLAZO_FUENTE.as_secs()
+                        ),
+                        Some("reintenta la comprobación cuando el registro responda".to_owned()),
+                    )
+                } else {
+                    ErrorComprobacion::nuevo(
+                        "registry_unavailable",
+                        format!("no se pudo hablar con el registro {}", referencia.registry),
+                        Some("revisa que el registro esté en pie y alcanzable".to_owned()),
+                    )
+                }
+            })?;
+            let estado = respuesta.status();
+            if estado.is_redirection() {
+                redirecciones += 1;
+                if redirecciones > MAX_REDIRECCIONES {
+                    return Err(ErrorComprobacion::nuevo(
+                        "registry_redirect",
+                        format!(
+                            "el registro {} redirige demasiadas veces",
+                            referencia.registry
+                        ),
+                        None,
+                    ));
+                }
+                let destino = respuesta
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|valor| valor.to_str().ok())
+                    .ok_or_else(|| {
+                        ErrorComprobacion::nuevo(
+                            "registry_redirect",
+                            format!(
+                                "el registro {} redirige sin destino utilizable",
+                                referencia.registry
+                            ),
+                            None,
+                        )
+                    })?;
+                let base = reqwest::Url::parse(&url).map_err(|_| {
+                    ErrorComprobacion::nuevo(
+                        "registry_redirect",
+                        "la redirección del registro no se pudo resolver".to_owned(),
+                        None,
+                    )
+                })?;
+                let nueva = base.join(destino).map_err(|_| {
+                    ErrorComprobacion::nuevo(
+                        "registry_redirect",
+                        "la redirección del registro no se pudo resolver".to_owned(),
+                        None,
+                    )
+                })?;
+                let destino_loopback = nueva
+                    .host_str()
+                    .is_some_and(|h| h == "localhost" || h.starts_with("127."));
+                if nueva.scheme() != "https" && !destino_loopback {
+                    return Err(ErrorComprobacion::nuevo(
+                        "registry_redirect",
+                        format!(
+                            "el registro {} redirige a HTTP fuera de loopback y no se sigue",
+                            referencia.registry
+                        ),
+                        Some("revisa la configuración del registro".to_owned()),
+                    ));
+                }
+                url = nueva.to_string();
+                continue;
+            }
+            if estado == reqwest::StatusCode::UNAUTHORIZED && token.is_none() {
+                let desafio = respuesta
+                    .headers()
+                    .get(reqwest::header::WWW_AUTHENTICATE)
+                    .and_then(|valor| valor.to_str().ok())
+                    .map(str::to_owned);
+                match desafio {
+                    Some(desafio) => {
+                        token = Some(self.token(&desafio, referencia, credencial).await?);
+                        continue;
+                    }
+                    None => {
+                        return Err(credencial_rechazada(referencia));
+                    }
+                }
+            }
+            if (estado == reqwest::StatusCode::METHOD_NOT_ALLOWED
+                || estado == reqwest::StatusCode::NOT_IMPLEMENTED)
+                && !metodo_get
+            {
+                metodo_get = true;
+                continue;
+            }
+            if estado == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                let espera = respuesta
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|valor| valor.to_str().ok())
+                    .and_then(|valor| valor.trim().parse::<u64>().ok());
+                let mut error = ErrorComprobacion::nuevo(
+                    "rate_limited",
+                    format!(
+                        "el registro {} limita el ritmo de comprobaciones{}",
+                        referencia.registry,
+                        espera
+                            .map(|s| format!(" y pide esperar {s} segundos"))
+                            .unwrap_or_default()
+                    ),
+                    Some(
+                        "espera lo que pide el registro y vuelve a comprobar; no se reintenta solo"
+                            .to_owned(),
+                    ),
+                );
+                error.retry_after_secs = espera;
+                return Err(error);
+            }
+            if estado == reqwest::StatusCode::NOT_FOUND {
+                return Err(ErrorComprobacion::nuevo(
+                    "image_not_found",
+                    format!(
+                        "el registro {} no conoce {}/{}:{}",
+                        referencia.registry,
+                        referencia.registry,
+                        referencia.repository,
+                        referencia.tag
+                    ),
+                    Some("revisa el nombre y la etiqueta en el Quadlet".to_owned()),
+                ));
+            }
+            if estado == reqwest::StatusCode::UNAUTHORIZED
+                || estado == reqwest::StatusCode::FORBIDDEN
+            {
+                return Err(credencial_rechazada(referencia));
+            }
+            if !estado.is_success() {
+                return Err(ErrorComprobacion::nuevo(
+                    if estado.is_server_error() {
+                        "registry_unavailable"
+                    } else {
+                        "registry_error"
+                    },
+                    format!(
+                        "el registro {} contestó {} al pedir el manifiesto",
+                        referencia.registry,
+                        estado.as_u16()
+                    ),
+                    Some("reintenta cuando el registro responda bien".to_owned()),
+                ));
+            }
+            if let Some(digest) = respuesta
+                .headers()
+                .get("docker-content-digest")
+                .and_then(|valor| valor.to_str().ok())
+            {
+                let digest = digest.trim().to_lowercase();
+                if digest_valido(&digest) {
+                    return Ok(digest);
+                }
+            }
+            if !metodo_get {
+                // Sin cabecera en HEAD no hay digest que
+                // fiar: se cae a GET acotado y se calcula.
+                metodo_get = true;
+                continue;
+            }
+            let mut respuesta = respuesta;
+            let mut cuerpo: Vec<u8> = Vec::new();
+            while let Some(trozo) = respuesta.chunk().await.map_err(|_| {
+                ErrorComprobacion::nuevo(
+                    "registry_unavailable",
+                    format!(
+                        "el registro {} cortó el manifiesto a medias",
+                        referencia.registry
+                    ),
+                    None,
+                )
+            })? {
+                cuerpo.extend_from_slice(&trozo);
+                if cuerpo.len() > TOPE_MANIFIESTO {
+                    return Err(ErrorComprobacion::nuevo(
+                        "registry_error",
+                        format!(
+                            "el manifiesto de {} supera el tope de lectura",
+                            referencia.registry
+                        ),
+                        None,
+                    ));
+                }
+            }
+            let calculado = Sha256::digest(&cuerpo);
+            return Ok(format!("sha256:{}", hex(&calculado)));
+        }
+    }
+
+    /// El flujo de token del desafío Bearer.
+    async fn token(
+        &self,
+        desafio: &str,
+        referencia: &ReferenciaRegistro,
+        credencial: Option<&Credencial>,
+    ) -> Result<String, ErrorComprobacion> {
+        let parametros = parametros_desafio(desafio);
+        let Some(realm) = parametros.get("realm") else {
+            return Err(credencial_rechazada(referencia));
+        };
+        let mut url = reqwest::Url::parse(realm).map_err(|_| credencial_rechazada(referencia))?;
+        let destino_loopback = url
+            .host_str()
+            .is_some_and(|h| h == "localhost" || h.starts_with("127."));
+        if url.scheme() != "https" && !destino_loopback {
+            return Err(ErrorComprobacion::nuevo(
+                "registry_redirect",
+                "el registro pide el token por HTTP fuera de loopback y no se sigue".to_owned(),
+                Some("revisa la configuración del registro".to_owned()),
+            ));
+        }
+        {
+            let mut query = url.query_pairs_mut();
+            if let Some(service) = parametros.get("service") {
+                query.append_pair("service", service);
+            }
+            let scope = parametros
+                .get("scope")
+                .cloned()
+                .unwrap_or_else(|| format!("repository:{}:pull", referencia.repository));
+            query.append_pair("scope", &scope);
+        }
+        let mut peticion = self.http.get(url);
+        if let Some(credencial) = credencial {
+            peticion = peticion.basic_auth(&credencial.usuario, Some(&credencial.secreto));
+        }
+        let respuesta = peticion.send().await.map_err(|_| {
+            ErrorComprobacion::nuevo(
+                "registry_unavailable",
+                format!(
+                    "no se pudo pedir el token al registro {}",
+                    referencia.registry
+                ),
+                None,
+            )
+        })?;
+        if !respuesta.status().is_success() {
+            return Err(credencial_rechazada(referencia));
+        }
+        let cuerpo: serde_json::Value = respuesta.json().await.map_err(|_| {
+            ErrorComprobacion::nuevo(
+                "registry_error",
+                format!("el registro {} dio un token ilegible", referencia.registry),
+                None,
+            )
+        })?;
+        cuerpo
+            .get("token")
+            .or_else(|| cuerpo.get("access_token"))
+            .and_then(|valor| valor.as_str())
+            .map(str::to_owned)
+            .ok_or_else(|| credencial_rechazada(referencia))
+    }
+}
+
+#[async_trait]
+impl ComprobadorRegistro for ClienteRegistro {
+    async fn digest_remoto(
+        &self,
+        referencia: &ReferenciaRegistro,
+        credencial: Option<&Credencial>,
+    ) -> Result<String, ErrorComprobacion> {
+        self.manifiesto(referencia, credencial).await
+    }
+}
+
+/// Si la URL sigue en el host y puerto del registro.
+fn mismo_host(url: &str, host_api: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let (host, puerto) = match host_api.rsplit_once(':') {
+        Some((host, puerto)) if puerto.chars().all(|c| c.is_ascii_digit()) => {
+            (host, puerto.parse::<u16>().ok())
+        }
+        _ => (host_api, None),
+    };
+    url.host_str() == Some(host) && url.port() == puerto
+}
+
+fn credencial_rechazada(referencia: &ReferenciaRegistro) -> ErrorComprobacion {
+    ErrorComprobacion::nuevo(
+        "credential_rejected",
+        format!(
+            "el registro {} rechazó la credencial o pide una que podpot no tiene",
+            referencia.registry
+        ),
+        Some(
+            "revisa el AuthFile= declarado o el archivo de autenticación del usuario montado"
+                .to_owned(),
+        ),
+    )
+}
+
+/// Parámetros `clave="valor"` de un desafío Bearer.
+fn parametros_desafio(desafio: &str) -> BTreeMap<String, String> {
+    let mut parametros = BTreeMap::new();
+    let resto = desafio.trim().strip_prefix("Bearer").unwrap_or(desafio);
+    for parte in resto.split(',') {
+        if let Some((clave, valor)) = parte.trim().split_once('=') {
+            parametros.insert(
+                clave.trim().to_lowercase(),
+                valor.trim().trim_matches('"').to_owned(),
+            );
+        }
+    }
+    parametros
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// La credencial para un registro: `AuthFile=` declarado
+/// primero, archivo del usuario montado después.
+///
+/// Declarado y no alcanzable es error dicho, no anónimo
+/// fingido. Sin declarado y sin archivo, anónimo.
+pub fn credencial_para(
+    registro: &str,
+    auth_files: &[Referencia],
+    home: Option<&Path>,
+    runtime: Option<&Path>,
+) -> Result<Option<Credencial>, ErrorComprobacion> {
+    let mut no_alcanzable: Option<ErrorComprobacion> = None;
+    for referencia in auth_files {
+        let ruta = referencia
+            .real_path
+            .as_deref()
+            .or(referencia.file_path.as_deref());
+        let alcanzable = referencia.resolution == "accessible" && ruta.is_some();
+        if !alcanzable {
+            let montaje = referencia
+                .missing_mount
+                .clone()
+                .unwrap_or_else(|| format!("Volume={}:{}", referencia.value, referencia.value));
+            no_alcanzable = Some(ErrorComprobacion::nuevo(
+                "auth_file_unreachable",
+                format!(
+                    "el AuthFile= declarado ({}) no es alcanzable desde podpot",
+                    referencia.value
+                ),
+                Some(format!(
+                    "monta el archivo en el Quadlet de podpot ({montaje}) o declara un .image para su imagen"
+                )),
+            ));
+            continue;
+        }
+        let ruta = Path::new(ruta.expect("alcanzable lleva ruta"));
+        match leer_credencial(ruta, registro) {
+            Ok(credencial) => return Ok(Some(credencial)),
+            Err(error) if error.code == "credential_missing" => {
+                no_alcanzable = Some(ErrorComprobacion::nuevo(
+                    "credential_missing",
+                    format!("el AuthFile= declarado no trae credencial para {registro}"),
+                    Some("añade la credencial de ese registro al archivo declarado".to_owned()),
+                ));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if let Some(error) = no_alcanzable {
+        return Err(error);
+    }
+    for ruta in rutas_auth_usuario(home, runtime) {
+        if ruta.exists() {
+            match leer_credencial(&ruta, registro) {
+                Ok(credencial) => return Ok(Some(credencial)),
+                Err(error) if error.code == "credential_missing" => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Rutas conocidas del archivo de autenticación del usuario.
+fn rutas_auth_usuario(home: Option<&Path>, runtime: Option<&Path>) -> Vec<PathBuf> {
+    let mut rutas = Vec::new();
+    if let Some(runtime) = runtime {
+        rutas.push(runtime.join("containers/auth.json"));
+    }
+    if let Some(home) = home {
+        rutas.push(home.join(".config/containers/auth.json"));
+        rutas.push(home.join(".docker/config.json"));
+    }
+    rutas
+}
+
+/// Lee la credencial de un registro de un archivo `auths`.
+fn leer_credencial(ruta: &Path, registro: &str) -> Result<Credencial, ErrorComprobacion> {
+    let texto = std::fs::read_to_string(ruta).map_err(|_| {
+        ErrorComprobacion::nuevo(
+            "auth_file_unreachable",
+            "el archivo de credenciales no se pudo leer desde podpot".to_owned(),
+            Some(format!(
+                "monta el archivo en el Quadlet de podpot (Volume={}:{})",
+                ruta.display(),
+                ruta.display()
+            )),
+        )
+    })?;
+    let valor: serde_json::Value = serde_json::from_str(&texto).map_err(|_| {
+        ErrorComprobacion::nuevo(
+            "credential_unreadable",
+            "el archivo de credenciales no es JSON utilizable".to_owned(),
+            Some("revisa el formato del archivo de autenticación".to_owned()),
+        )
+    })?;
+    let auths = valor.get("auths").and_then(|a| a.as_object());
+    let Some(auths) = auths else {
+        return Err(ErrorComprobacion::nuevo(
+            "credential_missing",
+            format!("el archivo de credenciales no trae credencial para {registro}"),
+            None,
+        ));
+    };
+    let claves = [
+        registro.to_owned(),
+        format!("https://{registro}"),
+        format!("https://{registro}/v1/"),
+        "docker.io".to_owned(),
+        "https://index.docker.io/v1/".to_owned(),
+        "registry-1.docker.io".to_owned(),
+    ];
+    let entrada = claves
+        .iter()
+        .filter(|clave| {
+            registro == clave.as_str()
+                || clave.contains(registro)
+                || (matches!(
+                    registro,
+                    "docker.io" | "index.docker.io" | "registry-1.docker.io"
+                ) && clave.contains("docker.io"))
+        })
+        .find_map(|clave| auths.get(clave));
+    let Some(entrada) = entrada else {
+        return Err(ErrorComprobacion::nuevo(
+            "credential_missing",
+            format!("el archivo de credenciales no trae credencial para {registro}"),
+            None,
+        ));
+    };
+    if let Some(auth) = entrada.get("auth").and_then(|a| a.as_str()) {
+        let decodificado = base64::engine::general_purpose::STANDARD
+            .decode(auth.trim())
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok());
+        if let Some((usuario, secreto)) = decodificado
+            .as_deref()
+            .and_then(|texto| texto.split_once(':'))
+        {
+            return Ok(Credencial {
+                usuario: usuario.to_owned(),
+                secreto: secreto.to_owned(),
+            });
+        }
+    }
+    let usuario = entrada.get("username").and_then(|u| u.as_str());
+    let secreto = entrada.get("password").and_then(|p| p.as_str());
+    match (usuario, secreto) {
+        (Some(usuario), Some(secreto)) => Ok(Credencial {
+            usuario: usuario.to_owned(),
+            secreto: secreto.to_owned(),
+        }),
+        _ => Err(ErrorComprobacion::nuevo(
+            "credential_unreadable",
+            format!("la credencial de {registro} no lleva usuario y secreto utilizables"),
+            Some("revisa el formato del archivo de autenticación".to_owned()),
+        )),
+    }
+}
+
+/// Ahora en milisegundos desde la época.
+pub fn ahora_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// Lee la vista anotada del estado persistente.
+pub fn vista_anotada(estado: &EstadoActualizaciones) -> VistaComprobacion {
+    let tabla = estado.tabla();
+    let last_check = tabla
+        .get("last_check")
+        .and_then(|valor| valor.clone().try_into::<UltimaComprobacion>().ok());
+    let mut services: Vec<ResultadoServicio> = tabla
+        .get("services")
+        .and_then(|valor| valor.as_table())
+        .map(|servicios| {
+            servicios
+                .values()
+                .filter_map(|valor| valor.clone().try_into::<ResultadoServicio>().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    services.sort_by(|a, b| a.service_id.cmp(&b.service_id));
+    VistaComprobacion {
+        last_check,
+        services,
+    }
+}
+
+/// Anota la comprobación en el estado, conservando lo
+/// demás. Devuelve la última con si se pudo anotar.
+pub fn anotar(
+    estado: &EstadoActualizaciones,
+    origen: &str,
+    resultados: &[ResultadoServicio],
+    checked_at_ms: i64,
+) -> UltimaComprobacion {
+    let mut ultima = UltimaComprobacion {
+        checked_at_ms,
+        origin: origen.to_owned(),
+        available: resultados
+            .iter()
+            .filter(|r| r.status == "available")
+            .count(),
+        up_to_date: resultados
+            .iter()
+            .filter(|r| r.status == "up_to_date")
+            .count(),
+        not_checkable: resultados
+            .iter()
+            .filter(|r| r.status == "not_checkable")
+            .count(),
+        annotated: true,
+        annotation_error: None,
+        missing_mount: None,
+    };
+    let mut tabla = estado.tabla();
+    tabla.insert("schema_version".to_owned(), toml::Value::Integer(1));
+    let mut servicios = tabla
+        .get("services")
+        .and_then(|valor| valor.as_table().cloned())
+        .unwrap_or_default();
+    for resultado in resultados {
+        if let Ok(valor) = toml::Value::try_from(resultado) {
+            servicios.insert(resultado.service_id.clone(), valor);
+        }
+    }
+    tabla.insert("services".to_owned(), toml::Value::Table(servicios));
+    if let Ok(valor) = toml::Value::try_from(&ultima) {
+        tabla.insert("last_check".to_owned(), valor);
+    }
+    if let Err(error) = estado.guardar_tabla(tabla, None) {
+        ultima.annotated = false;
+        match error {
+            AjustesError::SoloLectura(degradado) => {
+                ultima.annotation_error = Some(degradado.reason);
+                ultima.missing_mount = Some(degradado.missing_mount);
+            }
+            AjustesError::Conflicto => {
+                ultima.annotation_error =
+                    Some("el estado cambió fuera mientras se comprobaba y no se pisó".to_owned());
+            }
+            otro => {
+                ultima.annotation_error = Some(format!("no se pudo anotar el resultado: {otro}"));
+            }
+        }
+    }
+    ultima
+}
+
+/// Aplica la marca de disponible vigente a la instantánea.
+///
+/// Vigente es misma imagen declarada y digest del
+/// contenedor sin cambiar desde la comprobación: al
+/// actualizar o editar la imagen, la marca caduca.
+pub fn aplicar_marcas(foto: &mut InstantaneaModelo, estado: &EstadoActualizaciones) {
+    let vista = vista_anotada(estado);
+    let por_servicio: BTreeMap<&str, &ResultadoServicio> = vista
+        .services
+        .iter()
+        .map(|r| (r.service_id.as_str(), r))
+        .collect();
+    for servicio in &mut foto.services {
+        servicio.update_available = por_servicio
+            .get(servicio.id.as_str())
+            .is_some_and(|resultado| marca_vigente(resultado, servicio));
+    }
+    for tarjeta in &mut foto.cards {
+        tarjeta.update_available_services = foto
+            .services
+            .iter()
+            .filter(|s| s.card_id == tarjeta.id && s.update_available)
+            .map(|s| s.id.clone())
+            .collect();
+    }
+}
+
+fn marca_vigente(resultado: &ResultadoServicio, servicio: &Servicio) -> bool {
+    if resultado.status != "available" {
+        return false;
+    }
+    if resultado.declared_image != servicio.image {
+        return false;
+    }
+    match (
+        resultado.current_image_digest.as_deref(),
+        servicio.podman.image_digest.as_deref(),
+    ) {
+        (Some(antes), Some(ahora)) => antes == ahora,
+        _ => true,
+    }
+}
+
+/// Una fuente deduplicada por comprobar.
+struct Fuente {
+    id: String,
+    kind: String,
+    image: Option<String>,
+    resource_id: Option<String>,
+    servicios: Vec<usize>,
+}
+
+/// Lo que la fuente dio, antes de atribuirlo por servicio.
+struct SalidaFuente {
+    remote_digest: Option<String>,
+    error: Option<ErrorComprobacion>,
+    referencia: Option<ReferenciaRegistro>,
+}
+
+/// Comprueba los servicios pedidos sin descargar nada.
+///
+/// `solo_efectivas` acota a política efectiva activa: es
+/// la en seco del temporizador, con el mismo motor.
+#[allow(clippy::too_many_arguments)]
+pub async fn comprobar(
+    foto: &InstantaneaModelo,
+    inventario: Option<&Inventario>,
+    comprobador: &dyn ComprobadorRegistro,
+    home: Option<&Path>,
+    runtime: Option<&Path>,
+    solo_efectivas: bool,
+    checked_at_ms: i64,
+) -> Vec<ResultadoServicio> {
+    let elegidos: Vec<&Servicio> = foto
+        .services
+        .iter()
+        .filter(|servicio| {
+            !solo_efectivas
+                || matches!(
+                    servicio.auto_update_policy.effective.as_deref(),
+                    Some("registry") | Some("local")
+                )
+        })
+        .collect();
+
+    // Fuentes deduplicadas como en Update.
+    let mut fuentes: Vec<Fuente> = Vec::new();
+    let mut fuente_de: Vec<usize> = Vec::new();
+    for (indice, servicio) in elegidos.iter().enumerate() {
+        let (kind, id, image, recurso) = crate::api::update::fuente_de_servicio(foto, servicio);
+        // Deduplicar no es resolver: la clave de Update
+        // canoniza el nombre corto a Docker Hub para
+        // descargar, pero comprobar no asume registro.
+        // Solo se deduplica entre referencias cualificadas
+        // que parsean a la misma clave.
+        let id = if kind == "registry" {
+            match image.as_deref().map(parsear_referencia) {
+                Some(Ok(referencia)) => format!("registry:{}", referencia.clave()),
+                _ => format!("registry:{}", image.as_deref().unwrap_or_default()),
+            }
+        } else {
+            id
+        };
+        let posicion = match fuentes.iter().position(|f| f.id == id) {
+            Some(posicion) => posicion,
+            None => {
+                fuentes.push(Fuente {
+                    id,
+                    kind,
+                    image,
+                    resource_id: recurso.map(|r| r.id.clone()),
+                    servicios: Vec::new(),
+                });
+                fuentes.len() - 1
+            }
+        };
+        fuentes[posicion].servicios.push(indice);
+        fuente_de.push(posicion);
+    }
+
+    // Registro por fuente, con concurrencia acotada y
+    // serialización por registro.
+    let semaforo = Arc::new(Semaphore::new(CONCURRENCIA));
+    let por_registro: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let mut tareas = Vec::new();
+    for (indice, fuente) in fuentes.iter().enumerate() {
+        let necesita_registro = fuente.kind == "registry" || fuente.kind == "image";
+        if !necesita_registro {
+            continue;
+        }
+        let imagen = fuente.image.clone().unwrap_or_default();
+        let auth_files: Vec<Referencia> = auth_files_de(foto, fuente, &elegidos);
+        let home = home.map(Path::to_path_buf);
+        let runtime = runtime.map(Path::to_path_buf);
+        let semaforo = Arc::clone(&semaforo);
+        let por_registro = Arc::clone(&por_registro);
+        tareas.push(async move {
+            let _hueco = semaforo.acquire().await.expect("semáforo vivo");
+            let salida = salida_de_registro(
+                &imagen,
+                &auth_files,
+                home.as_deref(),
+                runtime.as_deref(),
+                comprobador,
+                &por_registro,
+            )
+            .await;
+            (indice, salida)
+        });
+    }
+    let mut salidas: BTreeMap<usize, SalidaFuente> = BTreeMap::new();
+    for (indice, salida) in futures_util::future::join_all(tareas).await {
+        salidas.insert(indice, salida);
+    }
+
+    elegidos
+        .iter()
+        .enumerate()
+        .map(|(indice, servicio)| {
+            let fuente = &fuentes[fuente_de[indice]];
+            resultado_de(
+                inventario,
+                servicio,
+                fuente,
+                salidas.get(&fuente_de[indice]),
+                checked_at_ms,
+            )
+        })
+        .collect()
+}
+
+/// Los `AuthFile=` del servicio y de su recurso `.image`.
+fn auth_files_de(
+    foto: &InstantaneaModelo,
+    fuente: &Fuente,
+    elegidos: &[&Servicio],
+) -> Vec<Referencia> {
+    let mut referencias: Vec<Referencia> = Vec::new();
+    for &indice in &fuente.servicios {
+        for referencia in &elegidos[indice].references {
+            if referencia.key == "AuthFile"
+                && !referencias
+                    .iter()
+                    .any(|r| r.value == referencia.value && r.file_path == referencia.file_path)
+            {
+                referencias.push(referencia.clone());
+            }
+        }
+    }
+    if let Some(resource_id) = &fuente.resource_id
+        && let Some(recurso) = foto.resources.iter().find(|r| &r.id == resource_id)
+    {
+        for referencia in &recurso.references {
+            if referencia.key == "AuthFile"
+                && !referencias
+                    .iter()
+                    .any(|r| r.value == referencia.value && r.file_path == referencia.file_path)
+            {
+                referencias.push(referencia.clone());
+            }
+        }
+    }
+    referencias
+}
+
+/// Pide el digest remoto de una fuente de registro.
+async fn salida_de_registro(
+    imagen: &str,
+    auth_files: &[Referencia],
+    home: Option<&Path>,
+    runtime: Option<&Path>,
+    comprobador: &dyn ComprobadorRegistro,
+    por_registro: &Mutex<HashMap<String, Arc<Mutex<()>>>>,
+) -> SalidaFuente {
+    let referencia = match parsear_referencia(imagen) {
+        Ok(referencia) => referencia,
+        Err(error) => {
+            return SalidaFuente {
+                remote_digest: None,
+                error: Some(error),
+                referencia: None,
+            };
+        }
+    };
+    if referencia.pinned_digest.is_some() {
+        return SalidaFuente {
+            remote_digest: referencia.pinned_digest.clone(),
+            error: None,
+            referencia: Some(referencia),
+        };
+    }
+    let credencial = match credencial_para(&referencia.registry, auth_files, home, runtime) {
+        Ok(credencial) => credencial,
+        Err(error) => {
+            return SalidaFuente {
+                remote_digest: None,
+                error: Some(error),
+                referencia: Some(referencia),
+            };
+        }
+    };
+    let candado = {
+        let mut mapa = por_registro.lock().await;
+        Arc::clone(
+            mapa.entry(referencia.registry.clone())
+                .or_insert_with(|| Arc::new(Mutex::new(()))),
+        )
+    };
+    let _turno = candado.lock().await;
+    match comprobador
+        .digest_remoto(&referencia, credencial.as_ref())
+        .await
+    {
+        Ok(digest) => SalidaFuente {
+            remote_digest: Some(digest),
+            error: None,
+            referencia: Some(referencia),
+        },
+        Err(error) => SalidaFuente {
+            remote_digest: None,
+            error: Some(error),
+            referencia: Some(referencia),
+        },
+    }
+}
+
+/// El identificador de imagen del contenedor del servicio.
+fn imagen_del_contenedor(inventario: Option<&Inventario>, servicio: &Servicio) -> Option<String> {
+    let inventario = inventario?;
+    inventario
+        .contenedores
+        .iter()
+        .find(|contenedor| {
+            servicio
+                .podman
+                .id
+                .as_deref()
+                .is_some_and(|id| id == contenedor.id)
+                || contenedor
+                    .etiquetas
+                    .get("PODMAN_SYSTEMD_UNIT")
+                    .is_some_and(|unidad| unidad == &servicio.systemd.expected_unit)
+                || servicio
+                    .podman
+                    .expected_name
+                    .as_deref()
+                    .is_some_and(|nombre| nombre == contenedor.nombre)
+        })
+        .and_then(|contenedor| contenedor.imagen_id.clone())
+}
+
+/// Digests locales de un repositorio entre las imágenes dadas.
+fn digests_locales(
+    inventario: &Inventario,
+    ids: &[Option<&str>],
+    referencia: &ReferenciaRegistro,
+) -> Vec<String> {
+    let mut digests = Vec::new();
+    for imagen in &inventario.imagenes {
+        if !ids.iter().flatten().any(|id| *id == imagen.id) {
+            continue;
+        }
+        for digest in &imagen.digests {
+            if let Some((repo, valor)) = digest.rsplit_once('@')
+                && repo_casa(repo, referencia)
+                && !digests.contains(&valor.to_owned())
+            {
+                digests.push(valor.to_owned());
+            }
+        }
+    }
+    digests
+}
+
+/// Si un `repo` de digest local es el de la referencia.
+fn repo_casa(repo: &str, referencia: &ReferenciaRegistro) -> bool {
+    let repo = repo.trim().to_lowercase();
+    let esperado = format!("{}/{}", referencia.registry, referencia.repository);
+    if repo == esperado {
+        return true;
+    }
+    // Docker Hub se anota de varias formas en disco.
+    if matches!(
+        referencia.registry.as_str(),
+        "docker.io" | "index.docker.io" | "registry-1.docker.io"
+    ) {
+        let corto = referencia.repository.clone();
+        return repo == corto
+            || repo == format!("docker.io/{corto}")
+            || repo == format!("index.docker.io/{corto}")
+            || repo == format!("registry-1.docker.io/{corto}");
+    }
+    false
+}
+
+/// El resultado de un servicio desde su fuente.
+fn resultado_de(
+    inventario: Option<&Inventario>,
+    servicio: &Servicio,
+    fuente: &Fuente,
+    salida: Option<&SalidaFuente>,
+    checked_at_ms: i64,
+) -> ResultadoServicio {
+    let current_image_id = imagen_del_contenedor(inventario, servicio);
+    let resolved_image_id = inventario
+        .and_then(|inventario| identificador_resuelto(inventario, fuente.image.as_deref()?));
+    let mut resultado = ResultadoServicio {
+        service_id: servicio.id.clone(),
+        service_name: servicio.name.clone(),
+        card_id: servicio.card_id.clone(),
+        card_name: servicio.card_name.clone(),
+        unit: servicio.systemd.expected_unit.clone(),
+        declared_image: servicio.image.clone(),
+        source_kind: fuente.kind.clone(),
+        status: "not_checkable".to_owned(),
+        code: None,
+        message: String::new(),
+        remedy: None,
+        remote_digest: salida.and_then(|s| s.remote_digest.clone()),
+        current_image_id: current_image_id.clone(),
+        current_image_digest: servicio.podman.image_digest.clone(),
+        resolved_image_id: resolved_image_id.clone(),
+        checked_at_ms,
+    };
+    let no_comprobable =
+        |resultado: &mut ResultadoServicio, code: &str, message: String, remedy: Option<String>| {
+            resultado.status = "not_checkable".to_owned();
+            resultado.code = Some(code.to_owned());
+            resultado.message = message;
+            resultado.remedy = remedy;
+        };
+
+    if servicio.image.is_none() {
+        no_comprobable(
+            &mut resultado,
+            "no_image_declared",
+            format!(
+                "{} no declara Image=: no hay imagen que comprobar",
+                servicio.id
+            ),
+            Some("declara Image= en el Quadlet".to_owned()),
+        );
+        return resultado;
+    }
+    if inventario.is_none() {
+        no_comprobable(
+            &mut resultado,
+            "podman_unavailable",
+            "Podman no respondió: sin inventario no se compara sin inventar".to_owned(),
+            Some("arranca el socket de Podman del usuario y vuelve a comprobar".to_owned()),
+        );
+        return resultado;
+    }
+    let inventario = inventario.expect("comprobado arriba");
+
+    match fuente.kind.as_str() {
+        "local" | "build" => match (&current_image_id, &resolved_image_id) {
+            (Some(actual), Some(resuelta)) if actual != resuelta => {
+                resultado.status = "available".to_owned();
+                resultado.message = if fuente.kind == "build" {
+                    "hay una imagen construida en disco distinta de la que usa el contenedor: sin aplicar".to_owned()
+                } else {
+                    "la imagen local resuelta difiere de la que usa el contenedor: actualización local sin aplicar".to_owned()
+                };
+            }
+            (Some(_), Some(_)) => {
+                resultado.status = "up_to_date".to_owned();
+                resultado.message =
+                    "la imagen local resuelta es la que usa el contenedor".to_owned();
+            }
+            (None, Some(_)) => {
+                resultado.status = "up_to_date".to_owned();
+                resultado.message =
+                    "parado con su imagen local en disco: nada nuevo que aplicar".to_owned();
+            }
+            _ if fuente.kind == "build" => {
+                no_comprobable(
+                        &mut resultado,
+                        "build_not_built",
+                        "no hay imagen construida nueva en disco que comparar: no comprobable sin construir".to_owned(),
+                        Some("usa Build para construir y vuelve a comprobar".to_owned()),
+                    );
+            }
+            _ => {
+                no_comprobable(
+                    &mut resultado,
+                    "local_image_not_found",
+                    format!(
+                        "la imagen local {} no está en disco",
+                        fuente.image.as_deref().unwrap_or_default()
+                    ),
+                    Some("constrúyela o cárgala en Podman y vuelve a comprobar".to_owned()),
+                );
+            }
+        },
+        "image" | "registry" => {
+            let Some(salida) = salida else {
+                no_comprobable(
+                    &mut resultado,
+                    "registry_unavailable",
+                    "la fuente de registro no se pudo comprobar".to_owned(),
+                    None,
+                );
+                return resultado;
+            };
+            if let Some(error) = &salida.error {
+                // Descargada sin aplicar manda sobre el
+                // error de registro en un .image: lo local
+                // ya dice que hay algo que aplicar.
+                if fuente.kind == "image"
+                    && current_image_id.is_some()
+                    && resolved_image_id.is_some()
+                    && current_image_id != resolved_image_id
+                {
+                    resultado.status = "available".to_owned();
+                    resultado.code = Some("downloaded_not_applied".to_owned());
+                    resultado.message = format!(
+                        "descargada y sin aplicar: la imagen en disco difiere de la del contenedor (el registro no se pudo comprobar: {})",
+                        error.message
+                    );
+                    resultado.remedy = error.remedy.clone();
+                    return resultado;
+                }
+                no_comprobable(
+                    &mut resultado,
+                    &error.code,
+                    error.message.clone(),
+                    error.remedy.clone(),
+                );
+                return resultado;
+            }
+            let remoto = salida.remote_digest.clone().unwrap_or_default();
+            let referencia = salida.referencia.as_ref().expect("salida con referencia");
+            if referencia.pinned_digest.is_some() {
+                let locales = digests_locales(
+                    inventario,
+                    &[current_image_id.as_deref(), resolved_image_id.as_deref()],
+                    referencia,
+                );
+                if locales.iter().any(|d| d == &remoto) {
+                    resultado.status = "up_to_date".to_owned();
+                    resultado.message =
+                        "referencia fijada por digest y la imagen local casa con él".to_owned();
+                } else {
+                    no_comprobable(
+                        &mut resultado,
+                        "pinned_digest",
+                        "referencia fijada por digest: no hay etiqueta que seguir y la imagen local no confirma ese digest".to_owned(),
+                        Some("quita el digest de la referencia si quieres seguir la etiqueta".to_owned()),
+                    );
+                }
+                return resultado;
+            }
+            // Descargada sin aplicar en .image.
+            if fuente.kind == "image"
+                && current_image_id.is_some()
+                && resolved_image_id.is_some()
+                && current_image_id != resolved_image_id
+            {
+                let locales_resuelta =
+                    digests_locales(inventario, &[resolved_image_id.as_deref()], referencia);
+                resultado.status = "available".to_owned();
+                if locales_resuelta.iter().any(|d| d == &remoto) {
+                    resultado.code = Some("downloaded_not_applied".to_owned());
+                    resultado.message =
+                        "descargada y sin aplicar: la imagen en disco ya es la del registro y difiere de la del contenedor".to_owned();
+                } else {
+                    resultado.code = Some("in_registry_not_downloaded".to_owned());
+                    resultado.message =
+                        "en el registro y sin descargar, y además la imagen en disco difiere de la del contenedor".to_owned();
+                }
+                return resultado;
+            }
+            let locales = digests_locales(
+                inventario,
+                &[current_image_id.as_deref(), resolved_image_id.as_deref()],
+                referencia,
+            );
+            if locales.iter().any(|d| d == &remoto) {
+                resultado.status = "up_to_date".to_owned();
+                resultado.message = if current_image_id.is_some() {
+                    "el digest del registro casa con la imagen en uso".to_owned()
+                } else {
+                    "parado con la imagen del registro ya en disco".to_owned()
+                };
+            } else if !locales.is_empty() {
+                resultado.status = "available".to_owned();
+                resultado.code = Some(if fuente.kind == "image" {
+                    "in_registry_not_downloaded".to_owned()
+                } else {
+                    "new_digest".to_owned()
+                });
+                resultado.message = if fuente.kind == "image" {
+                    "en el registro y sin descargar: hay digest nuevo sobre la imagen en disco"
+                        .to_owned()
+                } else {
+                    "hay digest nuevo en el registro sobre la imagen local".to_owned()
+                };
+            } else if current_image_id.is_none() && resolved_image_id.is_none() {
+                resultado.status = "available".to_owned();
+                resultado.code = Some("not_downloaded".to_owned());
+                resultado.message =
+                    "parado y sin imagen en disco: el registro tiene la etiqueta y falta descargarla".to_owned();
+            } else {
+                no_comprobable(
+                    &mut resultado,
+                    "no_comparable_digest",
+                    "no hay digest local comparable de ese repositorio: no se inventa disponible"
+                        .to_owned(),
+                    Some(
+                        "descarga la imagen una vez con Update y la siguiente comprobación comparará"
+                            .to_owned(),
+                    ),
+                );
+            }
+        }
+        _ => {
+            no_comprobable(
+                &mut resultado,
+                "unknown_source",
+                "la vía de imagen de este servicio no se conoce".to_owned(),
+                None,
+            );
+        }
+    }
+    resultado
+}
+
+/// El doble de comprobación para las pruebas.
+#[cfg(test)]
+pub mod fake {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use super::*;
+
+    /// Registro de mentira por clave de referencia.
+    #[derive(Debug, Default)]
+    pub struct FakeComprobador {
+        respuestas: Mutex<BTreeMap<String, Result<String, ErrorComprobacion>>>,
+        pedidos: Mutex<Vec<String>>,
+    }
+
+    impl FakeComprobador {
+        /// Doble vacío: todo no encontrado.
+        pub fn new() -> Self {
+            Self::default()
+        }
+
+        /// Programa el digest de una referencia cualificada.
+        pub fn con_digest(self, imagen: &str, digest: &str) -> Self {
+            let referencia = parsear_referencia(imagen).expect("referencia de prueba");
+            self.respuestas
+                .lock()
+                .expect("doble")
+                .insert(referencia.clave(), Ok(digest.to_owned()));
+            self
+        }
+
+        /// Programa un error para una referencia.
+        pub fn con_error(self, imagen: &str, error: ErrorComprobacion) -> Self {
+            let referencia = parsear_referencia(imagen).expect("referencia de prueba");
+            self.respuestas
+                .lock()
+                .expect("doble")
+                .insert(referencia.clave(), Err(error));
+            self
+        }
+
+        /// Claves pedidas, en orden.
+        pub fn pedidos(&self) -> Vec<String> {
+            self.pedidos.lock().expect("doble").clone()
+        }
+    }
+
+    #[async_trait]
+    impl ComprobadorRegistro for FakeComprobador {
+        async fn digest_remoto(
+            &self,
+            referencia: &ReferenciaRegistro,
+            _credencial: Option<&Credencial>,
+        ) -> Result<String, ErrorComprobacion> {
+            self.pedidos.lock().expect("doble").push(referencia.clave());
+            self.respuestas
+                .lock()
+                .expect("doble")
+                .get(&referencia.clave())
+                .cloned()
+                .unwrap_or_else(|| {
+                    Err(ErrorComprobacion::nuevo(
+                        "image_not_found",
+                        "el doble no conoce esa imagen".to_owned(),
+                        None,
+                    ))
+                })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    /// Registro HTTP de mentira en loopback: responde la
+    /// cola dada y anota las peticiones crudas.
+    fn registro_falso(
+        respuestas: Vec<String>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("puerto libre");
+        let puerto = listener.local_addr().expect("dirección").port();
+        let pedidos = Arc::new(Mutex::new(Vec::new()));
+        let anotados = Arc::clone(&pedidos);
+        let hilo = std::thread::spawn(move || {
+            for respuesta in respuestas {
+                let (mut flujo, _) = listener.accept().expect("conexión");
+                let mut bufer = [0u8; 8192];
+                let leidos = flujo.read(&mut bufer).unwrap_or(0);
+                anotados
+                    .lock()
+                    .expect("pedidos")
+                    .push(String::from_utf8_lossy(&bufer[..leidos]).into_owned());
+                let _ = flujo.write_all(respuesta.as_bytes());
+                let _ = flujo.flush();
+            }
+        });
+        (format!("127.0.0.1:{puerto}"), pedidos, hilo)
+    }
+
+    /// Como `registro_falso`, conociendo el puerto antes
+    /// de montar la cola: el realm del token lo necesita.
+    fn registro_falso_con(
+        montar: impl FnOnce(&str) -> Vec<String>,
+    ) -> (String, Arc<Mutex<Vec<String>>>, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("puerto libre");
+        let puerto = listener.local_addr().expect("dirección").port();
+        let registro = format!("127.0.0.1:{puerto}");
+        let respuestas = montar(&registro);
+        let pedidos = Arc::new(Mutex::new(Vec::new()));
+        let anotados = Arc::clone(&pedidos);
+        let hilo = std::thread::spawn(move || {
+            for respuesta in respuestas {
+                let (mut flujo, _) = listener.accept().expect("conexión");
+                let mut bufer = [0u8; 8192];
+                let leidos = flujo.read(&mut bufer).unwrap_or(0);
+                anotados
+                    .lock()
+                    .expect("pedidos")
+                    .push(String::from_utf8_lossy(&bufer[..leidos]).into_owned());
+                let _ = flujo.write_all(respuesta.as_bytes());
+                let _ = flujo.flush();
+            }
+        });
+        (registro, pedidos, hilo)
+    }
+
+    fn respuesta(estado: &str, cabeceras: &[(&str, &str)], cuerpo: &str) -> String {
+        let mut texto = format!("HTTP/1.1 {estado}\r\nContent-Length: {}\r\n", cuerpo.len());
+        for (clave, valor) in cabeceras {
+            texto.push_str(&format!("{clave}: {valor}\r\n"));
+        }
+        texto.push_str("\r\n");
+        texto.push_str(cuerpo);
+        texto
+    }
+
+    #[tokio::test]
+    async fn head_con_digest_de_indice() {
+        let (registro, pedidos, hilo) = registro_falso(vec![respuesta(
+            "200 OK",
+            &[
+                ("Docker-Content-Digest", DIGEST),
+                ("Content-Type", "application/vnd.oci.image.index.v1+json"),
+            ],
+            "",
+        )]);
+        let referencia =
+            parsear_referencia(&format!("{registro}/equipo/app:latest")).expect("referencia");
+        let digest = ClienteRegistro::new()
+            .digest_remoto(&referencia, None)
+            .await
+            .expect("digest");
+        hilo.join().expect("hilo");
+        assert_eq!(digest, DIGEST);
+        let pedidos = pedidos.lock().expect("pedidos");
+        assert!(pedidos[0].starts_with("HEAD /v2/equipo/app/manifests/latest"));
+        assert!(pedidos[0].contains("application/vnd.oci.image.index.v1+json"));
+    }
+
+    #[tokio::test]
+    async fn get_acotado_calcula_el_digest() {
+        let cuerpo = "{\"schemaVersion\":2}";
+        let (registro, pedidos, hilo) = registro_falso(vec![
+            respuesta("405 Method Not Allowed", &[], ""),
+            respuesta(
+                "200 OK",
+                &[("Content-Type", "application/vnd.oci.image.manifest.v1+json")],
+                cuerpo,
+            ),
+        ]);
+        let referencia =
+            parsear_referencia(&format!("{registro}/equipo/app:v1")).expect("referencia");
+        let digest = ClienteRegistro::new()
+            .digest_remoto(&referencia, None)
+            .await
+            .expect("digest calculado");
+        hilo.join().expect("hilo");
+        let esperado = format!("sha256:{}", hex(&Sha256::digest(cuerpo.as_bytes())));
+        assert_eq!(digest, esperado);
+        assert_eq!(pedidos.lock().expect("pedidos").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn token_anonimo_y_con_credencial() {
+        for credencial in [
+            None,
+            Some(Credencial {
+                usuario: "operador".to_owned(),
+                secreto: "secreto-de-prueba".to_owned(),
+            }),
+        ] {
+            let (registro, pedidos, hilo) = registro_falso_con(|registro| {
+                vec![
+                    respuesta(
+                        "401 Unauthorized",
+                        &[(
+                            "WWW-Authenticate",
+                            &format!(
+                                "Bearer realm=\"http://{registro}/token\",service=\"registro\",scope=\"repository:equipo/app:pull\""
+                            ),
+                        )],
+                        "",
+                    ),
+                    respuesta(
+                        "200 OK",
+                        &[("Content-Type", "application/json")],
+                        "{\"token\":\"abc\"}",
+                    ),
+                    respuesta("200 OK", &[("Docker-Content-Digest", DIGEST)], ""),
+                ]
+            });
+            let referencia =
+                parsear_referencia(&format!("{registro}/equipo/app:latest")).expect("referencia");
+            let digest = ClienteRegistro::new()
+                .digest_remoto(&referencia, credencial.as_ref())
+                .await
+                .expect("digest con token");
+            hilo.join().expect("hilo");
+            assert_eq!(digest, DIGEST);
+            let pedidos = pedidos.lock().expect("pedidos");
+            assert!(pedidos[1].starts_with("GET /token?"), "{}", pedidos[1]);
+            assert!(
+                pedidos[2]
+                    .to_lowercase()
+                    .contains("authorization: bearer abc"),
+                "{}",
+                pedidos[2]
+            );
+            if credencial.is_some() {
+                assert!(
+                    pedidos[1].to_lowercase().contains("authorization: basic "),
+                    "{}",
+                    pedidos[1]
+                );
+                assert!(!pedidos[1].contains("secreto-de-prueba"));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn redireccion_segura_y_credencial_no_viaja_a_otro_host() {
+        let (destino, pedidos_destino, hilo_destino) = registro_falso(vec![respuesta(
+            "200 OK",
+            &[("Docker-Content-Digest", DIGEST)],
+            "",
+        )]);
+        let (registro, _pedidos, hilo) = registro_falso(vec![respuesta(
+            "307 Temporary Redirect",
+            &[(
+                "Location",
+                &format!("http://{destino}/v2/equipo/app/manifests/latest"),
+            )],
+            "",
+        )]);
+        let referencia =
+            parsear_referencia(&format!("{registro}/equipo/app:latest")).expect("referencia");
+        let credencial = Credencial {
+            usuario: "operador".to_owned(),
+            secreto: "secreto-de-prueba".to_owned(),
+        };
+        let digest = ClienteRegistro::new()
+            .digest_remoto(&referencia, Some(&credencial))
+            .await
+            .expect("digest tras redirección");
+        hilo.join().expect("hilo");
+        hilo_destino.join().expect("hilo destino");
+        assert_eq!(digest, DIGEST);
+        {
+            let pedidos = pedidos_destino.lock().expect("pedidos");
+            assert!(
+                !pedidos[0].to_lowercase().contains("authorization:"),
+                "la credencial no viaja a otro host: {}",
+                pedidos[0]
+            );
+        }
+
+        let (registro, _pedidos, hilo) = registro_falso(vec![respuesta(
+            "307 Temporary Redirect",
+            &[(
+                "Location",
+                "http://example.test/v2/equipo/app/manifests/latest",
+            )],
+            "",
+        )]);
+        let referencia =
+            parsear_referencia(&format!("{registro}/equipo/app:latest")).expect("referencia");
+        let error = ClienteRegistro::new()
+            .digest_remoto(&referencia, None)
+            .await
+            .expect_err("HTTP fuera de loopback no se sigue");
+        hilo.join().expect("hilo");
+        assert_eq!(error.code, "registry_redirect");
+    }
+
+    #[tokio::test]
+    async fn limite_de_ritmo_y_credencial_caducada() {
+        let (registro, _pedidos, hilo) = registro_falso(vec![respuesta(
+            "429 Too Many Requests",
+            &[("Retry-After", "120")],
+            "",
+        )]);
+        let referencia =
+            parsear_referencia(&format!("{registro}/equipo/app:latest")).expect("referencia");
+        let error = ClienteRegistro::new()
+            .digest_remoto(&referencia, None)
+            .await
+            .expect_err("límite");
+        hilo.join().expect("hilo");
+        assert_eq!(error.code, "rate_limited");
+        assert_eq!(error.retry_after_secs, Some(120));
+
+        let (registro, _pedidos, hilo) = registro_falso(vec![respuesta(
+            "401 Unauthorized",
+            &[(
+                "WWW-Authenticate",
+                "Bearer realm=\"http://127.0.0.1:1/token\",service=\"registro\"",
+            )],
+            "",
+        )]);
+        let referencia =
+            parsear_referencia(&format!("{registro}/equipo/app:latest")).expect("referencia");
+        let error = ClienteRegistro::new()
+            .digest_remoto(&referencia, None)
+            .await
+            .expect_err("token caído");
+        hilo.join().expect("hilo");
+        assert_eq!(error.code, "registry_unavailable");
+    }
+
+    #[test]
+    fn referencia_corta_y_fijada() {
+        let error = parsear_referencia("nginx:latest").expect_err("corta");
+        assert_eq!(error.code, "short_name");
+        let referencia =
+            parsear_referencia(&format!("docker.io/library/nginx@{DIGEST}")).expect("fijada");
+        assert_eq!(referencia.pinned_digest.as_deref(), Some(DIGEST));
+        assert_eq!(referencia.host_api(), "registry-1.docker.io");
+    }
+
+    #[test]
+    fn credencial_de_auth_file_y_no_alcanzable() {
+        let dir = tempfile::tempdir().expect("temporal");
+        let ruta = dir.path().join("auth.json");
+        let auth = base64::engine::general_purpose::STANDARD.encode("operador:secreto");
+        std::fs::write(
+            &ruta,
+            format!("{{\"auths\":{{\"registro.example.test\":{{\"auth\":\"{auth}\"}}}}}}"),
+        )
+        .expect("fixture");
+        let referencia = Referencia {
+            key: "AuthFile".to_owned(),
+            value: ruta.display().to_string(),
+            kind: "filesystem".to_owned(),
+            resolution: "accessible".to_owned(),
+            target_id: None,
+            target_name: None,
+            by_name: false,
+            file_path: Some(ruta.display().to_string()),
+            real_path: Some(ruta.display().to_string()),
+            editable: true,
+            unavailable_reason: None,
+            missing_mount: None,
+            size: None,
+            modified_at: None,
+        };
+        let credencial = credencial_para("registro.example.test", &[referencia], None, None)
+            .expect("credencial")
+            .expect("hay credencial");
+        assert_eq!(credencial.usuario, "operador");
+        assert!(!format!("{credencial:?}").contains("secreto"));
+
+        let no_alcanzable = Referencia {
+            key: "AuthFile".to_owned(),
+            value: "/fuera/auth.json".to_owned(),
+            kind: "filesystem".to_owned(),
+            resolution: "inaccessible".to_owned(),
+            target_id: None,
+            target_name: None,
+            by_name: false,
+            file_path: Some("/fuera/auth.json".to_owned()),
+            real_path: None,
+            editable: false,
+            unavailable_reason: Some("no alcanzable".to_owned()),
+            missing_mount: Some("Volume=/fuera/auth.json:/fuera/auth.json".to_owned()),
+            size: None,
+            modified_at: None,
+        };
+        let error = credencial_para("registro.example.test", &[no_alcanzable], None, None)
+            .expect_err("no alcanzable");
+        assert_eq!(error.code, "auth_file_unreachable");
+        assert!(
+            error
+                .remedy
+                .expect("salida")
+                .contains("Volume=/fuera/auth.json")
+        );
+    }
+}

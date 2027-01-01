@@ -7,8 +7,8 @@
 //! código: ningún cuerpo acepta una unidad del cliente.
 //! Las cuatro mutaciones piden reautenticación reciente
 //! y se registran sin contenido ni secretos. La
-//! comprobación en seco llega con el motor del PR 4 y
-//! la vista lo dice, sin botón muerto.
+//! comprobación en seco vive en la API de comprobación,
+//! con el mismo motor y sin duplicarlo.
 
 use std::time::Duration;
 
@@ -91,7 +91,7 @@ pub struct VistaTemporizador {
     /// Aviso si hay política activa sin temporizador.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub warning: Option<String>,
-    /// La comprobación en seco, dicha como pendiente.
+    /// La comprobación en seco y su alcance.
     pub dry_run: String,
 }
 
@@ -146,8 +146,10 @@ async fn componer_vista(
         schedule,
         active_policies,
         warning,
-        dry_run: "la comprobación en seco llega con el motor de comprobación \
-                  del siguiente paso; de momento no hay botón que fingir"
+        dry_run: "la comprobación en seco mira solo los servicios con \
+                  política efectiva registry o local, sin descargar nada; \
+                  lo declarado pendiente de aplicar no entra, porque el \
+                  temporizador aplica la etiqueta del contenedor"
             .to_owned(),
     })
 }
@@ -709,7 +711,7 @@ mod tests {
     }
 
     /// Parado con política activa: aviso real, poda leída
-    /// como no y en seco dicha sin botón.
+    /// como no y en seco con su alcance dicho.
     #[tokio::test]
     async fn la_vista_enseña_parado_politicas_y_poda() {
         let (entorno, _systemd) = casa(parado()).await;
@@ -734,11 +736,10 @@ mod tests {
             "{datos}"
         );
         assert!(
-            datos["dry_run"].as_str().expect("en seco").contains("PR 4")
-                || datos["dry_run"]
-                    .as_str()
-                    .expect("en seco")
-                    .contains("siguiente paso"),
+            datos["dry_run"]
+                .as_str()
+                .expect("en seco")
+                .contains("política efectiva"),
             "{datos}"
         );
     }

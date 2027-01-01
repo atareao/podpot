@@ -283,6 +283,20 @@ function MarcaPolitica({
   )
 }
 
+/**
+ * La marca de actualización disponible de la última
+ * comprobación anotada: en servicio, y agregada con
+ * conteo en su tarjeta. Sin marca no pinta ruido.
+ */
+function MarcaDisponible({ servicios }: { servicios: number }) {
+  if (servicios === 0) return null
+  return (
+    <Tag color="green">
+      Actualización disponible{servicios > 1 ? ` (${servicios} servicios)` : ''}
+    </Tag>
+  )
+}
+
 interface AccionesProps {
   unidad: QuadletUnit
   /** Tipo del modelo: container, volume, network, image o build. */
@@ -1152,6 +1166,7 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
           pendientes={tarjeta.auto_update_policy.pending_services.length}
           avisos={tarjeta.auto_update_policy.warnings}
         />
+        <MarcaDisponible servicios={tarjeta.update_available_services.length} />
         <AccionesDeTarjeta
           tarjeta={tarjeta}
           servicios={modelo.services.filter((servicio) => servicio.card_id === tarjeta.id)}
@@ -1413,6 +1428,9 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
           pendientes={servicio.auto_update_policy.pending ? 1 : 0}
           avisos={servicio.auto_update_policy.warnings}
         />
+      )}
+      {servicio !== null && (
+        <MarcaDisponible servicios={servicio.update_available ? 1 : 0} />
       )}
       {servicio !== null && onPoliticaServicio !== undefined && (
         <Button
@@ -1719,6 +1737,9 @@ export function PanelDelModelo({
                         pendientes={tarjeta.auto_update_policy.pending_services.length}
                         avisos={tarjeta.auto_update_policy.warnings}
                       />
+                      <MarcaDisponible
+                        servicios={tarjeta.update_available_services.length}
+                      />
                       <AccionesDeTarjeta
                         tarjeta={tarjeta}
                         servicios={modelo.services.filter(
@@ -1890,6 +1911,9 @@ export function PanelDelModelo({
                               estado={servicio.auto_update_policy.declared}
                               pendientes={servicio.auto_update_policy.pending ? 1 : 0}
                               avisos={servicio.auto_update_policy.warnings}
+                            />
+                            <MarcaDisponible
+                              servicios={servicio.update_available ? 1 : 0}
                             />
                             {consumo !== undefined && (
                               <ConsumoDeContenedor

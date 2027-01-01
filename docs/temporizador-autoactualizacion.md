@@ -1,7 +1,8 @@
 # Temporizador de autoactualización gobernado
 
-Estado: hecho en el PR 3 de la fase 5. La comprobación
-manual sin descargar es el PR 4; actualizar
+Estado: hecho en el PR 3 de la fase 5, con la
+comprobación manual sin descargar y la en seco hechas
+en el PR 4. Actualizar
 seleccionados o todo y la comprobación periódica el
 PR 5; la vuelta atrás manual el PR 6 y la automática
 el PR 7; el cierre el PR 8. La puerta de release sigue
@@ -86,11 +87,12 @@ comando se leyó entero y no poda, también se dice; si
 no se puede leer, se dice desconocido. Nunca se
 deduce de la distribución.
 
-La comprobación en seco llega con el motor del PR 4:
-la página lo dice y no hay botón muerto que fingir.
-Este PR no comprueba digests, no actualiza
-seleccionados, no comprueba periódicamente y no
-vuelve atrás por su cuenta.
+La comprobación en seco vive en la página con el
+motor del PR 4, acotada a políticas efectivas; ver
+[`docs/comprobacion-actualizaciones.md`](comprobacion-actualizaciones.md).
+Ni el temporizador ni la en seco actualizan
+seleccionados, comprueban periódicamente o vuelven
+atrás por su cuenta: eso sigue en su PR.
 
 ## Registro
 

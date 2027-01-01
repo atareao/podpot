@@ -65,12 +65,16 @@ pub async fn stream(
 
 /// Reconstruye la instantánea desde el estado compartido.
 pub(crate) async fn construir(state: &AppState) -> InstantaneaModelo {
-    modelo::construir(
+    let mut foto = modelo::construir(
         &state.config,
         state.systemd.as_ref(),
         state.inventario.as_ref(),
     )
-    .await
+    .await;
+    // La marca sale del estado anotado y caduca sola si
+    // la imagen declarada o la del contenedor cambió.
+    crate::comprobacion::aplicar_marcas(&mut foto, &state.estado_actualizaciones);
+    foto
 }
 
 /// Compone la respuesta SSE: inicial primero, reconstruida tras aviso.

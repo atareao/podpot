@@ -151,6 +151,7 @@ export function servicioDelModelo(
       pending: false,
       warnings: [],
     },
+    update_available: false,
     pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
@@ -236,6 +237,7 @@ export function tarjetaDelModelo(
       pending_services: [],
       warnings: [],
     },
+    update_available_services: [],
     pending_change: sinPendiente(),
     discrepancies: [],
     ...campos,
@@ -306,6 +308,9 @@ export function modeloDelPanel(
           .filter((recurso) => recurso.shared && resourceIds.includes(recurso.id))
           .map((recurso) => recurso.id),
         auto_update_policy: politicaDeTarjeta(grupo),
+        update_available_services: grupo
+          .filter((servicio) => servicio.update_available)
+          .map((servicio) => servicio.id),
         pending_change: pendienteDeTarjeta([
           ...grupo.map((servicio) => servicio.pending_change),
           ...resources

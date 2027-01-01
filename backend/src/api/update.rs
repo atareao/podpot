@@ -220,7 +220,7 @@ fn es_local(imagen: &str) -> bool {
 /// Sale de la resolución del modelo: referencia a `.image` o
 /// `.build` es esa fuente; el resto, registro o local según la
 /// imagen declarada, deduplicado por su forma normalizada.
-fn fuente_de_servicio<'a>(
+pub(crate) fn fuente_de_servicio<'a>(
     foto: &'a InstantaneaModelo,
     servicio: &Servicio,
 ) -> (String, String, Option<String>, Option<&'a Recurso>) {

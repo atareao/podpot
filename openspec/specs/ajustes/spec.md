@@ -37,3 +37,10 @@ La política por defecto de Ajustes SHALL aplicarse a los servicios nuevos al cr
 #### Scenario: Guardar el defecto no toca existentes
 - **WHEN** se cambia la política por defecto en Ajustes
 - **THEN** ningún Quadlet existente SHALL cambiar hasta pulsar aplicar a existentes
+
+### Requirement: Última comprobación en el estado
+El estado persistente SHALL anotar la última comprobación —hora, origen y resumen— y el resultado por servicio con imagen declarada, estado, motivo y digest o identificador conocido, conservando claves desconocidas. Sin montaje o con conflicto, la comprobación SHALL funcionar diciendo que no pudo anotar, sin fingir marca persistente. Ninguna credencial SHALL entrar en el estado.
+
+#### Scenario: Sin montaje de estado
+- **WHEN** se comprueba sin directorio de estado escribible
+- **THEN** la lista SHALL enseñarse y SHALL decirse que no se pudo anotar con el montaje exacto

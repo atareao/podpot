@@ -10,12 +10,21 @@ import {
   quitarHora,
   vistaTemporizador,
 } from '../api/temporizador'
+import {
+  comprobarActualizaciones,
+  comprobacionEnSeco,
+  vistaComprobacion,
+} from '../api/comprobacion'
 import { mensajeDeError } from '../api/errores'
 import { esErrorDeReautenticacion } from '../api/envelope'
 import { irAReautenticar } from '../api/sesion'
 import { useTrabajosEnVivo } from '../hooks/useTrabajosEnVivo'
 import { trabajoTerminado } from '../types/modelo'
 import type { VistaTemporizador } from '../types/temporizador'
+import type {
+  ResultadoDeComprobacion,
+  VistaComprobacion,
+} from '../types/comprobacion'
 
 type Confirmacion = 'activar' | 'parar' | 'inmediata' | 'hora' | 'quitar-hora' | null
 
@@ -45,10 +54,57 @@ function podaEnLlano(vista: VistaTemporizador): string {
  * Página de actualizaciones: gobierna el temporizador
  * nativo de Podman sin reinventarlo. Estado, calendario,
  * políticas activas sin temporizador, activar o parar,
- * hora propia con drop-in e inmediata como trabajo. La
- * comprobación en seco llega con el motor del siguiente
- * paso y se dice, sin botón muerto.
+ * hora propia con drop-in e inmediata como trabajo, y
+ * la comprobación sin descargar con su lista y la en
+ * seco del temporizador sobre políticas efectivas.
  */
+const GRUPOS: { status: string; titulo: string }[] = [
+  { status: 'available', titulo: 'Actualización disponible' },
+  { status: 'up_to_date', titulo: 'Al día' },
+  { status: 'not_checkable', titulo: 'No comprobable' },
+]
+
+function ListaDeComprobacion({ vista }: { vista: VistaComprobacion }) {
+  if (vista.services.length === 0) {
+    return (
+      <Typography.Paragraph>
+        Todavía no hay comprobación anotada: pulsa Comprobar actualizaciones
+        y la lista quedará aquí sin descargar nada.
+      </Typography.Paragraph>
+    )
+  }
+  return (
+    <>
+      {GRUPOS.map((grupo) => {
+        const servicios = vista.services.filter((s) => s.status === grupo.status)
+        if (servicios.length === 0) return null
+        return (
+          <div key={grupo.status}>
+            <Typography.Title level={3}>
+              {grupo.titulo} ({servicios.length})
+            </Typography.Title>
+            <ul>
+              {servicios.map((servicio: ResultadoDeComprobacion) => (
+                <li key={servicio.service_id}>
+                  {servicio.card_name} / {servicio.service_name}{' '}
+                  <Tag>{servicio.service_id}</Tag>
+                  {servicio.declared_image !== undefined
+                    ? ` ${servicio.declared_image}`
+                    : ''}
+                  : {servicio.message}
+                  {servicio.remedy !== undefined
+                    ? ` Salida: ${servicio.remedy}.`
+                    : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
 export default function Actualizaciones() {
   const queryClient = useQueryClient()
   const [parametros] = useSearchParams()
@@ -69,6 +125,12 @@ export default function Actualizaciones() {
     refetchOnWindowFocus: false,
   })
   const vista: VistaTemporizador | undefined = consulta.data
+  const consultaComprobacion = useQuery({
+    queryKey: ['comprobacion'],
+    queryFn: () => vistaComprobacion(),
+    refetchOnWindowFocus: false,
+  })
+  const comprobacion: VistaComprobacion | undefined = consultaComprobacion.data
 
   // La hora del campo se deriva de la vista: lo tecleado
   // solo cuenta sobre la huella que se enseñó, sin
@@ -96,6 +158,17 @@ export default function Actualizaciones() {
       setConfirmando(null)
     },
   })
+  const alLanzarComprobacion = (creado: { id: string }) => {
+    setTrabajoId(creado.id)
+  }
+  const comprobar = useMutation({
+    mutationFn: comprobarActualizaciones,
+    onSuccess: alLanzarComprobacion,
+  })
+  const enSeco = useMutation({
+    mutationFn: comprobacionEnSeco,
+    onSuccess: alLanzarComprobacion,
+  })
   const guardarHora = useMutation({
     mutationFn: () => cambiarHora(hora, vista?.schedule.fingerprint),
     onSuccess: alTerminar,
@@ -108,6 +181,7 @@ export default function Actualizaciones() {
   useEffect(() => {
     if (trabajoCerradoId !== null) {
       void queryClient.invalidateQueries({ queryKey: ['temporizador'] })
+      void queryClient.invalidateQueries({ queryKey: ['comprobacion'] })
     }
   }, [trabajoCerradoId, queryClient])
 
@@ -116,6 +190,9 @@ export default function Actualizaciones() {
     activar.error ??
     parar.error ??
     inmediata.error ??
+    comprobar.error ??
+    enSeco.error ??
+    consultaComprobacion.error ??
     guardarHora.error ??
     retirarHora.error
   const necesitaReauth =
@@ -124,6 +201,8 @@ export default function Actualizaciones() {
     activar.isPending ||
     parar.isPending ||
     inmediata.isPending ||
+    comprobar.isPending ||
+    enSeco.isPending ||
     guardarHora.isPending ||
     retirarHora.isPending
 
@@ -388,9 +467,68 @@ export default function Actualizaciones() {
             )}
           </section>
 
+          <section aria-label="Comprobación" style={{ marginBottom: 24 }}>
+            <Typography.Title level={2}>
+              Comprobación sin descargar
+            </Typography.Title>
+            <Typography.Paragraph type="secondary">
+              Pregunta a cada registro por el digest de su etiqueta y compara
+              en local lo demás: no descarga capas, no ejecuta unidades
+              .image ni construye .build, y no reinicia nada. Actualizar
+              desde esta lista todavía no existe: de momento la lista dice
+              qué hay y la marca vive en cada tarjeta.
+            </Typography.Paragraph>
+            <Space wrap style={{ marginBottom: 16 }}>
+              <Button
+                type="primary"
+                disabled={ocupado}
+                onClick={() => comprobar.mutate()}
+              >
+                Comprobar actualizaciones
+              </Button>
+              <Button
+                onClick={() => void consultaComprobacion.refetch()}
+              >
+                Refrescar la lista
+              </Button>
+            </Space>
+            {comprobacion?.last_check !== undefined && (
+              <Typography.Paragraph>
+                Última comprobación{' '}
+                {comprobacion.last_check.origin === 'dry_run'
+                  ? 'en seco'
+                  : 'manual'}{' '}
+                el {fecha(comprobacion.last_check.checked_at_ms)}:{' '}
+                {comprobacion.last_check.available} disponibles,{' '}
+                {comprobacion.last_check.up_to_date} al día,{' '}
+                {comprobacion.last_check.not_checkable} no comprobables.
+              </Typography.Paragraph>
+            )}
+            {comprobacion?.last_check !== undefined &&
+              !comprobacion.last_check.annotated && (
+                <Alert
+                  type="warning"
+                  showIcon
+                  message="La comprobación no se pudo anotar en el estado"
+                  description={`${comprobacion.last_check.annotation_error ?? ''}${
+                    comprobacion.last_check.missing_mount !== undefined
+                      ? ` Montaje que falta: ${comprobacion.last_check.missing_mount}.`
+                      : ''
+                  } Sin anotar no hay marca en las tarjetas.`}
+                  style={{ marginBottom: 16 }}
+                />
+              )}
+            {comprobacion !== undefined && (
+              <ListaDeComprobacion vista={comprobacion} />
+            )}
+          </section>
+
           <section aria-label="Comprobación en seco" style={{ marginBottom: 24 }}>
             <Typography.Title level={2}>Comprobación en seco</Typography.Title>
             <Typography.Paragraph type="secondary">{vista.dry_run}.</Typography.Paragraph>
+            <Button disabled={ocupado} onClick={() => enSeco.mutate()}>
+              Comprobación en seco
+            </Button>
           </section>
 
           {trabajo !== undefined && (

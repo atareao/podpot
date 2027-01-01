@@ -102,6 +102,13 @@ axum-extra = { version = "0.10.3", features = ["cookie"] }
 rand = "0.8.8"
 # Codificación de los parámetros de la URL de autorización.
 urlencoding = "2.1.3"
+# `base64`: la credencial `auth` del archivo de autenticación
+# del registro. Ya estaba en el árbol; pasa de pruebas a
+# dependencia sin caja nueva.
+base64 = "0.22.1"
+# `sha2`: digest del manifiesto cuando el registro no da la
+# cabecera. Ya estaba en el árbol como transitiva.
+sha2 = "0.10.9"
 
 [dev-dependencies]
 # `ServiceExt::oneshot` es lo que permite llamar al router sin abrir un puerto.
@@ -132,7 +139,6 @@ rsa = { version = "0.9.10", features = ["pem"] }
 # `jsonwebtoken` no tiene esa variante en `Algorithm`, así que las tres partes se
 # codifican aquí. Pinned a 0.22 porque es la única major que ya está en el árbol
 # —la arrastran `jsonwebtoken` y `wiremock`—.
-base64 = "0.22.1"
 # Cliente WebSocket de las pruebas de terminal: la misma versión que ya
 # arrastra la feature `ws` de axum, así que no añade paquetes al árbol.
 tokio-tungstenite = "0.29.0"
