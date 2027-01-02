@@ -251,21 +251,25 @@ viva tiene su gemela en el otro idioma, enlazada al
 principio de ambas y con paridad guardada. Los
 documentos históricos e internos se quedan en español
 con nota de archivo, sin fingirse bilingües. Lo que
-podpot **todavía no es**: una fase 6 cerrada ni una
-release.
+podpot **todavía no es**: una release.
 Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
 seguro y ciclo de vida por capas), 3 (acciones completas y
 logs de journald), 4 (consumo, terminal y limpieza
-protegida) y 5 (actualizaciones gobernadas y ajustes)
-están cerradas en `development`; la fase 6 está en curso
-con sus PR 1, 2, 3, 4, 5 y 6 hechos y solo el cierre
-pendiente; ver
+protegida), 5 (actualizaciones gobernadas y ajustes) y 6
+(despliegue especificado completo y panel y guías
+bilingües) están cerradas en `development` al fusionar
+este cierre; ver
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
-`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`
+`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`,
+`plans/PLAN-038-ARCHIVED.md`
 y la guía del editor
 [`docs/editor-seguro.md`](docs/editor-seguro.md).
+Lo que falta es la puerta de release: probar el ejemplo
+completo en una máquina real, medir la ligereza allí con
+todas sus condiciones, rellenar la tabla y aprobar una
+release expresamente.
 Nada de esto autoriza release: el ejemplo Quadlet aún tiene
 que probarse en una máquina real —generador montado y
 journal montado y leído de verdad, consumo y terminal

@@ -71,36 +71,71 @@ rellenada y aprobación expresa.
    textos sin clave; diccionarios de 67,82 kB en
    español y 65,28 kB en inglés en el build de CI,
    contra el presupuesto de 96 KiB por chunk.
-6. **Documentación bilingüe.** Hecho en local en
-   `docs/bilingual-guides`: README en
-   inglés como puerta con español enlazado, guías vivas
-   con gemela en el otro idioma y paridad guardada e
-   históricos solo en español con nota de archivo.
-7. **Cierre de la fase 6.** Pendiente: estado hecho,
-   barrido de restos, guardas con prueba negativa y este
+6. **Documentación bilingüe.** Fusionado como #125:
+   README en
+   inglés como puerta con español enlazado, 21 guías
+   vivas con gemela en el otro idioma y paridad guardada
+   e históricos solo en español con nota de archivo.
+7. **Cierre de la fase 6.** Hecho en local en
+   `chore/phase6-closeout`, cerrado al fusionarlo:
+   estado hecho en README EN/ES y `AGENTS.md`, barrido
+   de restos, enlace del panel a la guía de publicación
+   por idioma, guardas con prueba negativa doble y este
    plan archivado con la puerta de release anotada
-   abierta.
+   abierta como único criterio sin marcar.
 
 ## Criterios de salida
 
 - [x] Ejemplo de despliegue completo con HOME en la
   misma ruta y sockets, montajes exactos explicados,
   degradados dichos por pieza ausente y referencia fuera
-  de HOME con montaje a mano enseñado.
+  de HOME con montaje a mano enseñado. Evidencia: PR
+  #120 fusionado, ejemplo `examples/podpot.container`
+  con `Volume=%h:%h` y `Volume=%t:%t` sin montajes
+  mínimos de dentro de HOME, guía `docs/despliegue.md`
+  y su gemela, y guardas del ejemplo en la comprobación
+  de publicación. Que `%h` y `%t` expandan en la máquina
+  de Lorenzo y los referenciados repartidos se editen
+  queda en la puerta, no aquí.
 - [x] Generador detectado con versión dicha, SELinux
   documentado e identidad propia automática que falla
-  hacia proteger.
+  hacia proteger. Evidencia: PR #121 fusionado, zona de
+  despliegue en la principal, generador del anfitrión
+  montado y nunca empaquetado, modo SELinux leído con
+  diagnóstico sin desactivarlo y unión protegida en
+  conflicto. El generador y SELinux de su distribución
+  quedan en la puerta.
 - [x] Publicación preparada sin ejecutar: GHCR, semántico
   con minor por ruptura, solo amd64, workflow auditado,
   botón de versión al pulsar y vuelta atrás de podpot
-  documentada.
+  documentada. Evidencia: PR #122 fusionado y guía
+  `docs/publicacion.md` con su gemela, incluidos los
+  siete cambios del workflow de release listados para
+  la interfaz web sin aplicar —el job de imagen
+  construye hoy el commit anterior al bump—. Sin
+  release publicada y versión 0.3.1.
 - [x] Panel entero en español e inglés con selector y
   preferencia en Ajustes, errores traducidos por código
-  y peso de diccionarios medido y guardado.
+  y peso de diccionarios medido y guardado. Evidencia:
+  PR #123 y #124 fusionados, 962 claves por idioma con
+  paridad tipada y diccionarios de 67,82 kB en español
+  y 65,28 kB en inglés en el build de CI contra el
+  presupuesto de 96 KiB por chunk, con solo el
+  diccionario propio en el chunk de idioma.
 - [x] README en inglés como puerta con español enlazado
   y guías vivas en ambos idiomas con paridad guardada.
-- [ ] Documentación en estado hecho con guardas de
-  publicación y prueba negativa.
+  Evidencia: PR #125 fusionado, 21 guías vivas
+  emparejadas con gemela enlazada y mismo número de
+  secciones guardado por publicación, y 32 históricos
+  e internos solo en español con nota de archivo.
+- [x] Documentación en estado hecho con guardas de
+  publicación y prueba negativa. Evidencia: este
+  cierre, con README EN/ES y `AGENTS.md` en fases 0 a 6
+  cerradas al fusionarlo, barrido de restos, enlace
+  del panel a la guía de publicación por idioma y
+  guardas que fallan si la fase 6 se vende como
+  pendiente o la release o la puerta como hechas, con
+  prueba negativa doble hecha y revertida.
 - [ ] Puerta de release: abierta, sin excepción, hasta
   la prueba entera en la máquina de Lorenzo, la ligereza
   medida con todas sus condiciones, la tabla rellenada y

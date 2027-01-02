@@ -12,8 +12,9 @@ Quadlets, tarjetas por etiqueta `podpot.stack`, recursos sin dueña, tres
 verdades con discrepancias visibles, OIDC obligatorio fuera de loopback y
 despliegue como contenedor con su propio Quadlet.
 
-**Estado: fases 0, 1, 2, 3, 4 y 5 cerradas en
-`development` al fusionar el cierre de la fase 5: su
+**Estado: fases 0, 1, 2, 3, 4, 5 y 6 cerradas en
+`development` al fusionar el cierre de la fase 6; la
+fase 5 cerró con su
 PR 1 —Ajustes y estado en HOME con mudanza del webhook—
 fusionado en el #111, su PR 2 —política `AutoUpdate=`
 gobernada, defecto al crear y aplicar a existentes—
@@ -25,7 +26,7 @@ o todo y comprobación periódica— fusionado en el #116,
 su PR 6 —vuelta atrás manual y protección en limpieza—
 fusionado en el #117 y su PR 7 —vuelta atrás automática
 y vigilancia acotada— fusionado en el #118; sin
-release. Fase 6 en curso: su PR 1 —despliegue completo
+release. La fase 6 cerró con su PR 1 —despliegue completo
 en el ejemplo, HOME entero y sockets con degradados
 dichos y guía `docs/despliegue.md`— fusionado en el
 #120, su PR 2 —generador gobernado, SELinux fino e
@@ -48,8 +49,14 @@ el #124 y su PR 6 —documentación bilingüe: README en
 inglés puerta principal con español enlazado, guías
 vivas con gemela en el otro idioma y paridad guardada
 e históricos solo en español con nota de archivo—
-hecho en local en `docs/bilingual-guides`. Lo que
-falta, con su PR: cierre PR 7. Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
+fusionado en el #125 y su PR 7 —cierre de la fase:
+estado hecho, barrido de restos, guardas con prueba
+negativa y plan archivado con la puerta abierta— hecho
+en local en `chore/phase6-closeout`, cerrado al
+fusionarlo. Lo que falta no es una fase: es la puerta
+de release, probar el ejemplo completo en la máquina
+de Lorenzo y medir la ligereza allí antes de `main` o
+release. Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
 archivada en `plans/PLAN-032-ARCHIVED.md` y la fase 1 (modelo nuevo:
 descubrimiento, tres verdades, tarjetas y recursos, acciones adaptadas
 al grafo, creación con tres caminos y retirada del modelo anterior) en
@@ -68,7 +75,12 @@ en `plans/PLAN-036-ARCHIVED.md` y la fase 5
 en HOME, política y temporizador nativos gobernados,
 comprobación sin descargar, actualización global y
 periódica y vuelta atrás manual y automática) en
-`plans/PLAN-037-ARCHIVED.md`. La puerta de release sigue abierta, sin excepción: ejemplo
+`plans/PLAN-037-ARCHIVED.md` y la fase 6 (despliegue
+especificado completo y bilingüismo: HOME entero y
+sockets, generador gobernado, SELinux e identidad
+automática, publicación preparada con botón de versión,
+panel entero y guías vivas bilingües) en
+`plans/PLAN-038-ARCHIVED.md`. La puerta de release sigue abierta, sin excepción: ejemplo
 Quadlet probado en la máquina de Lorenzo —incluido que `%h`
 y `%t` expanden, que el generador montado valida contra su
 Podman real, que el journal montado se lee de verdad con sus

@@ -21,9 +21,9 @@
 # archivar, despliegue completo, generador gobernado,
 # diagnóstico SELinux o identidad automática vendidos
 # como pendientes, publicación preparada o botón de
-# versión vendidos como pendientes, documentación bilingüe vendida como pendiente, cierre
-# de la fase 6 vendido como hecho o release como
-# hecha o autorizada.
+# versión vendidos como pendientes, documentación bilingüe o cierre
+# de la fase 6 vendidos como pendientes, o release o puerta
+# vendidas como hechas o autorizadas.
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 1
@@ -395,8 +395,8 @@ fi
 
 # Fase 5 PR 7 y cierre: la vuelta atrás automática es
 # el estado y la fase está cerrada al fusionar el
-# cierre; la fase 6 y la release no se venden como
-# hechas ni autorizadas.
+# cierre; la release no se vende como hecha ni
+# autorizada.
 if [ ! -f docs/vuelta-atras-automatica.md ]; then
     fail "falta la guía de vuelta automática docs/vuelta-atras-automatica.md"
 else
@@ -418,13 +418,6 @@ fi
 if grep -qE 'fase 5 en curso|cierre pendiente' AGENTS.md; then
     fail "AGENTS.md vende la fase 5 como en curso o con el cierre pendiente"
 fi
-if grep -qiE 'phase 6 is closed|release is authorized' README.md; then
-    fail "README.md vende el cierre de la fase 6 o la release como hechos"
-fi
-if grep -qiE 'fase 6 está cerrada|release está autorizada' README.es.md; then
-    fail "README.es.md vende el cierre de la fase 6 o la release como hechos"
-fi
-
 # Fase 6 PR 1: el despliegue completo es el estado y su
 # guía es la puerta; venderlo como pendiente es el fallo.
 if [ ! -f docs/despliegue.md ]; then
@@ -498,9 +491,10 @@ if grep -qiE 'publicación preparada con botón de versión \(fase 6\)|la releas
     fail "el escaparate vende la publicación preparada como pendiente o la release como hecha"
 fi
 
-# Fase 6 PR 6: panel entero y guías vivas bilingües
-# son el estado; venderlos como pendientes o el cierre
-# o la release como hechos es el fallo. Paridad de
+# Fase 6 PR 6 y cierre: panel entero y guías vivas
+# bilingües y la fase cerrada son el estado; venderlos
+# como pendientes o la release o la puerta como hechas
+# es el fallo. Paridad de
 # guías vivas guardada: gemela, enlace mutuo y mismo
 # número de secciones; históricos con nota de archivo.
 grep -qi 'the whole panel is bilingual' README.md \
@@ -513,11 +507,31 @@ grep -qi 'las guías vivas también son' README.es.md \
     || fail "README.es.md no dice las guías vivas bilingües como estado"
 grep -qi 'idioma del panel' docs/ajustes.md \
     || fail "la guía de ajustes no trata el idioma"
-if grep -qiE 'whole panel bilingual.*next PR|stay in Spanish until|bilingual guides \(phase 6\)|guides are not bilingual|phase 6 is closed|release is authorized' README.md; then
-    fail "README.md vende el bilingüismo como pendiente o el cierre o la release como hechos"
+if grep -qiE 'whole panel bilingual.*next PR|stay in Spanish until|bilingual guides \(phase 6\)|guides are not bilingual|phase 6 is under way|only its closeout left|not yet: a closed phase 6|release is authorized|release gate (is )?(passed|crossed|open no longer)' README.md; then
+    fail "README.md vende el bilingüismo o el cierre como pendientes o la release o la puerta como hechas"
 fi
-if grep -qiE 'siguen en español hasta el PR|panel entero bilingüe.*PR siguiente|las guías bilingües \(fase 6\)|guías todavía no son bilingües|fase 6 está cerrada|release está autorizada' README.es.md docs/ajustes.md; then
-    fail "el escaparate vende el bilingüismo como pendiente o el cierre o la release como hechos"
+if grep -qiE 'siguen en español hasta el PR|panel entero bilingüe.*PR siguiente|las guías bilingües \(fase 6\)|guías todavía no son bilingües|fase 6 está en curso|solo el cierre pendiente|todavía no es: una fase 6 cerrada|release está autorizada|puerta de release (está )?(pasada|cruzada)' README.es.md docs/ajustes.md; then
+    fail "el escaparate vende el bilingüismo o el cierre como pendientes o la release o la puerta como hechas"
+fi
+if grep -qE 'fase 6 en curso|cierre PR 7|docs/bilingual-guides' AGENTS.md; then
+    fail "AGENTS.md vende la fase 6 como en curso o con el cierre pendiente"
+fi
+grep -qi 'phases 0' README.md && grep -qi 'are closed in' README.md \
+    || fail "README.md no dice las fases cerradas como estado"
+grep -qi 'están cerradas en' README.es.md \
+    || fail "README.es.md no dice las fases cerradas como estado"
+if [ -e plans/PLAN-038.md ]; then
+    fail "plans/PLAN-038.md sigue sin archivar tras cerrar la fase 6"
+fi
+if [ ! -f plans/PLAN-038-ARCHIVED.md ]; then
+    fail "falta plans/PLAN-038-ARCHIVED.md con la fase 6 cerrada"
+else
+    grep -q 'plans/PLAN-038-ARCHIVED\.md' README.md \
+        || fail "README.md no enlaza el plan archivado de la fase 6"
+    grep -q 'plans/PLAN-038-ARCHIVED\.md' README.es.md \
+        || fail "README.es.md no enlaza el plan archivado de la fase 6"
+    grep -q 'Puerta de release: abierta' plans/PLAN-038-ARCHIVED.md \
+        || fail "el plan archivado de la fase 6 no anota la puerta de release abierta"
 fi
 guias_vivas="despliegue publicacion editor-seguro ajustes logs-journald limpieza-protegida ligereza webhook trabajos-de-accion down-con-lista-exacta build-separado update-manual ultimas-acciones consumo-colector terminal-backend politica-autoactualizacion temporizador-autoactualizacion comprobacion-actualizaciones actualizacion-global-periodica vuelta-atras-manual vuelta-atras-automatica"
 for guia in ${guias_vivas}; do
@@ -555,4 +569,4 @@ if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo con generador gobernado, diagnóstico SELinux, identidad automática y publicación preparada con botón de versión y panel entero bilingüe de la fase 6 como estado, con guías vivas bilingües de paridad guardada e históricos con nota de archivo, sin vender el cierre de la fase 6 ni la release."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo con generador gobernado, diagnóstico SELinux, identidad automática y publicación preparada con botón de versión y panel entero bilingüe de la fase 6 como estado, con guías vivas bilingües de paridad guardada e históricos con nota de archivo, con la fase 6 cerrada y sin vender la release ni la puerta como pasadas."

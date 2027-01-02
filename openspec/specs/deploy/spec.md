@@ -259,8 +259,7 @@ hechos, con sus guías presentes y enlazadas desde ambos
 README, y el plan de la fase 5 archivado y enlazado con
 la puerta de release anotada abierta. Ningún texto del
 escaparate SHALL vender esas piezas ni la fase 5 como
-no hechas o en curso, ni el bilingüismo o el cierre de
-la fase 6 como hechos, ni la release como autorizada.
+no hechas o en curso, ni la release como autorizada.
 La puerta de release SHALL seguir anotada abierta sin
 excepción hasta probar el ejemplo en la máquina de
 Lorenzo, medir la ligereza allí —también con la
@@ -281,12 +280,6 @@ vigilancia en ventana— y obtener su aprobación expresa.
   `plans/PLAN-037-ARCHIVED.md` o un README no los enlaza
 - **THEN** la comprobación de publicación SHALL fallar
 
-#### Scenario: Bilingüismo, cierre de la fase 6 o release vendidos como hechos
-
-- **WHEN** el escaparate presenta el bilingüismo, el
-  cierre de la fase 6 o una release como estado hecho o
-  autorizado
-- **THEN** la comprobación de publicación SHALL fallar
 
 ### Requirement: Guía de despliegue como puerta
 
@@ -431,3 +424,46 @@ del panel para revertirse a sí mismo.
 - **THEN** los cambios SHALL listarse con su arreglo
   exacto para la interfaz web, sin colarse por la app
   sin permiso de workflows ni darse por probados
+
+### Requirement: Estado hecho de la fase 6 guardado
+
+El escaparate SHALL decir las fases 0 a 6 cerradas en
+`development` al fusionar el cierre, con el despliegue
+completo, el generador gobernado, el diagnóstico
+SELinux, la identidad propia automática, la
+publicación preparada con botón de versión, el panel
+entero bilingüe y las guías vivas bilingües como
+hechos, con sus guías presentes y enlazadas desde
+ambos README en su idioma, y el plan de la fase 6
+archivado y enlazado con la puerta de release anotada
+abierta. Ningún texto del escaparate SHALL vender esas
+piezas ni la fase 6 como no hechas, en curso o con el
+cierre pendiente, ni la release como hecha o
+autorizada, ni la puerta como pasada. La puerta de
+release SHALL seguir anotada abierta sin excepción
+hasta probar el ejemplo completo en la máquina de
+Lorenzo, medir la ligereza allí con todas sus
+condiciones, rellenar la tabla y obtener su aprobación
+expresa antes de `main` o release.
+
+#### Scenario: Fase 6 vendida como pendiente
+
+- **WHEN** un README o `AGENTS.md` vende el despliegue
+  completo, el bilingüismo o la fase 6 como pendiente,
+  en curso o con el cierre por hacer
+- **THEN** la comprobación de publicación SHALL fallar
+  antes de fusionar
+
+#### Scenario: Release o puerta vendidas como hechas
+
+- **WHEN** el escaparate presenta una release como
+  publicada o autorizada, o la puerta de release como
+  pasada o cruzada
+- **THEN** la comprobación de publicación SHALL fallar
+
+#### Scenario: Plan archivado ausente o sin enlazar
+
+- **WHEN** falta `plans/PLAN-038-ARCHIVED.md`, un README
+  no lo enlaza o el plan archivado no anota la puerta
+  de release abierta
+- **THEN** la comprobación de publicación SHALL fallar

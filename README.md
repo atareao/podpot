@@ -73,14 +73,12 @@ What podpot is today:
   preflight passes, `200` with the blocked result when it does
   not, serialised per card, cancellable while queued, with
   progress over SSE and output mixed into the card logs. See
-  [`docs/trabajos-de-accion.en.md`](docs/trabajos-de-accion.en.md)
-  (Spanish). Down per card stops its containers and removes
+  [`docs/trabajos-de-accion.en.md`](docs/trabajos-de-accion.en.md). Down per card stops its containers and removes
   only the network no other card uses, with an exact-plan
   confirmation listing what is kept —volumes, images and
   files always— and step-up reauthentication; the removed
   network comes back on start because its file is untouched.
-  See [`docs/down-con-lista-exacta.en.md`](docs/down-con-lista-exacta.en.md)
-  (Spanish). Build per card builds the images of the `.build`
+  See [`docs/down-con-lista-exacta.en.md`](docs/down-con-lista-exacta.en.md). Build per card builds the images of the `.build`
   files it references —deduplicated, shared ones warning which
   other cards they affect— and restarts no container; the new
   image applies on the next restart, and a card with no `.build`
@@ -107,8 +105,7 @@ What podpot is today:
   read back from that journal; without the journal reachable
   it shows only since startup and says so with the missing
   mount. See
-  [`docs/ultimas-acciones.en.md`](docs/ultimas-acciones.en.md)
-  (Spanish). An optional generic webhook posts JSON when a
+  [`docs/ultimas-acciones.en.md`](docs/ultimas-acciones.en.md). An optional generic webhook posts JSON when a
   governed service fails and when it recovers —once per
   transition, never for the initial state or routine
   restarts, with one retry at most and the outcome in last
@@ -135,8 +132,7 @@ it per service, on the card and on its record, disabled with
 the reason written next to it when stopped, failed or its
 own, with xterm.js loaded only when the dialog opens and a
 readable diagnosis when an opening is refused. See
-[`docs/terminal-backend.en.md`](docs/terminal-backend.en.md)
-(Spanish).
+[`docs/terminal-backend.en.md`](docs/terminal-backend.en.md).
 
 Reference-safe cleanup is in: only real orphans per
 category with an exact list, estimated or unknown space,
@@ -144,8 +140,7 @@ volumes with a typed name, re-authentication and a
 per-item partial without forcing; anything a Quadlet
 references stays out running or not, and externals leave
 only through this page. See
-[`docs/limpieza-protegida.en.md`](docs/limpieza-protegida.en.md)
-(Spanish).
+[`docs/limpieza-protegida.en.md`](docs/limpieza-protegida.en.md).
 
 Settings are in: preferences persist in HOME
 (`~/.config/podpot/settings.toml`), apply without restarting
@@ -174,8 +169,7 @@ service command or said unknown. podpot never enables
 the policy on itself from the panel. See
 [`docs/politica-autoactualizacion.en.md`](docs/politica-autoactualizacion.en.md)
 and
-[`docs/temporizador-autoactualizacion.en.md`](docs/temporizador-autoactualizacion.en.md)
-(Spanish). Checking without downloading is in too: it
+[`docs/temporizador-autoactualizacion.en.md`](docs/temporizador-autoactualizacion.en.md). Checking without downloading is in too: it
 lists available, up to date and not checkable with
 reason and remedy —registry through the direct v2 API
 with token flow and credentials only from a reachable
@@ -208,8 +202,7 @@ window. See
 [`docs/comprobacion-actualizaciones.en.md`](docs/comprobacion-actualizaciones.en.md),
 [`docs/actualizacion-global-periodica.en.md`](docs/actualizacion-global-periodica.en.md),
 [`docs/vuelta-atras-manual.en.md`](docs/vuelta-atras-manual.en.md)
-and [`docs/vuelta-atras-automatica.en.md`](docs/vuelta-atras-automatica.en.md)
-(Spanish).
+and [`docs/vuelta-atras-automatica.en.md`](docs/vuelta-atras-automatica.en.md).
 
 The full specified deployment is in too: the example
 Quadlet mounts the whole HOME read-write at the same path
@@ -251,20 +244,25 @@ and every living guide has its twin in the other
 language, linked at the top of both and guarded for
 parity. Historical and internal documents stay in
 Spanish with an archive note, not faked bilingual.
-What podpot is **not** yet: a closed phase 6 or a
-release.
+What podpot is **not** yet: a release.
 Phases 0
 (security and publishing), 1 (the new model), 2 (safe
 editor and layered lifecycle), 3 (complete actions and
 journald logs), 4 (usage, terminal and protected
-cleanup) and 5 (governed updates and settings) are
-closed in `development`; phase 6 is under way with its
-first six PRs done and only its closeout left. See
+cleanup), 5 (governed updates and settings) and 6
+(full specified deployment and bilingual panel and
+guides) are closed in `development` when this closeout
+merges. See
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
-`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`
+`plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`,
+`plans/PLAN-038-ARCHIVED.md`
 and the editor guide
 [`docs/editor-seguro.en.md`](docs/editor-seguro.en.md).
+What is left is the release gate: proving the full
+example on a real machine, measuring lightness there
+with all its conditions, filling in the table and
+approving a release expressly.
 None of this authorises a release: the example Quadlet still
 has to be proven on a real machine —mounted generator and
 mounted journal read for real, usage and terminal against

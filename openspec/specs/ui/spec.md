@@ -1329,8 +1329,9 @@ servicios, diciendo que no se pregunta nada hasta
 pulsar. Al pulsar SHALL enseñar versión actual, digest
 que corre, digest disponible y veredicto en llano, con
 enlace al procedimiento manual de actualización y
-vuelta atrás. NO SHALL ofrecer actualizar podpot desde
-esa sección.
+vuelta atrás en la guía de publicación del idioma del
+panel. NO SHALL ofrecer actualizar podpot desde esa
+sección.
 
 #### Scenario: Resultado tras pulsar
 
@@ -1341,11 +1342,11 @@ esa sección.
 
 ### Requirement: Panel entero bilingüe
 
-
 El panel entero SHALL enseñarse en español e inglés
 según la preferencia guardada, con selector en la
 cabecera: shell, principal con tarjetas y ficha,
 editor, crear, limpieza, actualizaciones, ajustes,
 terminal y diálogos. Ningún texto del escaparate SHALL
-vender la documentación bilingüe ni el cierre de la
-fase antes de su PR.
+vender el panel entero bilingüe, la documentación
+bilingüe o el cierre de la fase 6 como pendientes, ni
+la release como hecha o autorizada.
