@@ -30,6 +30,7 @@ import {
   ejecutarVueltaAtras,
   planVueltaAtras,
 } from '../../api/comprobacion'
+import { ConIdioma } from '../../../tests/idioma'
 import { PanelDelModelo } from './PanelDelModelo'
 
 // Las copias previas de la ficha hablan con la API del editor.
@@ -186,6 +187,7 @@ function montar(
   modelo: InstantaneaDelModelo = modeloCompleto(),
   conEtiqueta = false,
   consumo?: InstantaneaDeConsumo | null,
+  idioma: 'es' | 'en' = 'es',
 ) {
   const onAccion = vi.fn()
   const onAccionTarjeta = vi.fn()
@@ -200,31 +202,33 @@ function montar(
     defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: 0 } },
   })
   const vista = render(
-    <QueryClientProvider client={cliente}>
-      <AppDeAntd>
-        <MemoryRouter>
-          <PanelDelModelo
-            modelo={modelo}
-            cargando={false}
-            onAccion={onAccion}
-            onAccionTarjeta={onAccionTarjeta}
-            onEditar={vi.fn()}
-            onVerRegistros={vi.fn()}
-            onVerRegistrosTarjeta={onVerRegistrosTarjeta}
-            onBorradoTerminado={vi.fn()}
-            onDownTerminado={onDownTerminado}
-            onBuildTerminado={onBuildTerminado}
-            onUpdateTerminado={onUpdateTerminado}
-            onPoliticaTerminada={vi.fn()}
-            onEtiquetaTerminada={conEtiqueta ? onEtiquetaTerminada : undefined}
-            onReautenticar={vi.fn()}
-            enCurso={null}
-            progresoPorUnidad={{}}
-            consumo={consumo}
-          />
-        </MemoryRouter>
-      </AppDeAntd>
-    </QueryClientProvider>,
+    <ConIdioma idioma={idioma}>
+      <QueryClientProvider client={cliente}>
+        <AppDeAntd>
+          <MemoryRouter>
+            <PanelDelModelo
+              modelo={modelo}
+              cargando={false}
+              onAccion={onAccion}
+              onAccionTarjeta={onAccionTarjeta}
+              onEditar={vi.fn()}
+              onVerRegistros={vi.fn()}
+              onVerRegistrosTarjeta={onVerRegistrosTarjeta}
+              onBorradoTerminado={vi.fn()}
+              onDownTerminado={onDownTerminado}
+              onBuildTerminado={onBuildTerminado}
+              onUpdateTerminado={onUpdateTerminado}
+              onPoliticaTerminada={vi.fn()}
+              onEtiquetaTerminada={conEtiqueta ? onEtiquetaTerminada : undefined}
+              onReautenticar={vi.fn()}
+              enCurso={null}
+              progresoPorUnidad={{}}
+              consumo={consumo}
+            />
+          </MemoryRouter>
+        </AppDeAntd>
+      </QueryClientProvider>
+    </ConIdioma>,
   )
   return { onAccion, onAccionTarjeta, onEtiquetaTerminada, onVerRegistrosTarjeta, onDownTerminado, onBuildTerminado, onUpdateTerminado, ...vista }
 }
@@ -772,40 +776,44 @@ describe('panel del modelo', () => {
 
   it('sin modelo enseña carga y vacío según toque', () => {
     const { rerender } = render(
-      <AppDeAntd>
-        <MemoryRouter>
-        <PanelDelModelo
-          modelo={undefined}
-          cargando
-          onAccion={vi.fn()}
-          onAccionTarjeta={vi.fn()}
-          onEditar={vi.fn()}
-          onVerRegistros={vi.fn()}
-          onBorradoTerminado={vi.fn()}
-          enCurso={null}
-          progresoPorUnidad={{}}
-        />
-        </MemoryRouter>
-      </AppDeAntd>,
+      <ConIdioma>
+        <AppDeAntd>
+          <MemoryRouter>
+          <PanelDelModelo
+            modelo={undefined}
+            cargando
+            onAccion={vi.fn()}
+            onAccionTarjeta={vi.fn()}
+            onEditar={vi.fn()}
+            onVerRegistros={vi.fn()}
+            onBorradoTerminado={vi.fn()}
+            enCurso={null}
+            progresoPorUnidad={{}}
+          />
+          </MemoryRouter>
+        </AppDeAntd>
+      </ConIdioma>,
     )
     expect(screen.getByLabelText('Cargando quadlets')).toBeInTheDocument()
 
     rerender(
-      <AppDeAntd>
-        <MemoryRouter>
-        <PanelDelModelo
-          modelo={modeloDelPanel()}
-          cargando={false}
-          onAccion={vi.fn()}
-          onAccionTarjeta={vi.fn()}
-          onEditar={vi.fn()}
-          onVerRegistros={vi.fn()}
-          onBorradoTerminado={vi.fn()}
-          enCurso={null}
-          progresoPorUnidad={{}}
-        />
-        </MemoryRouter>
-      </AppDeAntd>,
+      <ConIdioma>
+        <AppDeAntd>
+          <MemoryRouter>
+          <PanelDelModelo
+            modelo={modeloDelPanel()}
+            cargando={false}
+            onAccion={vi.fn()}
+            onAccionTarjeta={vi.fn()}
+            onEditar={vi.fn()}
+            onVerRegistros={vi.fn()}
+            onBorradoTerminado={vi.fn()}
+            enCurso={null}
+            progresoPorUnidad={{}}
+          />
+          </MemoryRouter>
+        </AppDeAntd>
+      </ConIdioma>,
     )
     expect(screen.getByText('No hay quadlets')).toBeInTheDocument()
   })
@@ -1646,5 +1654,40 @@ describe('consumo en el panel', () => {
       ),
     ).toBeInTheDocument()
     expect(within(consumoTarjeta).queryByText('12,3 %')).not.toBeInTheDocument()
+  })
+
+  it('en inglés: tarjeta, servicio y ficha se leen en inglés', async () => {
+    const usuario = userEvent.setup()
+    montar(modeloCompleto(), false, undefined, 'en')
+
+    const atareao = screen.getByRole('listitem', { name: 'Card atareao' })
+    expect(
+      within(atareao).getByRole('list', { name: 'Services on card atareao' }),
+    ).toBeInTheDocument()
+    expect(
+      within(atareao).getByRole('button', {
+        name: 'Start everything on card atareao',
+      }),
+    ).toHaveTextContent('Start all')
+    const webFila = within(atareao).getByRole('listitem', {
+      name: 'Service web.container',
+    })
+    expect(within(webFila).getByText('Running')).toBeInTheDocument()
+    expect(within(webFila).getByText('Image')).toBeInTheDocument()
+
+    await usuario.click(
+      within(atareao).getByRole('button', {
+        name: 'Details for card atareao',
+      }),
+    )
+    const ficha = await screen.findByRole('dialog')
+    expect(within(ficha).getByText('Card atareao')).toBeInTheDocument()
+    expect(within(ficha).getByText('Services')).toBeInTheDocument()
+    expect(
+      within(ficha).getByRole('button', {
+        name: 'Details for service web.container',
+      }),
+    ).toBeInTheDocument()
+    expect(within(ficha).getByText('Close')).toBeInTheDocument()
   })
 })

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Alert, Button, Card, Input, Radio, Select, Space, Spin, Typography } from 'antd'
 
-import { mensajeDeError } from '../api/errores'
+import { useIdioma } from '../i18n/Idioma'
 import { useModelo } from '../hooks/useModelo'
 import { TIPOS_DE_RECURSO, nombreValido } from '../lib/plantillas'
 import type { TipoDeRecurso } from '../lib/plantillas'
@@ -38,6 +38,7 @@ function tipoDeRecursoValido(valor: string | null): TipoDeRecurso {
  * `&tipo=` opcional).
  */
 export default function Crear() {
+  const { t, mensajeError } = useIdioma()
   const [parametros] = useSearchParams()
   const navegar = useNavigate()
   const modelo = useModelo()
@@ -111,33 +112,33 @@ export default function Crear() {
   return (
     <section className="podpot-pagina" aria-labelledby="titulo-de-creacion">
       <Typography.Title id="titulo-de-creacion" level={1} style={{ marginTop: 0 }}>
-        Crear quadlet
+        {t('editor.create.title')}
       </Typography.Title>
 
       <Alert
         type="info"
         showIcon
-        message="Cada camino termina en el editor"
-        description="La plantilla mínima va precargada como texto, con la etiqueta ya puesta donde toca. Guardar en el editor valida con el generador, escribe el archivo y recarga systemd sin arrancar nada: arrancar sigue siendo decisión tuya. La plantilla de servicio lleva la política por defecto de Ajustes, enseñada en el editor antes de guardar."
+        message={t('editor.create.introTitle')}
+        description={t('editor.create.introBody')}
         style={{ marginBottom: 16 }}
       />
 
       <Radio.Group
-        aria-label="Camino de creación"
+        aria-label={t('editor.create.pathLabel')}
         value={camino}
         onChange={(evento) => setCamino(evento.target.value as Camino)}
         style={{ marginBottom: 16 }}
       >
-        <Radio value="tarjeta">Tarjeta nueva</Radio>
-        <Radio value="servicio">Servicio en tarjeta existente</Radio>
-        <Radio value="recurso">Recurso nuevo</Radio>
+        <Radio value="tarjeta">{t('editor.create.pathNewCard')}</Radio>
+        <Radio value="servicio">{t('editor.create.pathExistingCard')}</Radio>
+        <Radio value="recurso">{t('editor.create.pathNewResource')}</Radio>
       </Radio.Group>
 
       {camino === 'tarjeta' && (
-        <Card title="Tarjeta nueva" size="small" style={{ marginBottom: 16 }}>
+        <Card title={t('editor.create.pathNewCard')} size="small" style={{ marginBottom: 16 }}>
           <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
             <div>
-              <label htmlFor="nombre-de-la-tarjeta">Nombre de la tarjeta</label>
+              <label htmlFor="nombre-de-la-tarjeta">{t('editor.create.cardName')}</label>
               <Input
                 id="nombre-de-la-tarjeta"
                 style={{ width: 220, display: 'block', marginTop: 8 }}
@@ -147,20 +148,22 @@ export default function Crear() {
                 onChange={(evento) => setNombreTarjeta(evento.target.value)}
               />
               <Typography.Text type="secondary">
-                El primer servicio nacerá con la etiqueta de esta tarjeta.
+                {t('editor.create.cardNameHint')}
               </Typography.Text>
               {tarjetaYaExiste && (
                 <Alert
                   type="warning"
                   showIcon
-                  message="Esa tarjeta ya existe"
-                  description="El servicio entrará en la tarjeta descubierta con ese nombre, no en una nueva."
+                  message={t('editor.create.cardExistsTitle')}
+                  description={t('editor.create.cardExistsBody')}
                   style={{ marginTop: 8 }}
                 />
               )}
             </div>
             <div>
-              <label htmlFor="nombre-del-primer-servicio">Nombre del primer servicio</label>
+              <label htmlFor="nombre-del-primer-servicio">
+                {t('editor.create.firstServiceName')}
+              </label>
               <Input
                 id="nombre-del-primer-servicio"
                 style={{ width: 220, display: 'block', marginTop: 8 }}
@@ -176,7 +179,7 @@ export default function Crear() {
                 disabled={!tarjetaNuevaValida || !servicioValido}
                 onClick={crearTarjetaNueva}
               >
-                Abrir en el editor
+                {t('editor.create.openInEditor')}
               </Button>
             </div>
           </Space>
@@ -184,35 +187,35 @@ export default function Crear() {
       )}
 
       {camino === 'servicio' && (
-        <Card title="Servicio en tarjeta existente" size="small" style={{ marginBottom: 16 }}>
+        <Card title={t('editor.create.pathExistingCard')} size="small" style={{ marginBottom: 16 }}>
           <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
             {modelo.isPending && modelo.data === undefined ? (
               <Space size="small">
                 <Spin size="small" aria-hidden="true" />
-                <span role="status">Cargando las tarjetas descubiertas…</span>
+                <span role="status">{t('editor.create.loadingCards')}</span>
               </Space>
             ) : modelo.error !== null && modelo.data === undefined ? (
               <Alert
                 type="error"
                 showIcon
-                message="No se pudieron cargar las tarjetas descubiertas"
-                description={mensajeDeError(modelo.error)}
+                message={t('editor.create.loadCardsFailed')}
+                description={mensajeError(modelo.error)}
               />
             ) : tarjetasEtiquetadas.length === 0 ? (
               <Alert
                 type="warning"
                 showIcon
-                message="No hay tarjetas por etiqueta todavía"
-                description="Un servicio nuevo solo puede entrar en una tarjeta descubierta por su etiqueta podpot.stack. Crea primero una tarjeta nueva."
+                message={t('editor.create.noLabelledCardsTitle')}
+                description={t('editor.create.noLabelledCardsBody')}
               />
             ) : (
               <div>
-                <label htmlFor="tarjeta-existente">Tarjeta existente</label>
+                <label htmlFor="tarjeta-existente">{t('editor.create.existingCard')}</label>
                 <Select<string>
                   id="tarjeta-existente"
-                  aria-label="Tarjeta existente"
+                  aria-label={t('editor.create.existingCard')}
                   style={{ width: 260, display: 'block', marginTop: 8 }}
-                  placeholder="Elige una tarjeta"
+                  placeholder={t('editor.create.chooseCard')}
                   value={tarjetaValida ?? undefined}
                   options={tarjetasEtiquetadas.map((tarjeta) => ({
                     value: tarjeta.name,
@@ -223,7 +226,7 @@ export default function Crear() {
               </div>
             )}
             <div>
-              <label htmlFor="nombre-del-servicio">Nombre del servicio</label>
+              <label htmlFor="nombre-del-servicio">{t('editor.create.serviceName')}</label>
               <Input
                 id="nombre-del-servicio"
                 style={{ width: 220, display: 'block', marginTop: 8 }}
@@ -239,7 +242,7 @@ export default function Crear() {
                 disabled={tarjetaValida === null || !servicioValido}
                 onClick={crearServicio}
               >
-                Abrir en el editor
+                {t('editor.create.openInEditor')}
               </Button>
             </div>
           </Space>
@@ -247,16 +250,16 @@ export default function Crear() {
       )}
 
       {camino === 'recurso' && (
-        <Card title="Recurso nuevo" size="small" style={{ marginBottom: 16 }}>
+        <Card title={t('editor.create.pathNewResource')} size="small" style={{ marginBottom: 16 }}>
           <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
             <Typography.Paragraph type="secondary" style={{ margin: 0 }}>
-              Un recurso nace sin etiqueta de tarjeta: lo referencia quien lo use.
+              {t('editor.create.resourceHint')}
             </Typography.Paragraph>
             <div>
-              <label htmlFor="tipo-del-recurso">Tipo de recurso</label>
+              <label htmlFor="tipo-del-recurso">{t('editor.create.resourceType')}</label>
               <Select<TipoDeRecurso>
                 id="tipo-del-recurso"
-                aria-label="Tipo de recurso"
+                aria-label={t('editor.create.resourceType')}
                 style={{ width: 220, display: 'block', marginTop: 8 }}
                 value={tipoRecurso}
                 options={TIPOS_DE_RECURSO.map((tipo) => ({ value: tipo, label: tipo }))}
@@ -264,7 +267,7 @@ export default function Crear() {
               />
             </div>
             <div>
-              <label htmlFor="nombre-del-recurso">Nombre del recurso</label>
+              <label htmlFor="nombre-del-recurso">{t('editor.create.resourceName')}</label>
               <Input
                 id="nombre-del-recurso"
                 style={{ width: 220, display: 'block', marginTop: 8 }}
@@ -276,14 +279,14 @@ export default function Crear() {
             </div>
             <div>
               <Button type="primary" disabled={!recursoValido} onClick={crearRecurso}>
-                Abrir en el editor
+                {t('editor.create.openInEditor')}
               </Button>
             </div>
           </Space>
         </Card>
       )}
 
-      <Link to="/">Volver al panel</Link>
+      <Link to="/">{t('editor.create.backToPanel')}</Link>
     </section>
   )
 }

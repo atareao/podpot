@@ -7,7 +7,8 @@ import {
   planBorrarTarjeta,
 } from '../../api/editor'
 import { ErrorDeApi, esErrorDeReautenticacion } from '../../api/envelope'
-import { mensajeDeError } from '../../api/errores'
+import { useIdioma } from '../../i18n/Idioma'
+import type { Traductor } from '../../i18n/traduccion'
 import type {
   DetalleBloqueoBorrado,
   PlanDeBorrado,
@@ -29,16 +30,27 @@ export interface DialogoBorradoProps {
 }
 
 /** El aviso de desenlace que enseña la página al terminar. */
-export function descripcionDeBorrado(resultado: ResultadoBorrado): string {
-  const identidad =
-    resultado.target_type === 'card'
-      ? `Tarjeta ${resultado.target_name}`
-      : `«${resultado.target_name}»`
-  return `${identidad}: ${resultado.message}`
+export function descripcionDeBorrado(
+  t: Traductor,
+  resultado: ResultadoBorrado,
+): string {
+  return resultado.target_type === 'card'
+    ? t('dialogs.deleteResultCard', {
+        name: resultado.target_name,
+        message: resultado.message,
+      })
+    : t('dialogs.deleteResultEntity', {
+        name: resultado.target_name,
+        message: resultado.message,
+      })
 }
 
-function textoDeBloqueo(error: unknown): string {
-  const base = mensajeDeError(error)
+function textoDeBloqueo(
+  t: Traductor,
+  mensajeError: (error: unknown) => string,
+  error: unknown,
+): string {
+  const base = mensajeError(error)
   if (error instanceof ErrorDeApi && error.code === 'delete_blocked') {
     const detalle = error.details as DetalleBloqueoBorrado | undefined
     if (detalle?.used_by !== undefined && detalle.used_by.length > 0) {
@@ -49,7 +61,7 @@ function textoDeBloqueo(error: unknown): string {
             : uso.entity_id,
         )
         .join(', ')
-      return `${base} Lo usan: ${quien}.`
+      return `${base} ${t('dialogs.usedBy', { users: quien })}`
     }
   }
   return base
@@ -74,6 +86,7 @@ export function DialogoBorrado({
   alTerminar,
   alReautenticar,
 }: DialogoBorradoProps) {
+  const { t, mensajeError } = useIdioma()
   const [plan, setPlan] = useState<PlanDeBorrado | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cargando, setCargando] = useState(true)
@@ -95,7 +108,7 @@ export function DialogoBorrado({
           alReautenticar()
           return
         }
-        setError(textoDeBloqueo(fallo))
+        setError(textoDeBloqueo(t, mensajeError, fallo))
       })
       .finally(() => {
         if (vigente) setCargando(false)
@@ -134,7 +147,7 @@ export function DialogoBorrado({
       // El plan ya no vale tras un bloqueo: se cierra y se vuelve a
       // abrir para pedirlo de nuevo contra el modelo de ahora.
       setPlan(null)
-      setError(textoDeBloqueo(fallo))
+      setError(textoDeBloqueo(t, mensajeError, fallo))
     } finally {
       setEjecutando(false)
     }
@@ -142,8 +155,8 @@ export function DialogoBorrado({
 
   const titulo =
     tipo === 'tarjeta'
-      ? `Borrar la tarjeta ${nombre}`
-      : `Borrar «${nombre}»`
+      ? t('dialogs.deleteCardTitle', { name: nombre })
+      : t('dialogs.deleteEntityTitle', { name: nombre })
 
   return (
     <Modal
@@ -152,7 +165,7 @@ export function DialogoBorrado({
       onCancel={alCerrar}
       footer={
         <Space>
-          <Button onClick={alCerrar}>Cancelar</Button>
+          <Button onClick={alCerrar}>{t('dialogs.cancel')}</Button>
           <Button
             type="primary"
             danger
@@ -160,13 +173,15 @@ export function DialogoBorrado({
             disabled={!puedeEjecutar}
             loading={ejecutando}
           >
-            Sí, borrar
+            {t('dialogs.deleteConfirm')}
           </Button>
         </Space>
       }
     >
       <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-        {cargando && <Typography.Text>Pidiendo el plan exacto…</Typography.Text>}
+        {cargando && (
+          <Typography.Text>{t('dialogs.requestingExactPlan')}</Typography.Text>
+        )}
         {error !== null && <Alert type="error" showIcon message={error} />}
 
         {plan !== null && (
@@ -179,13 +194,15 @@ export function DialogoBorrado({
                 message={bloqueo.message}
                 description={
                   bloqueo.used_by !== undefined && bloqueo.used_by.length > 0
-                    ? `Lo usan: ${bloqueo.used_by
-                        .map((uso) =>
-                          uso.card_name !== undefined
-                            ? `${uso.entity_id} (${uso.card_name})`
-                            : uso.entity_id,
-                        )
-                        .join(', ')}.`
+                    ? t('dialogs.usedBy', {
+                        users: bloqueo.used_by
+                          .map((uso) =>
+                            uso.card_name !== undefined
+                              ? `${uso.entity_id} (${uso.card_name})`
+                              : uso.entity_id,
+                          )
+                          .join(', '),
+                      })
                     : undefined
                 }
               />
@@ -193,8 +210,8 @@ export function DialogoBorrado({
 
             {plan.units_to_stop.length > 0 && (
               <div>
-                <Typography.Text strong>Se pararán primero:</Typography.Text>
-                <ul aria-label="Unidades que se paran">
+                <Typography.Text strong>{t('dialogs.deleteStopFirstHeading')}</Typography.Text>
+                <ul aria-label={t('dialogs.deleteUnitsToStopLabel')}>
                   {plan.units_to_stop.map((unidad) => (
                     <li key={unidad.service_id}>
                       {unidad.service_id} ({unidad.unit})
@@ -205,33 +222,33 @@ export function DialogoBorrado({
             )}
 
             <div>
-              <Typography.Text strong>Archivos que se borran:</Typography.Text>
-              <ul aria-label="Archivos que se borran">
+              <Typography.Text strong>{t('dialogs.deleteFilesHeading')}</Typography.Text>
+              <ul aria-label={t('dialogs.deleteFilesLabel')}>
                 {plan.files.map((archivo) => (
                   <li key={archivo.file_name}>{archivo.file_name}</li>
                 ))}
               </ul>
               <Typography.Text type="secondary">
-                Cada archivo deja copia previa restaurable y se pide una sola
-                recarga de systemd.
+                {t('dialogs.deleteFilesNote')}
               </Typography.Text>
             </div>
 
             {plan.preserved.length > 0 && (
               <div>
-                <Typography.Text strong>Se conserva:</Typography.Text>
-                <ul aria-label="Recursos que se conservan">
+                <Typography.Text strong>{t('dialogs.preservedHeading')}</Typography.Text>
+                <ul aria-label={t('dialogs.deletePreservedLabel')}>
                   {plan.preserved.map((conservado) => (
                     <li key={conservado.id}>
                       {conservado.id}
                       {conservado.shared &&
-                        ` (compartido con ${conservado.shared_with.join(', ')})`}
+                        ` ${t('dialogs.preservedShared', {
+                          cards: conservado.shared_with.join(', '),
+                        })}`}
                     </li>
                   ))}
                 </ul>
                 <Typography.Text type="secondary">
-                  El borrado normal conserva volúmenes, redes e imágenes
-                  aunque el archivo se vaya.
+                  {t('dialogs.deletePreservedNote')}
                 </Typography.Text>
               </div>
             )}
@@ -239,11 +256,15 @@ export function DialogoBorrado({
             {objeto !== undefined && (
               <div>
                 <Typography.Text>
-                  Objeto real: {objeto.name}
-                  {objeto.present === false && ' (todavía no creado)'}
-                  {objeto.present === null &&
-                    ' (no se sabe si existe: la capa Podman no respondió)'}
-                  .
+                  {t('dialogs.deleteRealObject', {
+                    name: objeto.name,
+                    state:
+                      objeto.present === false
+                        ? t('dialogs.deleteRealObjectNotCreated')
+                        : objeto.present === null
+                          ? t('dialogs.deleteRealObjectUnknown')
+                          : '',
+                  })}
                 </Typography.Text>
                 <div style={{ marginTop: 8 }}>
                   <Checkbox
@@ -251,22 +272,25 @@ export function DialogoBorrado({
                     disabled={!plan.executable || objeto.ambiguous}
                     onChange={(evento) => setBorrarObjeto(evento.target.checked)}
                   >
-                    Borrar también el objeto real
-                    {objeto.kind === 'volume' && ', con sus datos'}
+                    {t('dialogs.deleteRealObjectCheckbox', {
+                      withData:
+                        objeto.kind === 'volume'
+                          ? t('dialogs.deleteRealObjectWithData')
+                          : '',
+                    })}
                   </Checkbox>
                 </div>
                 {objeto.ambiguous && (
                   <Alert
                     type="warning"
                     showIcon
-                    message="La imagen coincide con varias del inventario: el objeto real no se borra hasta resolver cuál es."
+                    message={t('dialogs.deleteAmbiguousImage')}
                     style={{ marginTop: 8 }}
                   />
                 )}
                 {!borrarObjeto && (
                   <Typography.Text type="secondary">
-                    Sin marcar, solo se borra el archivo y el objeto real se
-                    conserva.
+                    {t('dialogs.deleteRealObjectKeptNote')}
                   </Typography.Text>
                 )}
                 {borrarObjeto && objeto.requires_typed_name && (
@@ -274,11 +298,11 @@ export function DialogoBorrado({
                     <Alert
                       type="warning"
                       showIcon
-                      message="Los datos del volumen no tienen vuelta atrás."
+                      message={t('dialogs.deleteVolumeNoWayBack')}
                       style={{ marginBottom: 8 }}
                     />
                     <label htmlFor="nombre-volumen-borrado">
-                      Escribe el nombre exacto del volumen: {objeto.name}
+                      {t('dialogs.deleteTypeVolumeName', { name: objeto.name })}
                     </label>
                     <Input
                       id="nombre-volumen-borrado"
@@ -291,8 +315,7 @@ export function DialogoBorrado({
                 )}
                 {borrarObjeto && !objeto.requires_typed_name && (
                   <Typography.Text type="secondary">
-                    Si algo lo usa todavía, Podman se negará y se dirá parcial,
-                    sin forzar.
+                    {t('dialogs.deleteRealObjectInUseNote')}
                   </Typography.Text>
                 )}
               </div>

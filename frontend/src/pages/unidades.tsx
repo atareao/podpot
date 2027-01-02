@@ -319,7 +319,7 @@ export default function Unidades() {
    */
   const alTerminarEtiqueta = (resultado: ResultadoEtiqueta) => {
     invalidarAcciones()
-    avisar('success', descripcionDeEtiqueta(resultado))
+    avisar('success', descripcionDeEtiqueta(t, resultado))
     void queryClient.invalidateQueries({ queryKey: claves.modelo })
   }
 
@@ -352,7 +352,7 @@ export default function Unidades() {
     invalidarAcciones()
     avisar(
       resultado.outcome === 'ok' ? 'success' : 'error',
-      descripcionDeBorrado(resultado),
+      descripcionDeBorrado(t, resultado),
     )
     void queryClient.invalidateQueries({ queryKey: claves.modelo })
   }

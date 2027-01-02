@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { EventSourceFalso } from '../../../tests/eventSourceFalso'
+import { ConIdioma } from '../../../tests/idioma'
 import { servicioDelModelo, tarjetaDelModelo } from '../../../tests/fixtures'
 import type { LineaDeRegistro } from '../../types/api'
 import { ModalDeRegistros } from './ModalDeRegistros'
@@ -46,13 +47,15 @@ function linea(
 function montar(servicioInicial: string | null = null) {
   const onCerrar = vi.fn()
   const vista = render(
-    <ModalDeRegistros
-      abierto
-      tarjeta={tarjeta}
-      servicios={servicios}
-      servicioInicial={servicioInicial}
-      onCerrar={onCerrar}
-    />,
+    <ConIdioma>
+      <ModalDeRegistros
+        abierto
+        tarjeta={tarjeta}
+        servicios={servicios}
+        servicioInicial={servicioInicial}
+        onCerrar={onCerrar}
+      />
+    </ConIdioma>,
   )
   return { onCerrar, ...vista }
 }
@@ -171,26 +174,32 @@ describe('ModalDeRegistros', () => {
 
   it('cerrado no abre canal y al cerrar se da de baja', async () => {
     const { rerender } = render(
-      <ModalDeRegistros
-        abierto={false}
-        tarjeta={tarjeta}
-        servicios={servicios}
-        onCerrar={vi.fn()}
-      />,
+      <ConIdioma>
+        <ModalDeRegistros
+          abierto={false}
+          tarjeta={tarjeta}
+          servicios={servicios}
+          onCerrar={vi.fn()}
+        />
+      </ConIdioma>,
     )
     expect(EventSourceFalso.instancias).toHaveLength(0)
     rerender(
-      <ModalDeRegistros abierto tarjeta={tarjeta} servicios={servicios} onCerrar={vi.fn()} />,
+      <ConIdioma>
+        <ModalDeRegistros abierto tarjeta={tarjeta} servicios={servicios} onCerrar={vi.fn()} />
+      </ConIdioma>,
     )
     const fuente = EventSourceFalso.instancias.at(-1)!
     expect(fuente.cerrado).toBe(false)
     rerender(
-      <ModalDeRegistros
-        abierto={false}
-        tarjeta={tarjeta}
-        servicios={servicios}
-        onCerrar={vi.fn()}
-      />,
+      <ConIdioma>
+        <ModalDeRegistros
+          abierto={false}
+          tarjeta={tarjeta}
+          servicios={servicios}
+          onCerrar={vi.fn()}
+        />
+      </ConIdioma>,
     )
     expect(fuente.cerrado).toBe(true)
   })

@@ -1,5 +1,12 @@
-import { render, screen, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { render as renderBase, screen, within } from '@testing-library/react'
+import { ConIdioma } from '../../../tests/idioma'
 import { Consumo } from './Consumo'
+
+/** Monta en español fijo, como afirma la suite de la casa. */
+function render(ui: ReactElement) {
+  return renderBase(<ConIdioma>{ui}</ConIdioma>)
+}
 
 describe('Consumo', () => {
   it('enseña cifras, parcial con conteo y gráfica con resumen', () => {
@@ -96,5 +103,45 @@ describe('Consumo', () => {
       within(grupo).getByText('Esperando la primera lectura de consumo…'),
     ).toBeInTheDocument()
     expect(within(grupo).queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  it('en inglés: cifras con punto decimal, parcial y resumen', () => {
+    renderBase(
+      <ConIdioma idioma="en">
+        <Consumo
+          contexto="the web card"
+          cpuPercent={12.34}
+          memoryBytes={26 * 1024 * 1024}
+          memoryLimitBytes={512 * 1024 * 1024}
+          parcial={{ enMarcha: 3, conMuestra: 2, conCpu: 2 }}
+          historia={[
+            { cpu_percent: 10, memory_bytes: 20 * 1024 * 1024 },
+            { cpu_percent: 20, memory_bytes: 26 * 1024 * 1024 },
+          ]}
+          conGrafica
+        />
+      </ConIdioma>,
+    )
+
+    const grupo = screen.getByRole('group', {
+      name: 'Usage for the web card',
+    })
+    expect(within(grupo).getByText('12.3 %')).toBeInTheDocument()
+    expect(within(grupo).getByText('26.0 MiB')).toBeInTheDocument()
+    expect(within(grupo).getByText(/of 512\.0 MiB/)).toBeInTheDocument()
+    expect(
+      within(grupo).getByText(
+        'Partial: 2 of 3 running services with a sample, 2 with CPU',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(grupo).getByText(
+        'Last 2 minutes · CPU max. 20.0 % · Memory max. 26.0 MiB',
+      ),
+    ).toBeInTheDocument()
+    const grafica = within(grupo).getByRole('img', {
+      name: 'Usage for the web card over the last 2 minutes; CPU now 12.3 %; CPU maximum 20.0 %; memory now 26.0 MiB; memory maximum 26.0 MiB; partial, 2 of 3 running services with a sample, 2 with CPU',
+    })
+    expect(grafica).toBeInTheDocument()
   })
 })

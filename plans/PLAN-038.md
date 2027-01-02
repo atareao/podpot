@@ -55,8 +55,8 @@ rellenada y aprobación expresa.
    podpot al pulsar sobre el cliente v2 —digest de
    `latest` y etiquetas— y vuelta atrás de podpot
    documentada con digest fijado. Sin publicar nada.
-4. **Cimientos de traducción.** Hecho en local en
-   `feature/i18n-foundations`: diccionarios por idioma
+4. **Cimientos de traducción.** Fusionado como #123:
+   diccionarios por idioma
    y zona con claves tipadas y paridad en CI, mecanismo
    propio con chunk diferido por idioma y presupuesto
    de 96 KiB medido en CI, preferencia en Ajustes y
@@ -64,10 +64,12 @@ rellenada y aprobación expresa.
    reiniciar ni reautenticar, y shell, principal sin
    tarjetas y Ajustes bilingües; el resto del panel
    sigue en español hasta el PR 5.
-5. **Panel entero bilingüe.** Pendiente: todas las zonas
-   y errores de usuario en español e inglés, salida
-   cruda de herramientas marcada y barrido de textos sin
-   clave.
+5. **Panel entero bilingüe.** Hecho en local en
+   `feature/bilingual-panel`: todas las zonas y errores
+   de usuario en español e inglés con paridad tipada,
+   salida cruda de herramientas tal cual y barrido de
+   textos sin clave; peso de diccionarios contra el
+   presupuesto de 96 KiB por chunk lo mide CI.
 6. **Documentación bilingüe.** Pendiente: README en
    inglés como puerta con español enlazado y guías vivas
    en ambos idiomas con paridad guardada.
@@ -89,7 +91,7 @@ rellenada y aprobación expresa.
   con minor por ruptura, solo amd64, workflow auditado,
   botón de versión al pulsar y vuelta atrás de podpot
   documentada.
-- [ ] Panel entero en español e inglés con selector y
+- [x] Panel entero en español e inglés con selector y
   preferencia en Ajustes, errores traducidos por código
   y peso de diccionarios medido y guardado.
 - [ ] README en inglés como puerta con español enlazado

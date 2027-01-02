@@ -5,7 +5,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { diagnosticarTerminal, urlDeTerminal } from '../../api/terminal'
 import { esErrorDeReautenticacion } from '../../api/envelope'
-import { mensajeDeError } from '../../api/errores'
+import { useIdioma } from '../../i18n/Idioma'
 
 export interface TerminalDiferidaProps {
   /** Archivo del servicio: la identidad que resuelve el modelo. */
@@ -17,7 +17,7 @@ export interface TerminalDiferidaProps {
 type EstadoDeTerminal =
   | { tipo: 'conectando' }
   | { tipo: 'abierta'; shell: string }
-  | { tipo: 'cerrada'; mensaje: string }
+  | { tipo: 'cerrada'; mensaje: string | null }
   | { tipo: 'rechazada'; mensaje: string; reautenticar: boolean }
 
 /** Cotas del tamaño que el backend acepta, en la query y al redimensionar. */
@@ -67,12 +67,18 @@ function controlDeServidor(
  * motivo exacto, guiando a reautenticarse si es eso lo que falta.
  */
 export default function TerminalDiferida({ archivo, onReautenticar }: TerminalDiferidaProps) {
+  const { t, mensajeError } = useIdioma()
   const contenedor = useRef<HTMLDivElement>(null)
   const [estado, setEstado] = useState<EstadoDeTerminal>({ tipo: 'conectando' })
   const reautenticarRef = useRef(onReautenticar)
   useEffect(() => {
     reautenticarRef.current = onReautenticar
   }, [onReautenticar])
+  // El idioma vigente sin reconectar: cambiarlo no mata la sesión.
+  const idiomaRef = useRef({ t, mensajeError })
+  useEffect(() => {
+    idiomaRef.current = { t, mensajeError }
+  }, [t, mensajeError])
 
   useEffect(() => {
     const elemento = contenedor.current
@@ -133,14 +139,16 @@ export default function TerminalDiferida({ archivo, onReautenticar }: TerminalDi
         if (desmontado) return
         setEstado({
           tipo: 'rechazada',
-          mensaje: `La terminal no se pudo abrir. El diagnóstico dice que ahora abriría con ${diagnostico.shell}: cierra el diálogo y vuelve a intentarlo.`,
+          mensaje: idiomaRef.current.t('terminal.diagnosticRetry', {
+            shell: diagnostico.shell,
+          }),
           reautenticar: false,
         })
       } catch (error) {
         if (desmontado) return
         setEstado({
           tipo: 'rechazada',
-          mensaje: mensajeDeError(error),
+          mensaje: idiomaRef.current.mensajeError(error),
           reautenticar: esErrorDeReautenticacion(error),
         })
       }
@@ -171,7 +179,8 @@ export default function TerminalDiferida({ archivo, onReautenticar }: TerminalDi
         void diagnosticar()
         return
       }
-      setEstado({ tipo: 'cerrada', mensaje: 'La conexión de terminal se cerró.' })
+      // Sin mensaje del servidor: el texto se traduce al pintar.
+      setEstado({ tipo: 'cerrada', mensaje: null })
     })
 
     return () => {
@@ -186,31 +195,41 @@ export default function TerminalDiferida({ archivo, onReautenticar }: TerminalDi
 
   return (
     <div>
-      <div style={{ marginBottom: 12 }} role="status" aria-label={`Estado de la terminal de ${archivo}`}>
+      <div
+        style={{ marginBottom: 12 }}
+        role="status"
+        aria-label={t('terminal.statusLabel', { file: archivo })}
+      >
         {estado.tipo === 'conectando' && (
           <Space size="small">
             <Spin size="small" aria-hidden="true" />
-            <Typography.Text>Abriendo la terminal de {archivo}…</Typography.Text>
+            <Typography.Text>{t('terminal.opening', { file: archivo })}</Typography.Text>
           </Space>
         )}
         {estado.tipo === 'abierta' && (
           <Typography.Text type="secondary">
-            Sesión abierta con {estado.shell}. Cerrar el diálogo mata la sesión.
+            {t('terminal.sessionOpen', { shell: estado.shell })}
           </Typography.Text>
         )}
         {estado.tipo === 'cerrada' && (
-          <Alert type="warning" showIcon message={`Terminal cerrada: ${estado.mensaje}`} />
+          <Alert
+            type="warning"
+            showIcon
+            message={t('terminal.closed', {
+              message: estado.mensaje ?? t('terminal.connectionClosed'),
+            })}
+          />
         )}
         {estado.tipo === 'rechazada' && (
           <Alert
             type="error"
             showIcon
-            message="La terminal no se pudo abrir"
+            message={t('terminal.openFailed')}
             description={estado.mensaje}
             action={
               estado.reautenticar ? (
                 <Button size="small" onClick={() => reautenticarRef.current?.()}>
-                  Reautenticarse
+                  {t('terminal.reauthenticate')}
                 </Button>
               ) : undefined
             }
@@ -221,7 +240,7 @@ export default function TerminalDiferida({ archivo, onReautenticar }: TerminalDi
         ref={contenedor}
         className="podpot-terminal"
         role="application"
-        aria-label={`Terminal de ${archivo}`}
+        aria-label={t('terminal.title', { file: archivo })}
       />
     </div>
   )

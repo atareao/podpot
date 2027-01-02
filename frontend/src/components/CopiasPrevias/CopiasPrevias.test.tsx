@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { abrirContenido, listarCopias, restaurarCopia } from '../../api/editor'
 import { ErrorDeApi } from '../../api/envelope'
 import type { CopiaPrevia } from '../../types/editor'
+import { ConIdioma } from '../../../tests/idioma'
+import type { Idioma } from '../../i18n/tipos'
 import { CopiasPrevias } from './CopiasPrevias'
 
 // Las copias hablan con la API del editor y el salto a reautenticarse
@@ -37,7 +39,7 @@ function copia(id: string, actor: string): CopiaPrevia {
   return { id, created_at: 1767000000, actor, fingerprint: HUELLA }
 }
 
-function montar(alRestaurar = vi.fn()) {
+function montar(alRestaurar = vi.fn(), idioma: Idioma = 'es') {
   const cliente = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -46,9 +48,11 @@ function montar(alRestaurar = vi.fn()) {
   })
   render(
     <QueryClientProvider client={cliente}>
-      <AppDeAntd>
-        <CopiasPrevias archivo="web.container" alRestaurar={alRestaurar} />
-      </AppDeAntd>
+      <ConIdioma idioma={idioma}>
+        <AppDeAntd>
+          <CopiasPrevias archivo="web.container" alRestaurar={alRestaurar} />
+        </AppDeAntd>
+      </ConIdioma>
     </QueryClientProvider>,
   )
   return { alRestaurar }
@@ -188,5 +192,34 @@ describe('copias previas', () => {
       screen.queryByText('Copia restaurada. Queda pendiente de aplicar: nada se ha reiniciado.'),
     ).not.toBeInTheDocument()
     expect(alRestaurar).not.toHaveBeenCalled()
+  })
+
+  it('in English: lists with an English date and confirms the restore', async () => {
+    const usuario = userEvent.setup()
+    vi.mocked(listarCopias).mockResolvedValue([copia('copia-1', 'lorenzo')])
+    montar(vi.fn(), 'en')
+
+    expect(screen.getByText('Previous copies')).toBeInTheDocument()
+    const fecha = new Date(1767000000 * 1000).toLocaleString('en-GB', {
+      hour12: false,
+    })
+    const elemento = await screen.findByRole('listitem')
+    expect(
+      within(elemento).getByText(`${fecha} · saved by lorenzo`),
+    ).toBeInTheDocument()
+
+    await usuario.click(within(elemento).getByRole('button', { name: 'Restore' }))
+    const dialogo = await screen.findByRole('dialog')
+    expect(
+      within(dialogo).getByText(`Restore the copy from ${fecha}`, {
+        selector: '.ant-modal-confirm-title',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogo).getByText(
+        'The current content of web.container will be replaced by that copy. What is replaced will also be copied first, so you can go back. Nothing is restarted: it will be pending application.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialogo).getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
   })
 })

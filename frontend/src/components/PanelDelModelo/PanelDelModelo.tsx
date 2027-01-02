@@ -22,6 +22,10 @@ import { DialogoUpdate } from './DialogoUpdate'
 import { DialogoVueltaAtras } from './DialogoVueltaAtras'
 import { DialogoPolitica } from './DialogoPolitica'
 import { etiquetaDePolitica } from '../../lib/politica'
+import { useIdioma } from '../../i18n/Idioma'
+import { localeDe } from '../../i18n/traduccion'
+import type { Traductor } from '../../i18n/traduccion'
+import type { Clave } from '../../i18n/tipos'
 import type { ResultadoBorrado, ResultadoEtiqueta } from '../../types/editor'
 import type { ResultadoDePolitica } from '../../types/modelo'
 import type { TrabajosEnCurso } from '../../hooks/useTrabajosEnVivo'
@@ -128,46 +132,57 @@ type Seleccion =
   | { tipo: 'servicio'; id: string }
   | { tipo: 'recurso'; id: string }
 
-const ETIQUETAS_DE_ESTADO: Record<string, { status: 'success' | 'processing' | 'default' | 'error' | 'warning'; etiqueta: string }> = {
-  running: { status: 'success', etiqueta: 'En ejecución' },
-  stopped: { status: 'default', etiqueta: 'Parada' },
-  failed: { status: 'error', etiqueta: 'Fallida' },
-  starting: { status: 'processing', etiqueta: 'Arrancando' },
-  stopping: { status: 'processing', etiqueta: 'Parando' },
-  restarting: { status: 'processing', etiqueta: 'Reiniciando' },
-  unit_not_loaded: { status: 'warning', etiqueta: 'Unidad no cargada' },
-  container_absent: { status: 'warning', etiqueta: 'Contenedor ausente' },
-  unknown: { status: 'default', etiqueta: 'Desconocido' },
-  all_running: { status: 'success', etiqueta: 'Todo en marcha' },
-  all_stopped: { status: 'default', etiqueta: 'Todo parado' },
-  mixed: { status: 'warning', etiqueta: 'Mezcla de en marcha y parado' },
-  blocked: { status: 'error', etiqueta: 'Bloqueada por discrepancia' },
-  created: { status: 'success', etiqueta: 'Creado' },
-  not_created: { status: 'default', etiqueta: 'No creado' },
-  active: { status: 'success', etiqueta: 'En ejecución' },
-  inactive: { status: 'default', etiqueta: 'Parada' },
+const ETIQUETAS_DE_ESTADO: Record<string, { status: 'success' | 'processing' | 'default' | 'error' | 'warning'; clave: Clave }> = {
+  running: { status: 'success', clave: 'cards.state.running' },
+  stopped: { status: 'default', clave: 'cards.state.stopped' },
+  failed: { status: 'error', clave: 'cards.state.failed' },
+  starting: { status: 'processing', clave: 'cards.state.starting' },
+  stopping: { status: 'processing', clave: 'cards.state.stopping' },
+  restarting: { status: 'processing', clave: 'cards.state.restarting' },
+  unit_not_loaded: { status: 'warning', clave: 'cards.state.unitNotLoaded' },
+  container_absent: { status: 'warning', clave: 'cards.state.containerAbsent' },
+  unknown: { status: 'default', clave: 'cards.state.unknown' },
+  all_running: { status: 'success', clave: 'cards.state.allRunning' },
+  all_stopped: { status: 'default', clave: 'cards.state.allStopped' },
+  mixed: { status: 'warning', clave: 'cards.state.mixed' },
+  blocked: { status: 'error', clave: 'cards.state.blocked' },
+  created: { status: 'success', clave: 'cards.state.created' },
+  not_created: { status: 'default', clave: 'cards.state.notCreated' },
+  active: { status: 'success', clave: 'cards.state.active' },
+  inactive: { status: 'default', clave: 'cards.state.inactive' },
 }
 
-const ETIQUETAS_DE_TIPO: Record<string, string> = {
-  container: 'Contenedores',
-  volume: 'Volúmenes',
-  network: 'Redes',
-  image: 'Imágenes',
-  build: 'Builds',
-  external: 'Externos',
-  unsupported: 'No soportados',
+const CLAVES_DE_TIPO: Record<string, Clave> = {
+  container: 'cards.type.container',
+  volume: 'cards.type.volume',
+  network: 'cards.type.network',
+  image: 'cards.type.image',
+  build: 'cards.type.build',
+  external: 'cards.type.external',
+  unsupported: 'cards.type.unsupported',
 }
 
-function etiquetaDeEstado(estado: string): string {
-  return ETIQUETAS_DE_ESTADO[estado]?.etiqueta ?? estado
+/** La etiqueta de un estado; uno desconocido se enseña tal cual. */
+function etiquetaDeEstado(t: Traductor, estado: string): string {
+  const clave = ETIQUETAS_DE_ESTADO[estado]?.clave
+  return clave !== undefined ? t(clave) : estado
+}
+
+/** La etiqueta de un tipo; uno desconocido se enseña tal cual. */
+function etiquetaDeTipo(t: Traductor, tipo: string): string {
+  const clave = CLAVES_DE_TIPO[tipo]
+  return clave !== undefined ? t(clave) : tipo
 }
 
 function Estado({ estado }: { estado: string }) {
-  const descripcion = ETIQUETAS_DE_ESTADO[estado] ?? {
-    status: 'default' as const,
-    etiqueta: estado,
-  }
-  return <Badge status={descripcion.status} text={descripcion.etiqueta} />
+  const { t } = useIdioma()
+  const descripcion = ETIQUETAS_DE_ESTADO[estado]
+  return (
+    <Badge
+      status={descripcion?.status ?? 'default'}
+      text={etiquetaDeEstado(t, estado)}
+    />
+  )
 }
 
 function Discrepancias({ discrepancias }: { discrepancias: Discrepancia[] }) {
@@ -210,39 +225,45 @@ function MarcaPendiente({
   protegida = false,
   onAplicarPendiente,
 }: MarcaPendienteProps) {
+  const { t } = useIdioma()
   if (pendiente.status === 'none') return null
   if (pendiente.status === 'unknown') {
-    return <Tag color="default">Cambio pendiente: desconocido</Tag>
+    return <Tag color="default">{t('cards.pending.unknown')}</Tag>
   }
   const tarjetas =
     pendiente.affected_cards.length > 0
-      ? ` Tarjetas afectadas: ${pendiente.affected_cards.join(', ')}.`
+      ? t('cards.pending.affectedCards', {
+          cards: pendiente.affected_cards.join(', '),
+        })
       : ''
   return (
     <Space size="small" wrap>
-      <Tag color="orange">Cambio pendiente de aplicar</Tag>
+      <Tag color="orange">{t('cards.pending.tag')}</Tag>
       {protegida ? (
         <Typography.Text type="secondary">
-          No se aplica hasta el siguiente reinicio de podpot.
+          {t('cards.pending.protectedNote')}
         </Typography.Text>
       ) : onAplicarPendiente !== undefined && serviciosEnMarcha.length > 0 ? (
         <Popconfirm
-          title={`¿Aplicar el cambio pendiente de ${contexto}?`}
-          description={`Se reiniciarán solo los servicios afectados que ya corrían: ${serviciosEnMarcha.join(', ')}.${tarjetas} Un servicio parado no se levanta por aplicar.`}
-          okText="Sí, aplicar"
-          cancelText="Cancelar"
+          title={t('cards.pending.confirmTitle', { context: contexto })}
+          description={t('cards.pending.confirmDescription', {
+            services: serviciosEnMarcha.join(', '),
+            affected: tarjetas,
+          })}
+          okText={t('cards.pending.confirmOk')}
+          cancelText={t('cards.cancel')}
           onConfirm={() => onAplicarPendiente(serviciosEnMarcha, contexto)}
         >
           <Button
             size="small"
-            aria-label={`Aplicar cambio pendiente de ${contexto}`}
+            aria-label={t('cards.pending.applyLabel', { context: contexto })}
           >
-            Aplicar
+            {t('cards.pending.apply')}
           </Button>
         </Popconfirm>
       ) : (
         <Typography.Text type="secondary">
-          Ningún servicio afectado está en marcha: se aplicará en su próximo arranque.
+          {t('cards.pending.noneRunning')}
         </Typography.Text>
       )}
     </Space>
@@ -263,16 +284,16 @@ function MarcaPolitica({
   pendientes: number
   avisos: string[]
 }) {
+  const { t } = useIdioma()
   if (estado === 'none' && pendientes === 0) return null
   return (
     <Space size="small" wrap>
       <Tag color={estado === 'mixed' || estado === 'unsupported' ? 'warning' : 'blue'}>
-        AutoUpdate: {etiquetaDePolitica(estado)}
+        AutoUpdate: {etiquetaDePolitica(t, estado)}
       </Tag>
       {pendientes > 0 && (
         <Tag color="orange">
-          Política pendiente de aplicar
-          {pendientes > 1 ? ` (${pendientes} servicios)` : ''}
+          {t('cards.policyPending', { count: pendientes })}
         </Tag>
       )}
       {avisos.map((aviso) => (
@@ -290,10 +311,11 @@ function MarcaPolitica({
  * conteo en su tarjeta. Sin marca no pinta ruido.
  */
 function MarcaDisponible({ servicios }: { servicios: number }) {
+  const { t } = useIdioma()
   if (servicios === 0) return null
   return (
     <Tag color="green">
-      Actualización disponible{servicios > 1 ? ` (${servicios} servicios)` : ''}
+      {t('cards.updateAvailable', { count: servicios })}
     </Tag>
   )
 }
@@ -303,10 +325,11 @@ function MarcaDisponible({ servicios }: { servicios: number }) {
  * en servicio, y agregada con conteo en su tarjeta.
  */
 function MarcaRevertida({ servicios }: { servicios: number }) {
+  const { t } = useIdioma()
   if (servicios === 0) return null
   return (
     <Tag color="volcano">
-      Actualización revertida{servicios > 1 ? ` (${servicios} servicios)` : ''}
+      {t('cards.updateReverted', { count: servicios })}
     </Tag>
   )
 }
@@ -316,25 +339,26 @@ function MarcaRevertida({ servicios }: { servicios: number }) {
  * servicio, y agregada con conteo en su tarjeta.
  */
 function MarcaObservacion({ servicios }: { servicios: number }) {
+  const { t } = useIdioma()
   if (servicios === 0) return null
   return (
     <Tag color="blue">
-      En observación{servicios > 1 ? ` (${servicios} servicios)` : ''}
+      {t('cards.underObservation', { count: servicios })}
     </Tag>
   )
 }
 
 /** La señal de vuelta en llano. */
-function etiquetaDeSenal(senal: string): string {
+function etiquetaDeSenal(t: Traductor, senal: string): string {
   switch (senal) {
     case 'unit_failed':
-      return 'unidad fallida'
+      return t('cards.signal.unitFailed')
     case 'restart_loop':
-      return 'bucle de reinicios'
+      return t('cards.signal.restartLoop')
     case 'health_unhealthy':
-      return 'healthcheck unhealthy'
+      return t('cards.signal.healthUnhealthy')
     case 'manual':
-      return 'cancelada a mano'
+      return t('cards.signal.manual')
     default:
       return senal
   }
@@ -390,49 +414,51 @@ function AccionesDeEntidad({
   onDescargarEntidad,
   onAbrirTerminal,
 }: AccionesProps) {
+  const { t } = useIdioma()
   const identidad = unidad.file_name
   const kinds = progresoPorUnidad[unidad.name] ?? []
   const operando = enCurso === unidad.name || enCurso === identidad || kinds.length > 0
   const enMarcha = ['running', 'starting', 'restarting'].includes(estado) ||
     (kind !== 'container' && unidad.active_state === 'active')
   const motivoBloqueo = !archivoValido
-    ? 'El archivo tiene errores: no se actúa sobre datos no fiables'
+    ? t('cards.blocked.fileErrors')
     : bloqueado
-      ? 'Bloqueado por una discrepancia: resuélvela antes de actuar'
+      ? t('cards.blocked.discrepancy')
       : cargada === false
-        ? 'La unidad no está cargada en systemd: pendiente de daemon-reload'
+        ? t('cards.blocked.unitNotLoaded')
         : null
   // La terminal manda sobre el contenedor real: la unidad no cargada no
   // bloquea por sí sola si el servicio está en marcha, como en el backend.
   const motivoTerminal = !esServicio
     ? null
     : unidad.protected
-      ? 'Terminal bloqueada: esa shell correría junto al socket, el bus y los secretos'
+      ? t('cards.terminal.blockedProtected')
       : !archivoValido
-        ? 'Terminal no disponible: el archivo tiene errores'
+        ? t('cards.terminal.fileErrors')
         : bloqueado
-          ? 'Terminal no disponible: bloqueado por una discrepancia'
+          ? t('cards.terminal.discrepancy')
           : operando
-            ? 'Terminal no disponible: hay una acción en curso'
+            ? t('cards.terminal.actionRunning')
             : estado !== 'running'
-              ? `Terminal no disponible: el servicio está ${
-                  estado === 'stopped'
-                    ? 'parado'
-                    : estado === 'failed'
-                      ? 'fallido'
-                      : etiquetaDeEstado(estado).toLocaleLowerCase()
-                }`
+              ? t('cards.terminal.unavailableState', {
+                  state:
+                    estado === 'stopped'
+                      ? t('cards.terminal.stateStopped')
+                      : estado === 'failed'
+                        ? t('cards.terminal.stateFailed')
+                        : etiquetaDeEstado(t, estado).toLocaleLowerCase(),
+                })
               : null
   // `.image` y `.build` ya se editan y borran como el resto: el bloqueo
   // que los esperaba hasta la página de creación se retiró en el PR 5.
 
-  const { nombre: arrancar, icono: iconoArrancar } = iconoYAccion('start')
-  const { nombre: parar, icono: iconoParar } = iconoYAccion('stop')
-  const { nombre: reiniciar, icono: iconoReiniciar } = iconoYAccion('restart')
-  const { nombre: editar, icono: iconoEditar } = iconoYAccion('edit')
-  const { nombre: logs, icono: iconoLogs } = iconoYAccion('logs')
-  const { nombre: borrar, icono: iconoBorrar } = iconoYAccion('borrar')
-  const { nombre: terminal, icono: iconoTerminal } = iconoYAccion('terminal')
+  const { nombre: arrancar, icono: iconoArrancar } = iconoYAccion(t, 'start')
+  const { nombre: parar, icono: iconoParar } = iconoYAccion(t, 'stop')
+  const { nombre: reiniciar, icono: iconoReiniciar } = iconoYAccion(t, 'restart')
+  const { nombre: editar, icono: iconoEditar } = iconoYAccion(t, 'edit')
+  const { nombre: logs, icono: iconoLogs } = iconoYAccion(t, 'logs')
+  const { nombre: borrar, icono: iconoBorrar } = iconoYAccion(t, 'borrar')
+  const { nombre: terminal, icono: iconoTerminal } = iconoYAccion(t, 'terminal')
 
   // Un recurso compartido se acciona desde su ficha listando antes
   // las tarjetas y servicios afectados: nadie toca lo compartido sin
@@ -440,10 +466,15 @@ function AccionesDeEntidad({
   const conConfirmacion = (accion: AccionDeUnidad, boton: ReactNode) =>
     afectados !== undefined && afectados.length > 0 ? (
       <Popconfirm
-        title={`¿${etiquetaDeAccion(accion)} el recurso compartido «${identidad}»?`}
-        description={`Afecta a: ${afectados.join(', ')}.`}
-        okText="Sí"
-        cancelText="Cancelar"
+        title={t('cards.sharedAction.confirmTitle', {
+          action: etiquetaDeAccion(t, accion),
+          id: identidad,
+        })}
+        description={t('cards.sharedAction.confirmDescription', {
+          affected: afectados.join(', '),
+        })}
+        okText={t('cards.yes')}
+        cancelText={t('cards.cancel')}
         onConfirm={() => onAccion(unidad, accion)}
       >
         {boton}
@@ -457,14 +488,17 @@ function AccionesDeEntidad({
       {kinds.length > 0 && (
         <div
           role="status"
-          aria-label={`Acción en curso en ${identidad}: ${kinds.map(etiquetaDeAccionEnCurso).join(', ')}`}
+          aria-label={t('cards.actionRunningLabel', {
+            id: identidad,
+            actions: kinds.map((kind) => etiquetaDeAccionEnCurso(t, kind)).join(', '),
+          })}
           className="podpot-tarjeta__progreso"
         >
           <Space size="small" wrap>
             <Spin size="small" aria-hidden="true" />
             {kinds.map((kindEnCurso, indice) => (
               <Tag color="processing" key={`${kindEnCurso}-${indice}`}>
-                {etiquetaDeAccionEnCurso(kindEnCurso)}
+                {etiquetaDeAccionEnCurso(t, kindEnCurso)}
               </Tag>
             ))}
           </Space>
@@ -473,7 +507,7 @@ function AccionesDeEntidad({
       <Space size="small" wrap className="podpot-tarjeta__acciones">
         {conConfirmacion(
           'start',
-          <Tooltip title={motivoBloqueo ?? etiquetaDeAccion('start')}>
+          <Tooltip title={motivoBloqueo ?? etiquetaDeAccion(t, 'start')}>
           <Button
             size="small"
             aria-label={arrancar(identidad)}
@@ -493,8 +527,8 @@ function AccionesDeEntidad({
           <Tooltip
             title={
               unidad.protected
-              ? 'La unidad de podpot no se puede parar desde el panel'
-              : (motivoBloqueo ?? etiquetaDeAccion('stop'))
+              ? t('cards.stopProtectedTooltip')
+              : (motivoBloqueo ?? etiquetaDeAccion(t, 'stop'))
           }
         >
           <Button
@@ -513,13 +547,13 @@ function AccionesDeEntidad({
         )}
         {unidad.protected ? (
           <Popconfirm
-            title={`¿Reiniciar la unidad de podpot «${identidad}»?`}
-            description="El panel se cortará mientras podpot reinicia y volverá solo. Pedirá reautenticación si hace más de 15 minutos."
-            okText="Sí, reiniciar"
-            cancelText="Cancelar"
+            title={t('cards.restartOwn.confirmTitle', { id: identidad })}
+            description={t('cards.restartOwn.description')}
+            okText={t('cards.restartOwn.ok')}
+            cancelText={t('cards.cancel')}
             onConfirm={() => onAccion(unidad, 'restart')}
           >
-            <Tooltip title={motivoBloqueo ?? etiquetaDeAccion('restart')}>
+            <Tooltip title={motivoBloqueo ?? etiquetaDeAccion(t, 'restart')}>
               <Button
                 size="small"
                 aria-label={reiniciar(identidad)}
@@ -532,7 +566,7 @@ function AccionesDeEntidad({
         ) : (
           conConfirmacion(
             'restart',
-            <Tooltip title={motivoBloqueo ?? etiquetaDeAccion('restart')}>
+            <Tooltip title={motivoBloqueo ?? etiquetaDeAccion(t, 'restart')}>
             <Button
               size="small"
               aria-label={reiniciar(identidad)}
@@ -551,10 +585,10 @@ function AccionesDeEntidad({
         <Tooltip
           title={
             unidad.protected
-              ? 'Editar la Quadlet de podpot: validada, sin aplicar hasta el siguiente reinicio'
+              ? t('cards.editProtectedTooltip')
               : !archivoValido
-                ? 'El archivo tiene errores: ábrelo en el editor para arreglarlo'
-                : etiquetaDeAccion('edit')
+                ? t('cards.editFileErrorsTooltip')
+                : etiquetaDeAccion(t, 'edit')
           }
         >
           <Button
@@ -567,7 +601,7 @@ function AccionesDeEntidad({
           </Button>
         </Tooltip>
         {esServicio && (
-          <Tooltip title={etiquetaDeAccion('logs')}>
+          <Tooltip title={etiquetaDeAccion(t, 'logs')}>
             <Button
               size="small"
               aria-label={logs(identidad)}
@@ -579,14 +613,14 @@ function AccionesDeEntidad({
         )}
         {esServicio && onAbrirTerminal !== undefined && (
           <>
-            <Tooltip title={motivoTerminal ?? etiquetaDeAccion('terminal')}>
+            <Tooltip title={motivoTerminal ?? etiquetaDeAccion(t, 'terminal')}>
               <Button
                 size="small"
                 aria-label={terminal(identidad)}
                 disabled={motivoTerminal !== null}
                 onClick={() => onAbrirTerminal(unidad)}
               >
-                {iconoTerminal} Terminal
+                {iconoTerminal} {t('cards.terminal.button')}
               </Button>
             </Tooltip>
             {motivoTerminal !== null && (
@@ -596,35 +630,29 @@ function AccionesDeEntidad({
         )}
         {kind === 'build' && onConstruirEntidad !== undefined && (
           <Tooltip
-            title={
-              motivoBloqueo ??
-              'Construye la imagen sin reiniciar ningún contenedor'
-            }
+            title={motivoBloqueo ?? t('cards.build.tooltip')}
           >
             <Button
               size="small"
-              aria-label={`Construir ${identidad}`}
+              aria-label={t('cards.build.label', { id: identidad })}
               disabled={operando || motivoBloqueo !== null}
               onClick={() => onConstruirEntidad(unidad)}
             >
-              Construir
+              {t('cards.build.button')}
             </Button>
           </Tooltip>
         )}
         {kind === 'image' && onDescargarEntidad !== undefined && (
           <Tooltip
-            title={
-              motivoBloqueo ??
-              'Descarga la imagen sin reiniciar ningún servicio'
-            }
+            title={motivoBloqueo ?? t('cards.download.tooltip')}
           >
             <Button
               size="small"
-              aria-label={`Descargar ${identidad}`}
+              aria-label={t('cards.download.label', { id: identidad })}
               disabled={operando || motivoBloqueo !== null}
               onClick={() => onDescargarEntidad(unidad)}
             >
-              Descargar
+              {t('cards.download.button')}
             </Button>
           </Tooltip>
         )}
@@ -632,8 +660,8 @@ function AccionesDeEntidad({
           <Tooltip
             title={
               unidad.protected
-                ? 'La Quadlet de podpot no se borra desde el panel'
-                : etiquetaDeAccion('borrar')
+                ? t('cards.deleteProtectedTooltip')
+                : etiquetaDeAccion(t, 'borrar')
             }
           >
             <Button
@@ -673,10 +701,11 @@ function Referencias({
   recursosPorId: Map<string, RecursoDelModelo>
   alAbrirRecurso: (id: string) => void
 }) {
+  const { t } = useIdioma()
   if (referencias.length === 0) return null
   return (
     <div>
-      <Typography.Text strong>Referencias</Typography.Text>
+      <Typography.Text strong>{t('cards.references.title')}</Typography.Text>
       <ul className="podpot-referencias">
         {referencias.map((referencia, indice) => {
           const destino =
@@ -698,7 +727,7 @@ function Referencias({
                 <Button
                   type="link"
                   size="small"
-                  aria-label={`Ficha del recurso ${destino.id}`}
+                  aria-label={t('cards.references.resourceSheet', { id: destino.id })}
                   onClick={() => alAbrirRecurso(destino.id)}
                 >
                   {destino.id}
@@ -706,23 +735,32 @@ function Referencias({
               ) : esArchivo && referencia.editable ? (
                 <Link
                   to={`/editar-referencia/${encodeURIComponent(entidad)}?${consulta}`}
-                  aria-label={`Editar archivo referenciado ${ruta} de ${entidad}`}
+                  aria-label={t('cards.references.editFileLabel', {
+                    path: ruta,
+                    entity: entidad,
+                  })}
                 >
-                  Editar archivo
+                  {t('cards.references.editFile')}
                 </Link>
               ) : esArchivo && referencia.target_id !== undefined ? (
                 <Link
                   to={`/editar/${encodeURIComponent(referencia.target_id)}`}
-                  aria-label={`Editar Quadlet destino ${referencia.target_id}`}
+                  aria-label={t('cards.references.editTargetLabel', {
+                    id: referencia.target_id,
+                  })}
                 >
-                  Editar Quadlet destino
+                  {t('cards.references.editTarget')}
                 </Link>
               ) : (
                 <span>{referencia.target_name ?? referencia.resolution}</span>
               )}
-              {referencia.by_name && <Tag>por nombre</Tag>}
+              {referencia.by_name && <Tag>{t('cards.references.byName')}</Tag>}
               {destino?.shared === true && (
-                <Tag color="blue">compartido con {destino.shared_with.join(', ')}</Tag>
+                <Tag color="blue">
+                  {t('cards.sharedWith', {
+                    cards: destino.shared_with.join(', '),
+                  })}
+                </Tag>
               )}
               {esArchivo && referencia.file_path !== undefined && (
                 <div>
@@ -730,8 +768,9 @@ function Referencias({
                   {referencia.real_path !== undefined &&
                     referencia.real_path !== referencia.file_path && (
                       <Typography.Text type="secondary">
-                        {' '}
-                        → ruta real {referencia.real_path}
+                        {t('cards.references.realPath', {
+                          path: referencia.real_path,
+                        })}
                       </Typography.Text>
                     )}
                 </div>
@@ -744,7 +783,7 @@ function Referencias({
                   {referencia.missing_mount !== undefined && (
                     <div>
                       <Typography.Text type="secondary">
-                        Montaje que falta: <code>{referencia.missing_mount}</code>
+                        {t('cards.references.missingMount')}<code>{referencia.missing_mount}</code>
                       </Typography.Text>
                     </div>
                   )}
@@ -824,6 +863,7 @@ function AccionesDeTarjeta({
   onPolitica,
   onVerRegistrosTarjeta,
 }: AccionesDeTarjetaProps) {
+  const { t } = useIdioma()
   const operando = enCurso === tarjeta.id
   const bloqueado = servicios.find(
     (servicio) =>
@@ -831,7 +871,7 @@ function AccionesDeTarjeta({
   )
   const motivoBloqueo =
     bloqueado !== undefined
-      ? `${bloqueado.id} está bloqueado: resuelve su discrepancia antes de accionar la tarjeta`
+      ? t('cards.card.blocked', { id: bloqueado.id })
       : null
   const enMarcha = servicios.filter((servicio) =>
     ['running', 'starting', 'restarting'].includes(servicio.state),
@@ -842,7 +882,10 @@ function AccionesDeTarjeta({
   const compartidos = tarjeta.shared_resource_ids.map((id) => {
     const recurso = recursosPorId.get(id)
     return recurso !== undefined && recurso.shared_with.length > 0
-      ? `${id} (compartido con ${recurso.shared_with.join(', ')})`
+      ? t('cards.card.sharedWith', {
+          id,
+          cards: recurso.shared_with.join(', '),
+        })
       : id
   })
 
@@ -858,66 +901,80 @@ function AccionesDeTarjeta({
         <span
           key={trabajo.id}
           role="status"
-          aria-label={
+          aria-label={t(
             trabajo.state === 'queued'
-              ? `Trabajo en cola en la tarjeta ${tarjeta.name}: ${etiquetaDeAccionEnCurso(trabajo.kind)}`
-              : `Trabajo en curso en la tarjeta ${tarjeta.name}: ${etiquetaDeAccionEnCurso(trabajo.kind)}`
-          }
+              ? 'cards.card.jobQueuedLabel'
+              : 'cards.card.jobRunningLabel',
+            {
+              name: tarjeta.name,
+              action: etiquetaDeAccionEnCurso(t, trabajo.kind),
+            },
+          )}
           className="podpot-tarjeta__progreso"
         >
           <Space size="small" wrap>
             {trabajo.state === 'running' && <Spin size="small" aria-hidden="true" />}
             <Tag color={trabajo.state === 'queued' ? 'default' : 'processing'}>
-              {trabajo.state === 'queued'
-                ? `En cola: ${etiquetaDeAccionEnCurso(trabajo.kind)}`
-                : `En curso: ${etiquetaDeAccionEnCurso(trabajo.kind)}`}
+              {t(
+                trabajo.state === 'queued'
+                  ? 'cards.card.queuedTag'
+                  : 'cards.card.runningTag',
+                { action: etiquetaDeAccionEnCurso(t, trabajo.kind) },
+              )}
             </Tag>
             {trabajo.state === 'queued' && onCancelarTrabajo !== undefined && (
               <Button
                 size="small"
-                aria-label={`Cancelar el trabajo en cola de la tarjeta ${tarjeta.name}`}
+                aria-label={t('cards.card.cancelJobLabel', {
+                  name: tarjeta.name,
+                })}
                 onClick={() => onCancelarTrabajo(trabajo.id)}
               >
-                Cancelar
+                {t('cards.cancel')}
               </Button>
             )}
           </Space>
         </span>
       ))}
-      <Tooltip title={motivoBloqueo ?? 'Arranca solo los servicios de la tarjeta'}>
+      <Tooltip title={motivoBloqueo ?? t('cards.card.startAllTooltip')}>
         <Button
           size="small"
-          aria-label={`Arrancar todo en la tarjeta ${tarjeta.name}`}
+          aria-label={t('cards.card.startAllLabel', { name: tarjeta.name })}
           disabled={operando || motivoBloqueo !== null || enMarcha === servicios.length}
           onClick={() => onAccionTarjeta(tarjeta, 'start')}
         >
-          Arrancar todo
+          {t('cards.card.startAll')}
         </Button>
       </Tooltip>
       <Popconfirm
-        title={`¿Parar la tarjeta «${tarjeta.name}»?`}
-        description={`Se paran sus servicios: ${tarjeta.service_ids.join(', ')}.${
+        title={t('cards.card.stopConfirmTitle', { name: tarjeta.name })}
+        description={
           compartidos.length > 0
-            ? ` Se respetan los recursos compartidos: ${compartidos.join(', ')}.`
-            : ' Los recursos referenciados no se tocan.'
-        }`}
-        okText="Sí, parar"
-        cancelText="Cancelar"
+            ? t('cards.card.stopConfirmDescriptionShared', {
+                services: tarjeta.service_ids.join(', '),
+                shared: compartidos.join(', '),
+              })
+            : t('cards.card.stopConfirmDescription', {
+                services: tarjeta.service_ids.join(', '),
+              })
+        }
+        okText={t('cards.card.stopOk')}
+        cancelText={t('cards.cancel')}
         onConfirm={() => onAccionTarjeta(tarjeta, 'stop')}
       >
         <Tooltip
           title={
             tarjeta.protected
-              ? 'La tarjeta de podpot no se puede parar desde el panel'
-              : (motivoBloqueo ?? 'Para solo los servicios de la tarjeta')
+              ? t('cards.card.stopProtectedTooltip')
+              : (motivoBloqueo ?? t('cards.card.stopTooltip'))
           }
         >
           <Button
             size="small"
-            aria-label={`Parar todo en la tarjeta ${tarjeta.name}`}
+            aria-label={t('cards.card.stopAllLabel', { name: tarjeta.name })}
             disabled={operando || tarjeta.protected || motivoBloqueo !== null || enMarcha === 0}
           >
-            Parar todo
+            {t('cards.card.stopAll')}
           </Button>
         </Tooltip>
       </Popconfirm>
@@ -925,18 +982,19 @@ function AccionesDeTarjeta({
         <Tooltip
           title={
             tarjeta.protected
-              ? 'La tarjeta de podpot no se puede bajar desde el panel'
-              : 'Para la tarjeta y retira solo la red que ninguna otra usa, con lista exacta'
+              ? t('cards.card.downProtectedTooltip')
+              : t('cards.card.downTooltip')
           }
         >
           <Button
             size="small"
             danger
-            aria-label={
+            aria-label={t(
               tarjeta.protected
-                ? `Down de la tarjeta ${tarjeta.name}: no disponible, es la tarjeta de podpot`
-                : `Down de la tarjeta ${tarjeta.name}`
-            }
+                ? 'cards.card.downUnavailableLabel'
+                : 'cards.card.downLabel',
+              { name: tarjeta.name },
+            )}
             disabled={operando || tarjeta.protected}
             onClick={onDown}
           >
@@ -949,17 +1007,18 @@ function AccionesDeTarjeta({
           <Tooltip
             title={
               builds.length === 0
-                ? 'La tarjeta no referencia ningún .build: no hay imagen que construir'
-                : 'Construye las imágenes de los .build referenciados sin reiniciar ningún contenedor'
+                ? t('cards.card.buildNoBuildTooltip')
+                : t('cards.card.buildTooltip')
             }
           >
             <Button
               size="small"
-              aria-label={
+              aria-label={t(
                 builds.length === 0
-                  ? `Build de la tarjeta ${tarjeta.name}: no disponible, no referencia ningún .build`
-                  : `Build de la tarjeta ${tarjeta.name}`
-              }
+                  ? 'cards.card.buildUnavailableLabel'
+                  : 'cards.card.buildLabel',
+                { name: tarjeta.name },
+              )}
               disabled={operando || builds.length === 0}
               onClick={onBuild}
             >
@@ -968,7 +1027,7 @@ function AccionesDeTarjeta({
           </Tooltip>
           {builds.length === 0 && (
             <Typography.Text type="secondary">
-              Sin .build referenciado
+              {t('cards.card.noBuildNote')}
             </Typography.Text>
           )}
         </>
@@ -977,13 +1036,13 @@ function AccionesDeTarjeta({
         <Tooltip
           title={
             tarjeta.protected
-              ? 'Actualiza la tarjeta de podpot: si la imagen cambió, el panel se cortará unos segundos y pedirá reautenticación reciente'
-              : 'Descarga y construye las imágenes y reinicia solo lo que corría y cambió, con lista exacta'
+              ? t('cards.card.updateProtectedTooltip')
+              : t('cards.card.updateTooltip')
           }
         >
           <Button
             size="small"
-            aria-label={`Update de la tarjeta ${tarjeta.name}`}
+            aria-label={t('cards.card.updateLabel', { name: tarjeta.name })}
             disabled={operando}
             onClick={onUpdate}
           >
@@ -993,87 +1052,87 @@ function AccionesDeTarjeta({
       )}
       {tarjeta.protected ? (
         <Popconfirm
-          title={`¿Reiniciar la tarjeta de podpot «${tarjeta.name}»?`}
-          description="El panel se cortará mientras podpot reinicia y volverá solo. Pedirá reautenticación si hace más de 15 minutos."
-          okText="Sí, reiniciar"
-          cancelText="Cancelar"
+          title={t('cards.card.restartOwnConfirmTitle', { name: tarjeta.name })}
+          description={t('cards.restartOwn.description')}
+          okText={t('cards.restartOwn.ok')}
+          cancelText={t('cards.cancel')}
           onConfirm={() => onAccionTarjeta(tarjeta, 'restart')}
         >
-          <Tooltip title={motivoBloqueo ?? 'Reinicia solo los servicios de la tarjeta'}>
+          <Tooltip title={motivoBloqueo ?? t('cards.card.restartTooltip')}>
             <Button
               size="small"
-              aria-label={`Reiniciar todo en la tarjeta ${tarjeta.name}`}
+              aria-label={t('cards.card.restartAllLabel', { name: tarjeta.name })}
               disabled={operando || motivoBloqueo !== null}
             >
-              Reiniciar todo
+              {t('cards.card.restartAll')}
             </Button>
           </Tooltip>
         </Popconfirm>
       ) : (
-        <Tooltip title={motivoBloqueo ?? 'Reinicia solo los servicios de la tarjeta'}>
+        <Tooltip title={motivoBloqueo ?? t('cards.card.restartTooltip')}>
           <Button
             size="small"
-            aria-label={`Reiniciar todo en la tarjeta ${tarjeta.name}`}
+            aria-label={t('cards.card.restartAllLabel', { name: tarjeta.name })}
             disabled={operando || motivoBloqueo !== null}
             onClick={() => onAccionTarjeta(tarjeta, 'restart')}
           >
-            Reiniciar todo
+            {t('cards.card.restartAll')}
           </Button>
         </Tooltip>
       )}
       {onPolitica !== undefined && (
-        <Tooltip title="Ver y cambiar la política AutoUpdate= de la tarjeta, con plan exacto y sin reiniciar">
+        <Tooltip title={t('cards.card.policyTooltip')}>
           <Button
             size="small"
-            aria-label={`Política de la tarjeta ${tarjeta.name}`}
+            aria-label={t('cards.cardPolicyLabel', { name: tarjeta.name })}
             disabled={operando}
             onClick={onPolitica}
           >
-            Política
+            {t('cards.policy')}
           </Button>
         </Tooltip>
       )}
       {onVerRegistrosTarjeta !== undefined && (
         <Button
           size="small"
-          aria-label={`Logs de la tarjeta ${tarjeta.name}`}
+          aria-label={t('cards.card.logsLabel', { name: tarjeta.name })}
           onClick={onVerRegistrosTarjeta}
         >
-          Logs
+          {t('cards.card.logs')}
         </Button>
       )}
       {onBorrarTarjeta !== undefined && (
         <Tooltip
           title={
             tarjeta.protected
-              ? 'La tarjeta de podpot no se borra desde el panel'
-              : 'Borra sus servicios conservando volúmenes, redes e imágenes'
+              ? t('cards.card.deleteProtectedTooltip')
+              : t('cards.card.deleteTooltip')
           }
         >
           <Button
             size="small"
             danger
-            aria-label={`Borrar la tarjeta ${tarjeta.name}`}
+            aria-label={t('cards.card.deleteLabel', { name: tarjeta.name })}
             disabled={operando || tarjeta.protected}
             onClick={onBorrarTarjeta}
           >
-            Borrar tarjeta
+            {t('cards.card.delete')}
           </Button>
         </Tooltip>
       )}
       {!tarjeta.own_card && !tarjeta.protected && onRenombrar !== undefined && (
         <Button
           size="small"
-          aria-label={`Renombrar la tarjeta ${tarjeta.name}`}
+          aria-label={t('cards.card.renameLabel', { name: tarjeta.name })}
           disabled={operando}
           onClick={onRenombrar}
         >
-          Renombrar tarjeta
+          {t('cards.card.rename')}
         </Button>
       )}
       <MarcaPendiente
         pendiente={tarjeta.pending_change}
-        contexto={`la tarjeta ${tarjeta.name}`}
+        contexto={t('cards.cardContext', { name: tarjeta.name })}
         serviciosEnMarcha={servicios
           .filter(
             (servicio) =>
@@ -1101,17 +1160,18 @@ function ConsumoDeTarjeta({
   consumo: InstantaneaDeConsumo | null
   conGrafica?: boolean
 }) {
+  const { t } = useIdioma()
   const agregado = consumo?.cards.find((candidata) => candidata.id === tarjeta.id)
   return (
     <Consumo
-      contexto={`la tarjeta ${tarjeta.name}`}
+      contexto={t('cards.cardContext', { name: tarjeta.name })}
       esperando={consumo === null}
       cpuPercent={agregado?.cpu_percent}
       memoryBytes={agregado?.memory_bytes}
       memoryLimitBytes={agregado?.memory_limit_bytes}
       motivo={
         agregado !== undefined && agregado.services_running === 0
-          ? 'Sin consumo: ningún servicio en marcha.'
+          ? t('cards.usage.noneRunning')
           : undefined
       }
       parcial={
@@ -1188,6 +1248,7 @@ interface FichaProps {
 
 /** Ficha de tarjeta, servicio o recurso con las tres verdades. */
 function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos, onCancelarTrabajo, onAccionTarjeta, onInspeccionar, onAplicarPendiente, onRestaurarCopia, onMoverServicio, onRenombrarTarjeta, onBorrarTarjeta, onDownTarjeta, onBuildTarjeta, onUpdateTarjeta, onPoliticaTarjeta, onPoliticaServicio, onVueltaAtrasServicio, onVerRegistrosTarjeta, consumo }: FichaProps) {
+  const { t, idioma } = useIdioma()
   const recursosPorId = new Map(modelo.resources.map((recurso) => [recurso.id, recurso]))
   const serviciosPorId = new Map(modelo.services.map((servicio) => [servicio.id, servicio]))
 
@@ -1199,14 +1260,14 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
     return (
       <Modal
         open
-        title={`Tarjeta ${tarjeta.name}`}
+        title={t('cards.cardTitle', { name: tarjeta.name })}
         onCancel={alCerrar}
-        footer={<Button onClick={alCerrar}>Cerrar</Button>}
+        footer={<Button onClick={alCerrar}>{t('cards.close')}</Button>}
       >
         <Space size="small" wrap>
           <Estado estado={tarjeta.state} />
-          {tarjeta.own_card && <Tag>Tarjeta propia sin etiqueta</Tag>}
-          {tarjeta.protected && <Tag color="gold">Unidad de podpot · protegida</Tag>}
+          {tarjeta.own_card && <Tag>{t('cards.ownCardTag')}</Tag>}
+          {tarjeta.protected && <Tag color="gold">{t('cards.protectedTag')}</Tag>}
         </Space>
         <MarcaPolitica
           estado={tarjeta.auto_update_policy.status}
@@ -1268,21 +1329,23 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
           <p>
             <Link
               to={`/crear?camino=servicio&tarjeta=${encodeURIComponent(tarjeta.name)}`}
-              aria-label={`Crear servicio en la tarjeta ${tarjeta.name}`}
+              aria-label={t('cards.sheet.createServiceLabel', {
+                name: tarjeta.name,
+              })}
               className="podpot-atajo-creacion"
             >
-              Crear servicio en esta tarjeta
+              {t('cards.sheet.createService')}
             </Link>
           </p>
         )}
-        <Typography.Text strong>Servicios</Typography.Text>
+        <Typography.Text strong>{t('cards.sheet.servicesTitle')}</Typography.Text>
         <ul className="podpot-referencias">
           {tarjeta.service_ids.map((id) => (
             <li key={id}>
               <Button
                 type="link"
                 size="small"
-                aria-label={`Ficha del servicio ${id}`}
+                aria-label={t('cards.sheet.serviceSheet', { id })}
                 onClick={() => alSeleccionar({ tipo: 'servicio', id })}
               >
                 {id}
@@ -1293,20 +1356,20 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
         </ul>
         {tarjeta.resource_ids.length > 0 && (
           <>
-            <Typography.Text strong>Recursos referenciados</Typography.Text>
+            <Typography.Text strong>{t('cards.sheet.referencedResources')}</Typography.Text>
             <ul className="podpot-referencias">
               {tarjeta.resource_ids.map((id) => (
                 <li key={id}>
                   <Button
                     type="link"
                     size="small"
-                    aria-label={`Ficha del recurso ${id}`}
+                    aria-label={t('cards.references.resourceSheet', { id })}
                     onClick={() => alSeleccionar({ tipo: 'recurso', id })}
                   >
                     {id}
                   </Button>
                   {tarjeta.shared_resource_ids.includes(id) && (
-                    <Tag color="blue">compartido</Tag>
+                    <Tag color="blue">{t('cards.sharedTag')}</Tag>
                   )}
                 </li>
               ))}
@@ -1331,70 +1394,76 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
   return (
     <Modal
       open
-      title={`Ficha de ${entidad.id}`}
+      title={t('cards.sheet.title', { id: entidad.id })}
       onCancel={alCerrar}
-      footer={<Button onClick={alCerrar}>Cerrar</Button>}
+      footer={<Button onClick={alCerrar}>{t('cards.close')}</Button>}
     >
       <Space size="small" wrap>
         <Estado estado={entidad.state} />
-        {servicio?.protected === true && <Tag color="gold">Unidad de podpot · protegida</Tag>}
+        {servicio?.protected === true && <Tag color="gold">{t('cards.protectedTag')}</Tag>}
         {recurso?.shared === true && (
-          <Tag color="blue">Compartido con {recurso.shared_with.join(', ')}</Tag>
+          <Tag color="blue">
+            {t('cards.sharedWithCapital', {
+              cards: recurso.shared_with.join(', '),
+            })}
+          </Tag>
         )}
       </Space>
       <dl className="podpot-tarjeta__datos">
-        <Dato etiqueta="Archivo" valor={entidad.file.path} />
-        <Dato etiqueta="Tipo" valor={entidad.file.kind} />
-        <Dato etiqueta="Unidad systemd" valor={entidad.systemd.expected_unit} />
+        <Dato etiqueta={t('cards.data.file')} valor={entidad.file.path} />
+        <Dato etiqueta={t('cards.data.type')} valor={entidad.file.kind} />
+        <Dato etiqueta={t('cards.data.systemdUnit')} valor={entidad.systemd.expected_unit} />
         <Dato
-          etiqueta="Unidad cargada"
+          etiqueta={t('cards.data.unitLoaded')}
           valor={
             entidad.systemd.loaded === null
-              ? 'desconocido: la capa systemd no respondió'
+              ? t('cards.data.unknownSystemdLayer')
               : entidad.systemd.loaded
-                ? 'sí'
-                : 'no'
+                ? t('cards.data.yes')
+                : t('cards.data.no')
           }
         />
-        <Dato etiqueta="Estado systemd" valor={entidad.systemd.active_state} />
-        <Dato etiqueta="Sub-estado" valor={entidad.systemd.sub_state} />
-        <Dato etiqueta="Objeto real esperado" valor={entidad.podman.expected_name} />
-        <Dato etiqueta="Objeto real" valor={entidad.podman.name} />
+        <Dato etiqueta={t('cards.data.systemdState')} valor={entidad.systemd.active_state} />
+        <Dato etiqueta={t('cards.data.subState')} valor={entidad.systemd.sub_state} />
+        <Dato etiqueta={t('cards.data.expectedRealObject')} valor={entidad.podman.expected_name} />
+        <Dato etiqueta={t('cards.data.realObject')} valor={entidad.podman.name} />
         <Dato
-          etiqueta="Existe en Podman"
+          etiqueta={t('cards.data.existsInPodman')}
           valor={
             entidad.podman.present === null
-              ? 'desconocido: la capa Podman no respondió'
+              ? t('cards.data.unknownPodmanLayer')
               : entidad.podman.present
-                ? 'sí'
-                : 'no'
+                ? t('cards.data.yes')
+                : t('cards.data.no')
           }
         />
-        <Dato etiqueta="Estado real" valor={entidad.podman.state} />
-        <Dato etiqueta="Imagen" valor={entidad.image} />
-        <Dato etiqueta="Digest" valor={entidad.podman.image_digest} />
+        <Dato etiqueta={t('cards.data.realState')} valor={entidad.podman.state} />
+        <Dato etiqueta={t('cards.data.image')} valor={entidad.image} />
+        <Dato etiqueta={t('cards.data.digest')} valor={entidad.podman.image_digest} />
         <Dato
-          etiqueta="AutoUpdate declarada"
+          etiqueta={t('cards.data.declaredAutoUpdate')}
           valor={
             servicio === null
               ? undefined
               : servicio.auto_update_policy.declared === 'unsupported'
-                ? `${servicio.auto_update ?? ''} (no soportada)`
-                : etiquetaDePolitica(servicio.auto_update_policy.declared)
+                ? t('cards.data.unsupportedPolicy', {
+                    value: servicio.auto_update ?? '',
+                  })
+                : etiquetaDePolitica(t, servicio.auto_update_policy.declared)
           }
         />
         <Dato
-          etiqueta="AutoUpdate efectiva"
+          etiqueta={t('cards.data.effectiveAutoUpdate')}
           valor={
             servicio === null
               ? undefined
               : servicio.auto_update_policy.effective === null
-                ? 'desconocida: sin contenedor que la diga'
-                : etiquetaDePolitica(servicio.auto_update_policy.effective)
+                ? t('cards.data.unknownEffective')
+                : etiquetaDePolitica(t, servicio.auto_update_policy.effective)
           }
         />
-        <Dato etiqueta="LogDriver" valor={servicio?.log_driver} />
-        <Dato etiqueta="Tarjeta" valor={servicio?.card_name} />
+        <Dato etiqueta={t('cards.data.logDriver')} valor={servicio?.log_driver} />
+        <Dato etiqueta={t('cards.data.card')} valor={servicio?.card_name} />
       </dl>
       {servicio !== null && consumo !== undefined && (
         <ConsumoDeContenedor
@@ -1409,16 +1478,16 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
         <Alert
           type="error"
           showIcon
-          message="El archivo tiene errores"
+          message={t('cards.sheet.fileErrors')}
           description={entidad.file.errors.join(' ')}
           style={{ marginBottom: 12 }}
         />
       )}
       {recurso !== null && (
         <div>
-          <Typography.Text strong>Quién lo usa</Typography.Text>
+          <Typography.Text strong>{t('cards.sheet.whoUses')}</Typography.Text>
           {recurso.used_by.length === 0 ? (
-            <Typography.Paragraph>Sin uso: ningún servicio lo referencia.</Typography.Paragraph>
+            <Typography.Paragraph>{t('cards.sheet.unused')}</Typography.Paragraph>
           ) : (
             <ul className="podpot-referencias">
               {recurso.used_by.map((uso) => (
@@ -1426,12 +1495,14 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
                   <Button
                     type="link"
                     size="small"
-                    aria-label={`Ficha del servicio ${uso.service_id}`}
+                    aria-label={t('cards.sheet.serviceSheet', {
+                      id: uso.service_id,
+                    })}
                     onClick={() => alSeleccionar({ tipo: 'servicio', id: uso.service_id })}
                   >
                     {uso.service_id}
-                  </Button>{' '}
-                  en la tarjeta {uso.card_name}
+                  </Button>
+                  {t('cards.sheet.usedInCard', { card: uso.card_name })}
                 </li>
               ))}
             </ul>
@@ -1491,27 +1562,37 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
       )}
       {servicio !== null && servicio.observation.status !== 'none' && (
         <div style={{ marginTop: 8 }}>
-          <Typography.Text strong>Observación tras actualizar</Typography.Text>
+          <Typography.Text strong>{t('cards.observation.title')}</Typography.Text>
           <Typography.Paragraph type="secondary">
             {servicio.observation.status === 'watching' &&
               servicio.observation.until_ms !== undefined &&
-              `En ventana hasta las ${new Date(servicio.observation.until_ms).toLocaleTimeString()}: si la imagen nueva rompe el servicio, podpot volverá atrás solo. `}
+              t('cards.observation.watching', {
+                time: new Date(
+                  servicio.observation.until_ms,
+                ).toLocaleTimeString(localeDe(idioma)),
+              })}
             {servicio.observation.status === 'cancelled' &&
-              'Observación cancelada a mano: parar o reiniciar durante la ventana deja la vuelta atrás en manos de la persona. '}
+              t('cards.observation.cancelled')}
             {servicio.observation.status === 'reverted_auto' &&
-              `Revertida automática${servicio.observation.signal !== undefined ? ` por ${etiquetaDeSenal(servicio.observation.signal)}` : ''}. `}
+              (servicio.observation.signal !== undefined
+                ? t('cards.observation.revertedAutoBySignal', {
+                    signal: etiquetaDeSenal(t, servicio.observation.signal),
+                  })
+                : t('cards.observation.revertedAuto'))}
             {servicio.observation.message}
           </Typography.Paragraph>
         </div>
       )}
       {servicio !== null && onVueltaAtrasServicio !== undefined && (
         <div style={{ marginTop: 8 }}>
-          <Typography.Text strong>Vuelta atrás</Typography.Text>
+          <Typography.Text strong>{t('cards.rollback.title')}</Typography.Text>
           {servicio.rollback.message !== undefined && (
             <Typography.Paragraph type="secondary">
               {servicio.rollback.message}
               {servicio.rollback.candidate_digest !== undefined &&
-                ` Candidata: ${servicio.rollback.candidate_digest}.`}
+                t('cards.rollback.candidate', {
+                  digest: servicio.rollback.candidate_digest,
+                })}
             </Typography.Paragraph>
           )}
           {(servicio.rollback.status === 'reverted' ||
@@ -1521,60 +1602,60 @@ function Ficha({ seleccion, modelo, alCerrar, alSeleccionar, acciones, trabajos,
               <Alert
                 type="warning"
                 showIcon
-                message="El temporizador nativo de Podman no obedece el bloqueo de podpot: puede reintentar la candidata. Quita la política o para el temporizador si no quieres que lo haga."
+                message={t('cards.rollback.nativeTimerWarning')}
                 style={{ marginBottom: 8 }}
               />
             )}
           <Button
             size="small"
-            aria-label={`Volver atrás ${servicio.id}`}
+            aria-label={t('cards.rollback.label', { id: servicio.id })}
             disabled={servicio.rollback.status !== 'available'}
             onClick={() => onVueltaAtrasServicio(servicio, 'rollback')}
             style={{ marginRight: 8 }}
           >
-            Volver atrás
+            {t('cards.rollback.button')}
           </Button>
           <Button
             size="small"
-            aria-label={`Descartar la vuelta atrás de ${servicio.id}`}
+            aria-label={t('cards.rollback.discardLabel', { id: servicio.id })}
             disabled={
               servicio.rollback.status !== 'available' &&
               servicio.rollback.status !== 'reverted'
             }
             onClick={() => onVueltaAtrasServicio(servicio, 'discard')}
           >
-            Descartar la vuelta atrás
+            {t('cards.rollback.discard')}
           </Button>
         </div>
       )}
       {servicio !== null && onPoliticaServicio !== undefined && (
         <Button
           size="small"
-          aria-label={`Política de ${servicio.id}`}
+          aria-label={t('cards.policyLabel', { id: servicio.id })}
           onClick={() => onPoliticaServicio(servicio)}
           style={{ marginTop: 8, marginRight: 8 }}
         >
-          Política
+          {t('cards.policy')}
         </Button>
       )}
       {servicio !== null && !servicio.protected && onMoverServicio !== undefined && (
         <Button
           size="small"
-          aria-label={`Mover ${servicio.id} de tarjeta`}
+          aria-label={t('cards.moveLabel', { id: servicio.id })}
           onClick={() => onMoverServicio(servicio)}
           style={{ marginTop: 8, marginRight: 8 }}
         >
-          Mover de tarjeta
+          {t('cards.move')}
         </Button>
       )}
       {onInspeccionar !== undefined && unidad.kind !== null && (
         <Button
           size="small"
-          aria-label={`Inspeccionar definición de ${entidad.id}`}
+          aria-label={t('cards.sheet.inspectLabel', { id: entidad.id })}
           onClick={() => onInspeccionar(unidad)}
           style={{ marginTop: 8 }}
         >
-          Inspeccionar definición
+          {t('cards.sheet.inspect')}
         </Button>
       )}
     </Modal>
@@ -1619,6 +1700,7 @@ export function PanelDelModelo({
   onCancelarTrabajo,
   consumo,
 }: PanelDelModeloProps) {
+  const { t } = useIdioma()
   const [busqueda, setBusqueda] = useState(busquedaInicial)
   const [tipo, setTipo] = useState<string | null>(null)
   const [estado, setEstado] = useState<string | null>(null)
@@ -1678,10 +1760,10 @@ export function PanelDelModelo({
 
   if (cargando && modelo === undefined) {
     return (
-      <div role="status" aria-label="Cargando quadlets">
+      <div role="status" aria-label={t('cards.panel.loadingLabel')}>
         <Space size="small">
           <Spin size="small" aria-hidden="true" />
-          <span>Cargando quadlets…</span>
+          <span>{t('cards.panel.loading')}</span>
         </Space>
       </div>
     )
@@ -1690,7 +1772,7 @@ export function PanelDelModelo({
 
   const capasDegradadas = (
     [
-      ['archivos', modelo.layers.files],
+      [t('cards.panel.layerFiles'), modelo.layers.files],
       ['systemd', modelo.layers.systemd],
       ['Podman', modelo.layers.podman],
     ] as const
@@ -1740,34 +1822,38 @@ export function PanelDelModelo({
 
   return (
     <div className="podpot-modelo">
-      <div className="podpot-filtros" role="group" aria-label="Filtros del panel">
+      <div
+        className="podpot-filtros"
+        role="group"
+        aria-label={t('cards.panel.filtersLabel')}
+      >
         <input
           type="text"
-          aria-label="Buscar en el panel"
-          placeholder="Buscar tarjeta, servicio, recurso o archivo"
+          aria-label={t('cards.panel.searchLabel')}
+          placeholder={t('cards.panel.searchPlaceholder')}
           value={busqueda}
           onChange={(evento) => setBusqueda(evento.target.value)}
           className="podpot-filtros__busqueda"
         />
         <Select<string>
-          aria-label="Filtrar por tipo"
+          aria-label={t('cards.panel.filterType')}
           allowClear
-          placeholder="Filtrar por tipo"
+          placeholder={t('cards.panel.filterType')}
           style={{ minWidth: 180 }}
           value={tipo ?? undefined}
           options={tipos.map((valor) => ({
-            label: ETIQUETAS_DE_TIPO[valor] ?? valor,
+            label: etiquetaDeTipo(t, valor),
             value: valor,
           }))}
           onChange={(valor) => setTipo(valor ?? null)}
         />
         <Select<string>
-          aria-label="Filtrar por estado"
+          aria-label={t('cards.panel.filterState')}
           allowClear
-          placeholder="Filtrar por estado"
+          placeholder={t('cards.panel.filterState')}
           style={{ minWidth: 200 }}
           value={estado ?? undefined}
-          options={estados.map((valor) => ({ label: etiquetaDeEstado(valor), value: valor }))}
+          options={estados.map((valor) => ({ label: etiquetaDeEstado(t, valor), value: valor }))}
           onChange={(valor) => setEstado(valor ?? null)}
         />
       </div>
@@ -1777,11 +1863,8 @@ export function PanelDelModelo({
           key={nombre}
           type="warning"
           showIcon
-          message={`Capa ${nombre} degradada`}
-          description={
-            capa.message ??
-            'Esta capa no respondió; el resto de la instantánea se sigue enseñando sin inventar su contenido.'
-          }
+          message={t('cards.panel.layerDegraded', { layer: nombre })}
+          description={capa.message ?? t('cards.panel.layerDegradedFallback')}
           style={{ marginBottom: 12 }}
         />
       ))}
@@ -1790,27 +1873,28 @@ export function PanelDelModelo({
         <Alert
           type="warning"
           showIcon
-          message="Consumo degradado"
-          description={
-            consumo.message ??
-            'El canal de consumo no responde; el resto del panel sigue habitable sin cifras inventadas.'
-          }
+          message={t('cards.panel.usageDegraded')}
+          description={consumo.message ?? t('cards.panel.usageDegradedFallback')}
           style={{ marginBottom: 12 }}
         />
       )}
 
       {vacio ? (
         <Empty
-          description={
-            hayFiltros ? 'No hay quadlets que coincidan con los filtros' : 'No hay quadlets'
-          }
+          description={t(
+            hayFiltros ? 'cards.panel.emptyFiltered' : 'cards.panel.empty',
+          )}
         />
       ) : (
         <>
           {filtrado.tarjetas.length > 0 && (
-            <section aria-label="Tarjetas" className="podpot-zona">
-              <Typography.Title level={2}>Tarjetas</Typography.Title>
-              <div role="list" aria-label="Tarjetas del modelo" className="podpot-listado">
+            <section aria-label={t('cards.panel.cardsTitle')} className="podpot-zona">
+              <Typography.Title level={2}>{t('cards.panel.cardsTitle')}</Typography.Title>
+              <div
+                role="list"
+                aria-label={t('cards.panel.cardsListLabel')}
+                className="podpot-listado"
+              >
                 {filtrado.tarjetas.map(({ tarjeta, servicios }) => {
                   const enMarcha = servicios.filter((servicio) =>
                     ['running', 'starting', 'restarting'].includes(servicio.state),
@@ -1819,25 +1903,31 @@ export function PanelDelModelo({
                     <article
                       key={tarjeta.id}
                       role="listitem"
-                      aria-label={`Tarjeta ${tarjeta.name}`}
+                      aria-label={t('cards.cardTitle', { name: tarjeta.name })}
                       className="podpot-grupo podpot-tarjeta-grande"
                     >
                       <div className="podpot-grupo__barra">
                         <button
                           type="button"
                           className="podpot-grupo__cabecera"
-                          aria-label={`Detalle de la tarjeta ${tarjeta.name}`}
+                          aria-label={t('cards.panel.cardDetailLabel', { name: tarjeta.name })}
                           onClick={() => setSeleccion({ tipo: 'tarjeta', id: tarjeta.id })}
                         >
                           <span>{tarjeta.name}</span>
                           <Typography.Text type="secondary">
-                            {servicios.length}{' '}
-                            {servicios.length === 1 ? 'servicio' : 'servicios'}
+                            {t('cards.panel.serviceCount', {
+                              count: servicios.length,
+                            })}
                           </Typography.Text>
                         </button>
                         <span
                           role="status"
-                          aria-label={`Tarjeta ${tarjeta.name}: ${enMarcha} de ${servicios.length} servicios en marcha, estado ${etiquetaDeEstado(tarjeta.state)}`}
+                          aria-label={t('cards.panel.cardStatusLabel', {
+                            name: tarjeta.name,
+                            running: enMarcha,
+                            total: servicios.length,
+                            state: etiquetaDeEstado(t, tarjeta.state),
+                          })}
                           className="podpot-grupo__indicador"
                         >
                           <Estado estado={tarjeta.state} />
@@ -1847,9 +1937,9 @@ export function PanelDelModelo({
                         </span>
                       </div>
                       <Space size="small" wrap>
-                        {tarjeta.own_card && <Tag>Tarjeta propia sin etiqueta</Tag>}
+                        {tarjeta.own_card && <Tag>{t('cards.ownCardTag')}</Tag>}
                         {tarjeta.protected && (
-                          <Tag color="gold">Unidad de podpot · protegida</Tag>
+                          <Tag color="gold">{t('cards.protectedTag')}</Tag>
                         )}
                       </Space>
                       <MarcaPolitica
@@ -1938,10 +2028,12 @@ export function PanelDelModelo({
                       {!tarjeta.own_card && (
                         <Link
                           to={`/crear?camino=servicio&tarjeta=${encodeURIComponent(tarjeta.name)}`}
-                          aria-label={`Crear servicio en la tarjeta ${tarjeta.name}`}
+                          aria-label={t('cards.sheet.createServiceLabel', {
+                            name: tarjeta.name,
+                          })}
                           className="podpot-atajo-creacion"
                         >
-                          Crear servicio en esta tarjeta
+                          {t('cards.sheet.createService')}
                         </Link>
                       )}
                       {/* Solo las de la tarjeta: las de cada servicio van en su ficha de la lista. */}
@@ -1954,21 +2046,25 @@ export function PanelDelModelo({
                       />
                       {tarjeta.resource_ids.length > 0 && (
                         <Space size="small" wrap>
-                          <Typography.Text type="secondary">Recursos:</Typography.Text>
+                          <Typography.Text type="secondary">{t('cards.panel.resourcesPrefix')}</Typography.Text>
                           {tarjeta.resource_ids.map((id) => (
                             <span key={id}>
                               <Button
                                 type="link"
                                 size="small"
-                                aria-label={`Ficha del recurso ${id}`}
+                                aria-label={t('cards.references.resourceSheet', { id })}
                                 onClick={() => setSeleccion({ tipo: 'recurso', id })}
                               >
                                 {id}
                               </Button>
                               {tarjeta.shared_resource_ids.includes(id) && (
                                 <Tag color="blue">
-                                  compartido con{' '}
-                                  {recursosPorId.get(id)?.shared_with.join(', ')}
+                                  {t('cards.sharedWith', {
+                                    cards:
+                                      recursosPorId
+                                        .get(id)
+                                        ?.shared_with.join(', ') ?? '',
+                                  })}
                                 </Tag>
                               )}
                             </span>
@@ -1977,20 +2073,22 @@ export function PanelDelModelo({
                       )}
                       <div
                         role="list"
-                        aria-label={`Servicios de la tarjeta ${tarjeta.name}`}
+                        aria-label={t('cards.panel.servicesOfCardLabel', { name: tarjeta.name })}
                         className="podpot-grupo__tarjetas"
                       >
                         {servicios.map((servicio) => (
                           <article
                             key={servicio.id}
                             role="listitem"
-                            aria-label={`Servicio ${servicio.id}`}
+                            aria-label={t('cards.panel.serviceLabel', { id: servicio.id })}
                             className="podpot-tarjeta"
                           >
                             <button
                               type="button"
                               className="podpot-tarjeta__enlace"
-                              aria-label={`Ficha del servicio ${servicio.id}`}
+                              aria-label={t('cards.sheet.serviceSheet', {
+                                id: servicio.id,
+                              })}
                               onClick={() =>
                                 setSeleccion({ tipo: 'servicio', id: servicio.id })
                               }
@@ -2003,27 +2101,27 @@ export function PanelDelModelo({
                             <div className="podpot-tarjeta__estado">
                               <Estado estado={servicio.state} />
                               {servicio.protected && (
-                                <Tag color="gold">Unidad de podpot · protegida</Tag>
+                                <Tag color="gold">{t('cards.protectedTag')}</Tag>
                               )}
                             </div>
                             <dl className="podpot-tarjeta__datos">
-                              <Dato etiqueta="Imagen" valor={servicio.image} />
+                              <Dato etiqueta={t('cards.data.image')} valor={servicio.image} />
                               <Dato
-                                etiqueta="Contenedor"
+                                etiqueta={t('cards.data.container')}
                                 valor={servicio.podman.name ?? servicio.podman.expected_name}
                               />
                               <Dato
-                                etiqueta="AutoUpdate declarada"
-                                valor={etiquetaDePolitica(
+                                etiqueta={t('cards.data.declaredAutoUpdate')}
+                                valor={etiquetaDePolitica(t,
                                   servicio.auto_update_policy.declared,
                                 )}
                               />
                               <Dato
-                                etiqueta="AutoUpdate efectiva"
+                                etiqueta={t('cards.data.effectiveAutoUpdate')}
                                 valor={
                                   servicio.auto_update_policy.effective === null
-                                    ? 'desconocida'
-                                    : etiquetaDePolitica(
+                                    ? t('cards.data.unknownShort')
+                                    : etiquetaDePolitica(t,
                                         servicio.auto_update_policy.effective,
                                       )
                                 }
@@ -2077,24 +2175,24 @@ export function PanelDelModelo({
                             {onPoliticaTerminada !== undefined && (
                               <Button
                                 size="small"
-                                aria-label={`Política de ${servicio.id}`}
+                                aria-label={t('cards.policyLabel', { id: servicio.id })}
                                 onClick={() =>
                                   setDialogoPolitica({ destino: 'servicio', servicio })
                                 }
                               >
-                                Política
+                                {t('cards.policy')}
                               </Button>
                             )}
                             {!servicio.protected &&
                               onEtiquetaTerminada !== undefined && (
                                 <Button
                                   size="small"
-                                  aria-label={`Mover ${servicio.id} de tarjeta`}
+                                  aria-label={t('cards.moveLabel', { id: servicio.id })}
                                   onClick={() =>
                                     setDialogoEtiqueta({ tipo: 'mover', servicio })
                                   }
                                 >
-                                  Mover de tarjeta
+                                  {t('cards.move')}
                                 </Button>
                               )}
                           </article>
@@ -2108,29 +2206,37 @@ export function PanelDelModelo({
           )}
 
           {filtrado.recursos.length > 0 && (
-            <section aria-label="Recursos" className="podpot-zona">
+            <section aria-label={t('cards.panel.resourcesTitle')} className="podpot-zona">
               <div className="podpot-cabecera-de-pagina">
-                <Typography.Title level={2}>Recursos</Typography.Title>
+                <Typography.Title level={2}>
+                  {t('cards.panel.resourcesTitle')}
+                </Typography.Title>
                 <Link
                   to="/crear?camino=recurso"
-                  aria-label="Crear recurso"
+                  aria-label={t('cards.panel.createResource')}
                   className="podpot-atajo-creacion"
                 >
-                  Crear recurso
+                  {t('cards.panel.createResource')}
                 </Link>
               </div>
-              <div role="list" aria-label="Recursos del modelo" className="podpot-grupo__tarjetas">
+              <div
+                role="list"
+                aria-label={t('cards.panel.resourcesListLabel')}
+                className="podpot-grupo__tarjetas"
+              >
                 {filtrado.recursos.map((recurso) => (
                   <article
                     key={recurso.id}
                     role="listitem"
-                    aria-label={`Recurso ${recurso.id}`}
+                    aria-label={t('cards.panel.resourceLabel', { id: recurso.id })}
                     className="podpot-tarjeta"
                   >
                     <button
                       type="button"
                       className="podpot-tarjeta__enlace"
-                      aria-label={`Ficha del recurso ${recurso.id}`}
+                      aria-label={t('cards.references.resourceSheet', {
+                        id: recurso.id,
+                      })}
                       onClick={() => setSeleccion({ tipo: 'recurso', id: recurso.id })}
                     >
                       <Typography.Text strong>{recurso.id}</Typography.Text>
@@ -2140,19 +2246,23 @@ export function PanelDelModelo({
                     </Typography.Text>
                     <Space size="small" wrap>
                       <Estado estado={recurso.state} />
-                      <Tag>{ETIQUETAS_DE_TIPO[recurso.kind] ?? recurso.kind}</Tag>
+                      <Tag>{etiquetaDeTipo(t, recurso.kind)}</Tag>
                       {recurso.shared && (
                         <Tag color="blue">
-                          Compartido con {recurso.shared_with.join(', ')}
+                          {t('cards.sharedWithCapital', {
+                            cards: recurso.shared_with.join(', '),
+                          })}
                         </Tag>
                       )}
                     </Space>
                     <Typography.Text type="secondary">
                       {recurso.used_by.length === 0
-                        ? 'Sin uso: ningún servicio lo referencia.'
-                        : `Lo usan: ${recurso.used_by
-                            .map((uso) => `${uso.service_id} (${uso.card_name})`)
-                            .join(', ')}`}
+                        ? t('cards.sheet.unused')
+                        : t('cards.panel.usedBy', {
+                            list: recurso.used_by
+                              .map((uso) => `${uso.service_id} (${uso.card_name})`)
+                              .join(', '),
+                          })}
                     </Typography.Text>
                     <Discrepancias discrepancias={recurso.discrepancies} />
                     <MarcaPendiente
@@ -2188,32 +2298,37 @@ export function PanelDelModelo({
           )}
 
           {filtrado.externos.length > 0 && (
-            <section aria-label="Externos" className="podpot-zona">
-              <Typography.Title level={2}>Externos</Typography.Title>
+            <section aria-label={t('cards.panel.externalsTitle')} className="podpot-zona">
+              <Typography.Title level={2}>
+                {t('cards.panel.externalsTitle')}
+              </Typography.Title>
               <Typography.Paragraph type="secondary">
-                Objetos de Podman sin Quadlet, en solo lectura y con su consumo
-                cuando es un contenedor. Su única salida es la{' '}
-                <Link to="/limpieza">limpieza protegida</Link>, con listas
-                exactas y confirmaciones.
+                {t('cards.panel.externalsIntroBefore')}
+                <Link to="/limpieza">{t('cards.panel.externalsCleanupLink')}</Link>
+                {t('cards.panel.externalsIntroAfter')}
               </Typography.Paragraph>
-              <div role="list" aria-label="Externos sin Quadlet" className="podpot-grupo__tarjetas">
+              <div
+                role="list"
+                aria-label={t('cards.panel.externalsListLabel')}
+                className="podpot-grupo__tarjetas"
+              >
                 {filtrado.externos.map((externo) => (
                   <article
                     key={externo.id}
                     role="listitem"
-                    aria-label={`Externo ${externo.name}`}
+                    aria-label={t('cards.panel.externalLabel', { name: externo.name })}
                     className="podpot-tarjeta"
                   >
                     <Typography.Text strong>{externo.name}</Typography.Text>
                     <Space size="small" wrap>
-                      <Tag>Sin Quadlet</Tag>
-                      <Tag>{ETIQUETAS_DE_TIPO[externo.kind] ?? externo.kind}</Tag>
+                      <Tag>{t('cards.panel.noQuadletTag')}</Tag>
+                      <Tag>{etiquetaDeTipo(t, externo.kind)}</Tag>
                       {externo.state !== undefined && <Estado estado={externo.state} />}
                     </Space>
                     <dl className="podpot-tarjeta__datos">
-                      <Dato etiqueta="Imagen" valor={externo.image} />
+                      <Dato etiqueta={t('cards.data.image')} valor={externo.image} />
                       <Dato
-                        etiqueta="Referenciado por"
+                        etiqueta={t('cards.data.referencedBy')}
                         valor={
                           externo.used_by.length > 0 ? externo.used_by.join(', ') : undefined
                         }
@@ -2235,21 +2350,33 @@ export function PanelDelModelo({
           )}
 
           {filtrado.noGobernados.length > 0 && (
-            <section aria-label="No soportados" className="podpot-zona">
-              <Typography.Title level={2}>No soportados</Typography.Title>
-              <div role="list" aria-label="Archivos no gobernados" className="podpot-grupo__tarjetas">
+            <section aria-label={t('cards.panel.unsupportedTitle')} className="podpot-zona">
+              <Typography.Title level={2}>
+                {t('cards.panel.unsupportedTitle')}
+              </Typography.Title>
+              <div
+                role="list"
+                aria-label={t('cards.panel.unsupportedListLabel')}
+                className="podpot-grupo__tarjetas"
+              >
                 {filtrado.noGobernados.map((archivo) => (
                   <article
                     key={archivo.file_name}
                     role="listitem"
-                    aria-label={`Archivo no gobernado ${archivo.file_name}`}
+                    aria-label={t('cards.panel.unsupportedFileLabel', { file: archivo.file_name })}
                     className="podpot-tarjeta"
                   >
                     <Typography.Text strong>{archivo.file_name}</Typography.Text>
-                    <Tag>{archivo.reason === 'excluded' ? 'Excluido' : 'No soportado'}</Tag>
+                    <Tag>
+                      {t(
+                        archivo.reason === 'excluded'
+                          ? 'cards.panel.excludedTag'
+                          : 'cards.panel.unsupportedTag',
+                      )}
+                    </Tag>
                     <Typography.Text type="secondary">{archivo.message}</Typography.Text>
                     <Typography.Text type="secondary">
-                      No se puede editar desde el panel.
+                      {t('cards.panel.notEditable')}
                     </Typography.Text>
                   </article>
                 ))}

@@ -1,9 +1,10 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App as AppDeAntd } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { EventSourceFalso } from '../../tests/eventSourceFalso'
+import { ConIdioma } from '../../tests/idioma'
 import {
   activarTemporizador,
   cambiarHora,
@@ -172,7 +173,7 @@ function comprobacion(): VistaComprobacion {
   }
 }
 
-function montar() {
+function montar(idioma: 'es' | 'en' = 'es') {
   const cliente = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0, staleTime: 0 },
@@ -180,15 +181,17 @@ function montar() {
     },
   })
   return render(
-    <QueryClientProvider client={cliente}>
-      <AppDeAntd>
-        <MemoryRouter initialEntries={['/actualizaciones']}>
-          <Routes>
-            <Route path="/actualizaciones" element={<Actualizaciones />} />
-          </Routes>
-        </MemoryRouter>
-      </AppDeAntd>
-    </QueryClientProvider>,
+    <ConIdioma idioma={idioma}>
+      <QueryClientProvider client={cliente}>
+        <AppDeAntd>
+          <MemoryRouter initialEntries={['/actualizaciones']}>
+            <Routes>
+              <Route path="/actualizaciones" element={<Actualizaciones />} />
+            </Routes>
+          </MemoryRouter>
+        </AppDeAntd>
+      </QueryClientProvider>
+    </ConIdioma>,
   )
 }
 
@@ -507,7 +510,9 @@ describe('página de actualizaciones', () => {
     expect(planUpdateGlobal).toHaveBeenCalledWith('selected', ['web.container'])
     const dialogo = await screen.findByRole('dialog')
     expect(
-      within(dialogo).getByText(/Plan exacto: 1 servicios y 1 fuentes/),
+      within(dialogo).getByText(
+        'Plan exacto: 1 servicio y 1 fuente; antes de descargar se anota la imagen anterior de cada servicio y queda protegida en limpieza.',
+      ),
     ).toBeInTheDocument()
     expect(
       within(dialogo).getByText(/compartida por web, otra/),
@@ -552,5 +557,112 @@ describe('página de actualizaciones', () => {
     expect(
       within(seccion).queryByRole('button', { name: /Actualizar podpot/ }),
     ).not.toBeInTheDocument()
+  })
+
+  it('en inglés enseña temporizador, comprobación, plan y versión', async () => {
+    const usuario = userEvent.setup()
+    montar('en')
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Updates' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Back to Quadlets' }),
+    ).toBeInTheDocument()
+    const estado = await screen.findByRole('region', { name: 'Timer state' })
+    expect(
+      within(estado).getByText(
+        'podman-auto-update.timer: inactive, disabled (dead).',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(estado).getByRole('heading', { name: 'Native timer' }),
+    ).toBeInTheDocument()
+    await usuario.click(
+      within(estado).getByRole('button', { name: 'Enable the timer' }),
+    )
+    const dialogoActivar = await screen.findByRole('dialog')
+    expect(
+      within(dialogoActivar).getByText('Enable the timer'),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogoActivar).getByText(
+        'podman-auto-update.timer will be enabled and started with its calendar (*-*-* 00:00:00). Podman will update only the containers with an active policy and restart those whose image changes.',
+      ),
+    ).toBeInTheDocument()
+    await usuario.click(
+      within(dialogoActivar).getByRole('button', { name: 'Confirm' }),
+    )
+    expect(activarTemporizador).toHaveBeenCalledTimes(1)
+
+    const zona = screen.getByRole('region', { name: 'Check' })
+    expect(
+      await within(zona).findByRole('heading', {
+        name: 'Update available (1)',
+      }),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getByRole('heading', { name: 'Up to date (1)' }),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getByRole('heading', { name: 'Not checkable (1)' }),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getByText(
+        /Last manual check on .*: 1 available, 1 up to date, 1 not checkable, 1 skipped because of the native timer\./,
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(zona).getByText(
+        /Periodic check: daily at 04:00 \(Europe\/Madrid\); next /,
+      ),
+    ).toBeInTheDocument()
+    await usuario.click(
+      await within(zona).findByLabelText('Select web.container'),
+    )
+    await usuario.click(
+      within(zona).getByRole('button', { name: 'Update selected' }),
+    )
+    // El diálogo de activar puede seguir en el DOM cerrándose:
+    // el del plan es el que lleva el texto del plan exacto.
+    const dialogoPlan = await waitFor(() => {
+      const encontrado = screen
+        .getAllByRole('dialog')
+        .find((dialogo) =>
+          within(dialogo).queryByText(/Exact plan: 1 service and 1 source/),
+        )
+      expect(encontrado).toBeDefined()
+      return encontrado as HTMLElement
+    })
+    expect(within(dialogoPlan).getByText('Update selected')).toBeInTheDocument()
+    expect(
+      within(dialogoPlan).getByText(
+        'Exact plan: 1 service and 1 source; before downloading, the previous image of each service is recorded and stays protected from cleanup.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(dialogoPlan).getByText(/shared by web, otra/),
+    ).toBeInTheDocument()
+    await usuario.click(
+      within(dialogoPlan).getByRole('button', { name: 'Confirm update' }),
+    )
+    expect(ejecutarUpdateGlobal).toHaveBeenCalled()
+
+    const version = screen.getByRole('region', { name: 'Podpot version' })
+    await usuario.click(
+      within(version).getByRole('button', { name: 'Check podpot version' }),
+    )
+    expect(
+      await within(version).findByText('New podpot version: 0.4.0'),
+    ).toBeInTheDocument()
+    expect(
+      within(version).getByText(
+        'Current version: 0.3.1 · declared image: ghcr.io/atareao/podpot:0.3.1',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      within(version).getByRole('link', {
+        name: 'Update and rollback procedure',
+      }),
+    ).toBeInTheDocument()
   })
 })

@@ -3,7 +3,7 @@ import { Alert, Button, Modal, Radio, Space, Typography } from 'antd'
 import { ejecutarPolitica, planPolitica } from '../../api/politica'
 import type { DestinoDePolitica } from '../../api/politica'
 import { esErrorDeReautenticacion } from '../../api/envelope'
-import { mensajeDeError } from '../../api/errores'
+import { useIdioma } from '../../i18n/Idioma'
 import { etiquetaDePolitica } from '../../lib/politica'
 import type { PoliticaDestino } from '../../lib/politica'
 import type { PlanDePolitica, ResultadoDePolitica } from '../../types/modelo'
@@ -55,6 +55,7 @@ export function DialogoPolitica({
   alTerminar,
   alReautenticar,
 }: DialogoPoliticaProps) {
+  const { t, mensajeError } = useIdioma()
   const [politica, setPolitica] = useState<PoliticaDestino>(() =>
     destinoValido(politicaActual),
   )
@@ -98,7 +99,7 @@ export function DialogoPolitica({
           alReautenticar()
           return
         }
-        setEstadoPlan({ clave: clavePedida, plan: null, error: mensajeDeError(fallo) })
+        setEstadoPlan({ clave: clavePedida, plan: null, error: mensajeError(fallo) })
       })
     return () => {
       vigente = false
@@ -130,7 +131,7 @@ export function DialogoPolitica({
       // El plan ya no vale tras un bloqueo: se descarta y se
       // vuelve a pedir cambiando el selector o reabriendo.
       setEstadoPlan({ clave, plan: null, error: null })
-      setErrorEjecucion({ clave, mensaje: mensajeDeError(fallo) })
+      setErrorEjecucion({ clave, mensaje: mensajeError(fallo) })
     } finally {
       setEjecutando(false)
     }
@@ -138,10 +139,10 @@ export function DialogoPolitica({
 
   const titulo =
     destino === 'defecto'
-      ? 'Aplicar la política por defecto a los existentes'
+      ? t('dialogs.policyApplyDefaultTitle')
       : destino === 'tarjeta'
-        ? `Política de la tarjeta ${nombre}`
-        : `Política de ${nombre}`
+        ? t('dialogs.policyCardTitle', { name: nombre })
+        : t('dialogs.policyTitle', { name: nombre })
 
   return (
     <Modal
@@ -150,7 +151,9 @@ export function DialogoPolitica({
       onCancel={alCerrar}
       footer={
         <Space>
-          <Button onClick={alCerrar}>{resultado !== null ? 'Cerrar' : 'Cancelar'}</Button>
+          <Button onClick={alCerrar}>
+            {resultado !== null ? t('dialogs.close') : t('dialogs.cancel')}
+          </Button>
           {resultado === null && (
             <Button
               type="primary"
@@ -158,7 +161,7 @@ export function DialogoPolitica({
               disabled={!puedeEjecutar}
               loading={ejecutando}
             >
-              Sí, aplicar la política
+              {t('dialogs.policyConfirm')}
             </Button>
           )}
         </Space>
@@ -167,44 +170,42 @@ export function DialogoPolitica({
       <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
         {destino !== 'defecto' && (
           <div>
-            <Typography.Text strong>Política de autoactualización:</Typography.Text>
+            <Typography.Text strong>{t('dialogs.policyHeading')}</Typography.Text>
             <Radio.Group
-              aria-label="Política de autoactualización"
+              aria-label={t('dialogs.policyLabel')}
               value={politica}
               onChange={(evento) => setPolitica(evento.target.value as PoliticaDestino)}
               style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}
             >
-              <Radio value="none">Sin autoactualización</Radio>
+              <Radio value="none">{t('dialogs.policyNone')}</Radio>
               <Radio value="registry" disabled={protegida}>
-                Registro (AutoUpdate=registry)
+                {t('dialogs.policyRegistry')}
               </Radio>
               <Radio value="local" disabled={protegida}>
-                Local (AutoUpdate=local)
+                {t('dialogs.policyLocal')}
               </Radio>
             </Radio.Group>
             {protegida && (
               <Typography.Text type="secondary">
-                podpot no se activa la autoactualización a sí mismo desde el panel:
-                solo se puede quitar la declarada a mano, con reautenticación
-                reciente.
+                {t('dialogs.policyProtectedNote')}
               </Typography.Text>
             )}
             {politicaActual === 'unsupported' && (
               <Typography.Text type="secondary" style={{ display: 'block' }}>
-                La política declarada hoy no es soportada: elige una de las tres para
-                arreglarla.
+                {t('dialogs.policyUnsupportedNote')}
               </Typography.Text>
             )}
             {politicaActual === 'mixed' && (
               <Typography.Text type="secondary" style={{ display: 'block' }}>
-                La tarjeta mezcla políticas por servicio: aplicar una la deja igual
-                en todos.
+                {t('dialogs.policyMixedNote')}
               </Typography.Text>
             )}
           </div>
         )}
 
-        {cargando && <Typography.Text>Pidiendo el plan exacto…</Typography.Text>}
+        {cargando && (
+          <Typography.Text>{t('dialogs.requestingExactPlan')}</Typography.Text>
+        )}
         {error !== null && <Alert type="error" showIcon message={error} />}
 
         {plan !== null && (
@@ -222,7 +223,7 @@ export function DialogoPolitica({
                 key={`${exclusion.code}-${exclusion.file_name ?? ''}`}
                 type="warning"
                 showIcon
-                message={`Excluido: ${exclusion.message}`}
+                message={t('dialogs.policyExcluded', { message: exclusion.message })}
               />
             ))}
             {plan.warnings.map((aviso) => (
@@ -232,24 +233,29 @@ export function DialogoPolitica({
               <Alert
                 type="warning"
                 showIcon
-                message="Esta operación pide reautenticación reciente."
+                message={t('dialogs.policyRequiresReauth')}
               />
             )}
             {plan.unchanged ? (
               <Typography.Text>
-                Nada cambiaría: ya está en la política{' '}
-                {etiquetaDePolitica(plan.policy)}.
+                {t('dialogs.policyUnchanged', {
+                  policy: etiquetaDePolitica(t, plan.policy),
+                })}
               </Typography.Text>
             ) : (
               <div>
-                <Typography.Text strong>Archivos que se tocarían:</Typography.Text>
-                <ul aria-label="Archivos del plan de política">
+                <Typography.Text strong>{t('dialogs.policyFilesHeading')}</Typography.Text>
+                <ul aria-label={t('dialogs.policyFilesLabel')}>
                   {plan.files.map((archivo) => (
                     <li key={archivo.file_name}>
-                      {archivo.file_name} — de{' '}
-                      {etiquetaDePolitica(archivo.current_policy)} a{' '}
-                      {etiquetaDePolitica(plan.policy)}
-                      {archivo.changes ? '' : ' (sin cambio)'}
+                      {t('dialogs.policyFileChange', {
+                        file: archivo.file_name,
+                        from: etiquetaDePolitica(t, archivo.current_policy),
+                        to: etiquetaDePolitica(t, plan.policy),
+                        unchanged: archivo.changes
+                          ? ''
+                          : t('dialogs.policyFileUnchanged'),
+                      })}
                     </li>
                   ))}
                 </ul>
@@ -257,15 +263,13 @@ export function DialogoPolitica({
             )}
             {plan.unchanged_services.length > 0 && (
               <Typography.Text type="secondary">
-                Ya están en la política por defecto y no se tocan:{' '}
-                {plan.unchanged_services.join(', ')}.
+                {t('dialogs.policyAlreadyDefault', {
+                  services: plan.unchanged_services.join(', '),
+                })}
               </Typography.Text>
             )}
             <Typography.Text type="secondary">
-              Se reescribe solo la línea AutoUpdate= validando con el generador,
-              con copia previa de cada archivo y una recarga de systemd. Nada se
-              reinicia ni se descarga: la política queda pendiente de aplicar
-              hasta recrear cada contenedor.
+              {t('dialogs.policyNote')}
             </Typography.Text>
           </>
         )}
@@ -275,18 +279,25 @@ export function DialogoPolitica({
             <Alert
               type="warning"
               showIcon
-              message="Aplicado con parcial: algún elemento falló y el resto se aplicó."
+              message={t('dialogs.policyPartial')}
               style={{ marginBottom: 8 }}
             />
-            <ul aria-label="Resultado por archivo">
+            <ul aria-label={t('dialogs.policyResultLabel')}>
               {resultado.files.map((archivo) => (
                 <li key={archivo.file_name}>
-                  {archivo.file_name} —{' '}
-                  {archivo.status === 'changed'
-                    ? 'cambiado'
-                    : archivo.status === 'unchanged'
-                      ? 'sin cambio'
-                      : `falló: ${archivo.message ?? 'sin motivo'}`}
+                  {t('dialogs.policyResultLine', {
+                    file: archivo.file_name,
+                    status:
+                      archivo.status === 'changed'
+                        ? t('dialogs.policyResultChanged')
+                        : archivo.status === 'unchanged'
+                          ? t('dialogs.policyResultUnchanged')
+                          : t('dialogs.policyResultFailed', {
+                              message:
+                                archivo.message ??
+                                t('dialogs.policyResultNoReason'),
+                            }),
+                  })}
                 </li>
               ))}
             </ul>

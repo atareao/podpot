@@ -13,7 +13,8 @@ import {
   restaurarCopia,
 } from '../api/editor'
 import { ErrorDeApi, esErrorDeReautenticacion } from '../api/envelope'
-import { mensajeDeError } from '../api/errores'
+import { useIdioma } from '../i18n/Idioma'
+import { localeDe } from '../i18n/traduccion'
 import { irAReautenticar } from '../api/sesion'
 import { CopiasPrevias } from '../components/CopiasPrevias/CopiasPrevias'
 import { EditorDeTexto } from '../components/EditorDeTexto/EditorDeTexto'
@@ -47,6 +48,11 @@ type Desenlace =
   | { tipo: 'recarga-fallida'; detalle: DetalleRecargaFallida }
   | { tipo: 'error'; mensaje: string }
 
+type AvisoPolitica =
+  | { tipo: 'sin' }
+  | { tipo: 'con'; politica: string; etiqueta: string }
+  | { tipo: 'sinRespuesta' }
+
 interface Props {
   modo: 'editar' | 'crear' | 'referenciado'
 }
@@ -58,10 +64,20 @@ function detalleDe<T>(error: unknown): T | null {
   return null
 }
 
-function tamanoLegible(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`
+function tamanoLegible(bytes: number, locale: string): string {
+  if (bytes < 1024) return `${bytes.toLocaleString(locale)} B`
+  if (bytes < 1024 * 1024) {
+    const kib = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    })
+    return `${kib.format(bytes / 1024)} KiB`
+  }
+  const mib = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+  return `${mib.format(bytes / (1024 * 1024))} MiB`
 }
 
 /**
@@ -82,6 +98,7 @@ export default function Editor({ modo }: Props) {
   // `Modal` crea su raíz con la API antigua de ReactDOM, retirada en
   // React 19, y el diálogo no llega a pintarse.
   const { modal } = App.useApp()
+  const { t, mensajeError, idioma } = useIdioma()
   const { archivo: archivoDeRuta, entidad: entidadDeRuta } = useParams()
   const [parametros] = useSearchParams()
   const navegar = useNavigate()
@@ -132,7 +149,7 @@ export default function Editor({ modo }: Props) {
   const [desenlace, setDesenlace] = useState<Desenlace | null>(null)
   const [pendienteReauth, setPendienteReauth] = useState(false)
   const [borradorNoCabe, setBorradorNoCabe] = useState(false)
-  const [avisoPolitica, setAvisoPolitica] = useState<string | null>(null)
+  const [avisoPolitica, setAvisoPolitica] = useState<AvisoPolitica | null>(null)
   const abiertoPara = useRef<string | null>(null)
 
   const retorno = useMemo(() => {
@@ -167,7 +184,7 @@ export default function Editor({ modo }: Props) {
         }
       } else if (modo === 'referenciado') {
         if (identidad === null) {
-          setErrorDeApertura('Falta la identidad del archivo referenciado en la ruta.')
+          setErrorDeApertura(t('editor.missingIdentity'))
           return
         }
         const abierto = await abrirReferenciado(identidad)
@@ -206,13 +223,15 @@ export default function Editor({ modo }: Props) {
             )
             setAvisoPolitica(
               ajustes.default_auto_update === 'none'
-                ? 'La política por defecto de Ajustes es sin autoactualización: la plantilla no escribe AutoUpdate=.'
-                : `La plantilla lleva AutoUpdate=${ajustes.default_auto_update}, la política por defecto de Ajustes (${etiquetaDePolitica(ajustes.default_auto_update)}). Edítala o quítala antes de guardar si no la quieres.`,
+                ? { tipo: 'sin' }
+                : {
+                    tipo: 'con',
+                    politica: ajustes.default_auto_update,
+                    etiqueta: etiquetaDePolitica(t, ajustes.default_auto_update),
+                  },
             )
           } catch {
-            setAvisoPolitica(
-              'Ajustes no respondió: la plantilla nace sin política de autoactualización, sin fingir el defecto.',
-            )
+            setAvisoPolitica({ tipo: 'sinRespuesta' })
           }
         }
         setTexto(borrador ? borrador.texto : plantillaFinal)
@@ -228,14 +247,14 @@ export default function Editor({ modo }: Props) {
       } else if (error instanceof ErrorDeApi && error.code === 'reference_not_editable') {
         const detalleNoEditable = detalleDe<DetalleNoEditable>(error)
         if (detalleNoEditable) setNoEditable(detalleNoEditable)
-        else setErrorDeApertura(mensajeDeError(error))
+        else setErrorDeApertura(mensajeError(error))
       } else {
-        setErrorDeApertura(mensajeDeError(error))
+        setErrorDeApertura(mensajeError(error))
       }
     } finally {
       setCargando(false)
     }
-  }, [archivo, modo, plantilla, identidad, parametros])
+  }, [archivo, modo, plantilla, identidad, parametros, t])
 
   useEffect(() => {
     const clave = `${modo}:${archivo}`
@@ -303,14 +322,18 @@ export default function Editor({ modo }: Props) {
         setDesenlace({
           tipo: 'error',
           mensaje: detalle
-            ? `${detalle.reason}${detalle.missing_mount ? ` Montaje que falta: ${detalle.missing_mount}` : ''}`
+            ? `${detalle.reason}${
+                detalle.missing_mount
+                  ? t('editor.missingMountSuffix', { mount: detalle.missing_mount })
+                  : ''
+              }`
             : error.message,
         })
       } else if (error instanceof ErrorDeApi && error.code === 'backup_unavailable') {
         const detalle = detalleDe<DetalleSinCopia>(error)
         setDesenlace({ tipo: 'error', mensaje: detalle?.message ?? error.message })
       } else {
-        setDesenlace({ tipo: 'error', mensaje: mensajeDeError(error) })
+        setDesenlace({ tipo: 'error', mensaje: mensajeError(error) })
       }
     } finally {
       setGuardando(false)
@@ -346,13 +369,10 @@ export default function Editor({ modo }: Props) {
       return
     }
     modal.confirm({
-      title: 'Descartar los cambios sin guardar',
-      content:
-        modo === 'crear'
-          ? 'El archivo todavía no existe: abandonar no deja nada escrito.'
-          : 'El archivo en disco no se ha tocado.',
-      okText: 'Descartar',
-      cancelText: 'Seguir editando',
+      title: t('editor.discardTitle'),
+      content: t(modo === 'crear' ? 'editor.discardCreateBody' : 'editor.discardEditBody'),
+      okText: t('editor.discard'),
+      cancelText: t('editor.keepEditing'),
       onOk: () => {
         borrarBorrador()
         navegar(modo === 'crear' ? '/crear' : '/')
@@ -369,11 +389,10 @@ export default function Editor({ modo }: Props) {
 
   function seguirSobreHuellaNueva(detalle: DetalleConflicto) {
     modal.confirm({
-      title: 'Seguir editando sobre la versión de disco',
-      content:
-        'Tu texto se conserva y la huella base pasa a ser la de disco: el siguiente guardado pisará el cambio que hay ahora en el archivo. La versión pisada quedará en copias previas.',
-      okText: 'Seguir sobre la huella nueva',
-      cancelText: 'Cancelar',
+      title: t('editor.keepOnDiskTitle'),
+      content: t('editor.keepOnDiskBody'),
+      okText: t('editor.keepOnDisk'),
+      cancelText: t('editor.cancel'),
       onOk: () => {
         setHuellaBase(detalle.current_fingerprint)
         setTextoBase(detalle.current_content)
@@ -401,7 +420,7 @@ export default function Editor({ modo }: Props) {
       void abrir()
     } catch (error) {
       if (esErrorDeReautenticacion(error)) setPendienteReauth(true)
-      else setDesenlace({ tipo: 'error', mensaje: mensajeDeError(error) })
+      else setDesenlace({ tipo: 'error', mensaje: mensajeError(error) })
     } finally {
       setGuardando(false)
     }
@@ -418,19 +437,33 @@ export default function Editor({ modo }: Props) {
         <div className="podpot-cabecera-de-pagina">
           <Title level={3} style={{ margin: 0 }}>
             {modo === 'crear'
-              ? `Crear ${archivo}`
-              : modo === 'referenciado'
-                ? `Editar ${referenciado?.path ?? 'archivo referenciado'}`
-                : `Editar ${archivo}`}
+              ? t('editor.createTitle', { file: archivo })
+              : t('editor.editTitle', {
+                  file:
+                    modo === 'referenciado'
+                      ? (referenciado?.path ?? t('editor.referencedFile'))
+                      : archivo,
+                })}
           </Title>
-          <Link to={modo === 'crear' ? '/crear' : '/'}>Volver</Link>
+          <Link to={modo === 'crear' ? '/crear' : '/'}>{t('editor.back')}</Link>
         </div>
 
         {modo === 'crear' && (
           <Paragraph type="secondary" style={{ margin: 0 }}>
-            Plantilla mínima precargada: edítala y guarda para crear el archivo. Nada se
-            arranca al crear y abandonar sin guardar no deja nada escrito.
-            {avisoPolitica !== null && <> {avisoPolitica}</>}
+            {t('editor.createIntro')}
+            {avisoPolitica !== null && (
+              <>
+                {' '}
+                {avisoPolitica.tipo === 'sin'
+                  ? t('editor.policyNone')
+                  : avisoPolitica.tipo === 'con'
+                    ? t('editor.policyTemplate', {
+                        policy: avisoPolitica.politica,
+                        label: avisoPolitica.etiqueta,
+                      })
+                    : t('editor.policySettingsDown')}
+              </>
+            )}
           </Paragraph>
         )}
 
@@ -438,22 +471,25 @@ export default function Editor({ modo }: Props) {
           <Alert
             type="info"
             showIcon
-            message="Archivo referenciado"
+            message={t('editor.referencedTitle')}
             description={
               <>
                 <div>
-                  Lo declara {referenciado.entity_id} con {referenciado.key}=
-                  {referenciado.value}. Guardar no valida con el generador, no recarga
-                  systemd y no reinicia nada: quedará pendiente de aplicar
-                  {referenciado.affected_cards.length > 0
-                    ? ` en ${referenciado.affected_cards.join(', ')}`
-                    : ''}
-                  .
+                  {t('editor.referencedBody', {
+                    entity: referenciado.entity_id,
+                    key: referenciado.key,
+                    value: referenciado.value,
+                    cards:
+                      referenciado.affected_cards.length > 0
+                        ? t('editor.referencedCards', {
+                            cards: referenciado.affected_cards.join(', '),
+                          })
+                        : '',
+                  })}
                 </div>
                 {referenciado.symlink && (
                   <div>
-                    Es un enlace simbólico: se edita su destino, {referenciado.real_path},
-                    y el enlace queda como está.
+                    {t('editor.referencedSymlink', { path: referenciado.real_path })}
                   </div>
                 )}
               </>
@@ -465,24 +501,29 @@ export default function Editor({ modo }: Props) {
           <Alert
             type="info"
             showIcon
-            message="Esta es la Quadlet de podpot"
-            description="Se edita validada como las demás, pero no se aplica hasta el siguiente reinicio: guardar no corta el panel."
+            message={t('editor.ownTitle')}
+            description={t('editor.ownBody')}
           />
         )}
 
         {modo !== 'referenciado' && generador?.available && (
           <Paragraph type="secondary" style={{ margin: 0 }}>
-            Valida el generador del anfitrión{' '}
-            {generador.source === 'declared'
-              ? 'declarado en el despliegue'
-              : 'detectado en una ruta conocida'}
+            {t('editor.generatorValidates', {
+              source: t(
+                generador.source === 'declared'
+                  ? 'editor.generatorDeclared'
+                  : 'editor.generatorDetected',
+              ),
+            })}
             {generador.path !== undefined && (
               <>
                 {' '}
-                en <Text code>{generador.path}</Text>
+                {t('editor.generatorAt')} <Text code>{generador.path}</Text>
               </>
             )}
-            , versión {generador.version ?? 'desconocida'}.
+            {t('editor.generatorVersion', {
+              version: generador.version ?? t('editor.generatorUnknownVersion'),
+            })}
           </Paragraph>
         )}
 
@@ -490,41 +531,49 @@ export default function Editor({ modo }: Props) {
           <Alert
             type="warning"
             showIcon
-            message="Sin generador alcanzable: solo lectura"
+            message={t('editor.noGeneratorTitle')}
             description={
               <>
                 <div>
-                  {generador.message ??
-                    'No se encuentra el generador Quadlet: abrir sí, guardar no.'}
+                  {generador.message ?? t('editor.noGeneratorFallback')}
                 </div>
                 {generador.searched_paths.length > 0 && (
-                  <div>Buscado en: {generador.searched_paths.join(', ')}</div>
+                  <div>
+                    {t('editor.searchedIn', {
+                      paths: generador.searched_paths.join(', '),
+                    })}
+                  </div>
                 )}
                 <div>
-                  Monta el generador del anfitrión en el contenedor de podpot y declara su
-                  ruta con <Text code>PODPOT_QUADLET_GENERATOR</Text>, como en el Quadlet de
-                  ejemplo.
+                  {t('editor.mountGeneratorBefore')}{' '}
+                  <Text code>PODPOT_QUADLET_GENERATOR</Text>
+                  {t('editor.mountGeneratorAfter')}
                 </div>
               </>
             }
           />
         )}
 
-        {cargando && <Spin tip="Abriendo el archivo…" />}
+        {cargando && <Spin tip={t('editor.opening')} />}
 
         {errorDeApertura && (
-          <Alert type="error" showIcon message="No se pudo abrir" description={errorDeApertura} />
+          <Alert
+            type="error"
+            showIcon
+            message={t('editor.openFailed')}
+            description={errorDeApertura}
+          />
         )}
 
         {aperturaPideReauth && (
           <Alert
             type="warning"
             showIcon
-            message="Abrir este archivo pide reautenticación reciente"
-            description="Puede contener secretos: sin autenticación reciente no se enseña su contenido."
+            message={t('editor.openReauthTitle')}
+            description={t('editor.openReauthBody')}
             action={
               <Button size="small" onClick={() => saltarAReautenticar(false)}>
-                Reautenticarse
+                {t('editor.reauthenticate')}
               </Button>
             }
           />
@@ -534,14 +583,17 @@ export default function Editor({ modo }: Props) {
           <Alert
             type="warning"
             showIcon
-            message="Este archivo referenciado no se puede editar desde el panel"
+            message={t('editor.notEditableTitle')}
             description={
               <>
                 <div>{noEditable.reason}</div>
-                {noEditable.path && <div>Ruta resuelta: {noEditable.path}</div>}
+                {noEditable.path && (
+                  <div>{t('editor.resolvedPath', { path: noEditable.path })}</div>
+                )}
                 {noEditable.missing_mount && (
                   <div>
-                    Montaje que falta: <Text code>{noEditable.missing_mount}</Text>
+                    {t('editor.missingMountLabel')}{' '}
+                    <Text code>{noEditable.missing_mount}</Text>
                   </div>
                 )}
               </>
@@ -553,8 +605,11 @@ export default function Editor({ modo }: Props) {
           <Alert
             type="warning"
             showIcon
-            message="Archivo demasiado grande para editar en el panel"
-            description={`Pesa ${tamanoLegible(demasiadoGrande.size)} y el límite de edición es ${tamanoLegible(demasiadoGrande.limit)}. Edítalo fuera del panel.`}
+            message={t('editor.tooLargeTitle')}
+            description={t('editor.tooLargeBody', {
+              size: tamanoLegible(demasiadoGrande.size, localeDe(idioma)),
+              limit: tamanoLegible(demasiadoGrande.limit, localeDe(idioma)),
+            })}
           />
         )}
 
@@ -564,18 +619,23 @@ export default function Editor({ modo }: Props) {
               valor={texto}
               alCambiar={setTexto}
               soloLectura={sinGenerador}
-              etiqueta={`Contenido de ${modo === 'referenciado' ? (referenciado?.path ?? 'archivo referenciado') : archivo}`}
+              etiqueta={t('editor.contentLabel', {
+                file:
+                  modo === 'referenciado'
+                    ? (referenciado?.path ?? t('editor.referencedFile'))
+                    : archivo,
+              })}
             />
 
             {pendienteReauth && (
               <Alert
                 type="warning"
                 showIcon
-                message="Guardar pide reautenticación reciente"
-                description="Tu texto se conserva en esta pestaña y se restaura al volver. No se guardará solo: tendrás que pulsar Guardar otra vez."
+                message={t('editor.saveReauthTitle')}
+                description={t('editor.saveReauthBody')}
                 action={
                   <Button size="small" onClick={() => saltarAReautenticar(false)}>
-                    Reautenticarse
+                    {t('editor.reauthenticate')}
                   </Button>
                 }
               />
@@ -585,11 +645,11 @@ export default function Editor({ modo }: Props) {
               <Alert
                 type="error"
                 showIcon
-                message="El borrador no cabe en el almacenamiento de la pestaña"
-                description="Si saltas a reautenticarte perderás el texto editado. Cópialo antes o salta asumiendo la pérdida."
+                message={t('editor.draftTooBigTitle')}
+                description={t('editor.draftTooBigBody')}
                 action={
                   <Button size="small" danger onClick={() => saltarAReautenticar(true)}>
-                    Saltar perdiendo el texto
+                    {t('editor.jumpLosingText')}
                   </Button>
                 }
               />
@@ -599,19 +659,24 @@ export default function Editor({ modo }: Props) {
               <Alert
                 type="success"
                 showIcon
-                message={
-                  desenlace.sinCambios
-                    ? 'Sin cambios: el contenido ya era el que había'
-                    : 'Guardado y pendiente de aplicar'
-                }
+                message={t(
+                  desenlace.sinCambios ? 'editor.savedNoChanges' : 'editor.savedPending',
+                )}
                 description={
                   desenlace.sinCambios
-                    ? 'No se copió ni se recargó nada.'
+                    ? t('editor.savedNoChangesBody')
                     : modo === 'referenciado'
-                      ? `Sin validación ni recarga: nada se ha reiniciado. Queda pendiente de aplicar${referenciado && referenciado.affected_cards.length > 0 ? ` en ${referenciado.affected_cards.join(', ')}` : ''}.`
+                      ? t('editor.savedReferencedBody', {
+                          cards:
+                            referenciado && referenciado.affected_cards.length > 0
+                              ? t('editor.referencedCards', {
+                                  cards: referenciado.affected_cards.join(', '),
+                                })
+                              : '',
+                        })
                       : esPropia
-                        ? 'No se aplicará hasta el siguiente reinicio de podpot.'
-                        : 'Nada se ha reiniciado: aplica el cambio desde la tarjeta cuando quieras.'
+                        ? t('editor.savedOwnBody')
+                        : t('editor.savedBody')
                 }
               />
             )}
@@ -620,7 +685,7 @@ export default function Editor({ modo }: Props) {
               <Alert
                 type="error"
                 showIcon
-                message="El generador no valida este contenido: no se ha guardado"
+                message={t('editor.generatorRejectedTitle')}
                 description={
                   <pre className="podpot-salida-generador">{desenlace.salida}</pre>
                 }
@@ -635,20 +700,18 @@ export default function Editor({ modo }: Props) {
               <Alert
                 type="error"
                 showIcon
-                message="Guardado, pero la recarga de systemd falló"
+                message={t('editor.reloadFailedTitle')}
                 description={
                   <Space direction="vertical">
                     <span>{desenlace.detalle.message}</span>
-                    <span>
-                      El archivo quedó escrito y la versión anterior está en copias previas.
-                    </span>
+                    <span>{t('editor.reloadFailedBody')}</span>
                     {desenlace.detalle.backup_id && (
                       <Button
                         size="small"
                         loading={guardando}
                         onClick={() => void restaurarTrasRecargaFallida(desenlace.detalle)}
                       >
-                        Restaurar la versión anterior
+                        {t('editor.restorePrevious')}
                       </Button>
                     )}
                   </Space>
@@ -657,12 +720,14 @@ export default function Editor({ modo }: Props) {
             )}
 
             {desenlace?.tipo === 'conflicto' && diferencia && (
-              <Card title="El archivo cambió en disco desde que lo abriste">
+              <Card title={t('editor.conflictTitle')}>
                 <Space direction="vertical" style={{ width: '100%' }}>
                   <Paragraph style={{ margin: 0 }}>
-                    No se ha guardado nada. Diferencia entre lo que hay en disco y lo que
-                    intentabas guardar
-                    {diferencia.acotada ? ' (acotada por tamaño: el centro va en bloque)' : ''}:
+                    {t(
+                      diferencia.acotada
+                        ? 'editor.conflictBodyTrimmed'
+                        : 'editor.conflictBody',
+                    )}
                   </Paragraph>
                   <pre className="podpot-diferencia">
                     {diferencia.lineas.map((linea, indice) => (
@@ -683,13 +748,13 @@ export default function Editor({ modo }: Props) {
                   </pre>
                   <Space wrap>
                     <Button onClick={() => recargarDesdeDisco(desenlace.detalle)}>
-                      Recargar desde disco
+                      {t('editor.reloadFromDisk')}
                     </Button>
                     <Button onClick={() => seguirSobreHuellaNueva(desenlace.detalle)}>
-                      Seguir editando sobre la huella nueva
+                      {t('editor.keepEditingNewFingerprint')}
                     </Button>
                     <Button onClick={() => void copiarTextoPropio()}>
-                      Copiar mi texto
+                      {t('editor.copyMyText')}
                     </Button>
                   </Space>
                 </Space>
@@ -703,10 +768,12 @@ export default function Editor({ modo }: Props) {
                 disabled={sinGenerador || (modo !== 'crear' && huellaBase === null)}
                 onClick={() => void guardar()}
               >
-                {modo === 'crear' ? 'Crear' : 'Guardar'}
+                {t(modo === 'crear' ? 'editor.create' : 'editor.save')}
               </Button>
-              <Button onClick={cancelar}>Cancelar</Button>
-              {hayCambios && <Text type="secondary">Cambios sin guardar</Text>}
+              <Button onClick={cancelar}>{t('editor.cancel')}</Button>
+              {hayCambios && (
+                <Text type="secondary">{t('editor.unsavedChanges')}</Text>
+              )}
             </Space>
 
             {modo === 'referenciado' && identidad !== null && referenciado && (

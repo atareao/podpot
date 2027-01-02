@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Modal, Space, Typography } from 'antd'
 import { ejecutarBuild, planBuild } from '../../api/modelo'
 import type { DestinoDeBuild } from '../../api/modelo'
-import { mensajeDeError } from '../../api/errores'
+import { useIdioma } from '../../i18n/Idioma'
 import type { PlanDeBuild, TrabajoDeAccion } from '../../types/modelo'
 
 export interface DialogoBuildProps {
@@ -36,6 +36,7 @@ export function DialogoBuild({
   alCerrar,
   alTerminar,
 }: DialogoBuildProps) {
+  const { t, mensajeError } = useIdioma()
   const [plan, setPlan] = useState<PlanDeBuild | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cargando, setCargando] = useState(true)
@@ -48,7 +49,7 @@ export function DialogoBuild({
         if (vigente) setPlan(nuevoPlan)
       })
       .catch((fallo: unknown) => {
-        if (vigente) setError(mensajeDeError(fallo))
+        if (vigente) setError(mensajeError(fallo))
       })
       .finally(() => {
         if (vigente) setCargando(false)
@@ -73,7 +74,7 @@ export function DialogoBuild({
       // El plan ya no vale tras un bloqueo: se cierra y se vuelve a
       // abrir para pedirlo de nuevo contra el modelo de ahora.
       setPlan(null)
-      setError(mensajeDeError(fallo))
+      setError(mensajeError(fallo))
     } finally {
       setEjecutando(false)
     }
@@ -84,26 +85,28 @@ export function DialogoBuild({
       open
       title={
         destino === 'tarjeta'
-          ? `Build de la tarjeta ${nombre}`
-          : `Construir ${nombre}`
+          ? t('dialogs.buildCardTitle', { name: nombre })
+          : t('dialogs.buildTitle', { name: nombre })
       }
       onCancel={alCerrar}
       footer={
         <Space>
-          <Button onClick={alCerrar}>Cancelar</Button>
+          <Button onClick={alCerrar}>{t('dialogs.cancel')}</Button>
           <Button
             type="primary"
             onClick={() => void ejecutar()}
             disabled={!puedeEjecutar}
             loading={ejecutando}
           >
-            Sí, construir
+            {t('dialogs.buildConfirm')}
           </Button>
         </Space>
       }
     >
       <Space direction="vertical" size="middle" style={{ display: 'flex' }}>
-        {cargando && <Typography.Text>Pidiendo el plan…</Typography.Text>}
+        {cargando && (
+          <Typography.Text>{t('dialogs.requestingPlan')}</Typography.Text>
+        )}
         {error !== null && <Alert type="error" showIcon message={error} />}
 
         {plan !== null && (
@@ -122,23 +125,25 @@ export function DialogoBuild({
 
             {plan.builds.length > 0 && (
               <div>
-                <Typography.Text strong>Se construirán:</Typography.Text>
-                <ul aria-label="Builds que se construyen">
+                <Typography.Text strong>{t('dialogs.buildListHeading')}</Typography.Text>
+                <ul aria-label={t('dialogs.buildListLabel')}>
                   {plan.builds.map((build) => (
                     <li key={build.id}>
                       {build.id} ({build.unit})
                       {build.image !== undefined && ` → ${build.image}`}
                       {build.shared &&
-                        ` — compartido con ${build.shared_with.join(', ')}: la imagen nueva afectará a esas tarjetas en su próximo reinicio`}
+                        t('dialogs.buildShared', {
+                          cards: build.shared_with.join(', '),
+                        })}
                       {build.affected_services.length > 0 &&
-                        ` — lo usarán en su próximo reinicio: ${build.affected_services.join(', ')}`}
+                        t('dialogs.buildAffected', {
+                          services: build.affected_services.join(', '),
+                        })}
                     </li>
                   ))}
                 </ul>
                 <Typography.Text type="secondary">
-                  Construir no reinicia ningún contenedor y la salida se
-                  lee en el flujo de logs de la tarjeta. Para aplicar la
-                  imagen nueva, Update o Restart.
+                  {t('dialogs.buildNote')}
                 </Typography.Text>
               </div>
             )}

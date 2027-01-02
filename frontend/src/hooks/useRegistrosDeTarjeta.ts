@@ -153,7 +153,7 @@ export function useRegistrosDeTarjeta(tarjeta: string | null): EstadoDeRegistros
     }
 
     const alFallar = (): void => {
-      setError('No se pudieron leer los registros de la tarjeta.')
+      setError('logs.readError')
     }
 
     const alAbrir = (): void => {
