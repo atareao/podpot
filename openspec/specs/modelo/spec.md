@@ -113,18 +113,19 @@ nombre, con discrepancia por la dependencia systemd que no crea. Una
 referencia que solo coincide con un objeto externo SHALL marcarse
 externa. `Pod=` SHALL enseñarse como referencia no soportada. Una
 referencia a archivo del sistema SHALL resolverse contra el disco
-visible: `%h` y `~` con el HOME del despliegue, `%%` como porcentaje
-literal y relativos contra la raíz de Quadlets; cualquier otro
-especificador SHALL enseñarse no accesible con su motivo. La
-referencia SHALL publicar ruta resuelta, ruta real si existe, si es
-editable, motivo si no lo es, montaje exacto que falta cuando ni el
-directorio padre existe, tamaño y fecha del destino. Lo accesible
-fuera de la raíz SHALL enseñarse accesible; lo que existe y no es
-archivo regular SHALL enseñarse no regular; lo ausente con padre
-existente SHALL enseñarse roto; lo ausente sin padre SHALL enseñarse
-no accesible con el montaje del padre en la misma ruta. Una
-referencia ambigua SHALL marcarse en conflicto sin elegir candidato
-en silencio.
+visible: `%h` y `~` con el HOME del despliegue, `%t` con su
+directorio de ejecución, `%%` como porcentaje literal y relativos
+contra la raíz de Quadlets; cualquier otro especificador, y `%h` o
+`%t` sin el dato del despliegue que los expande, SHALL enseñarse no
+accesible con su motivo, sin inventar el valor. La referencia SHALL
+publicar ruta resuelta, ruta real si existe, si es editable, motivo
+si no lo es, montaje exacto que falta cuando ni el directorio padre
+existe, tamaño y fecha del destino. Lo accesible fuera de la raíz
+SHALL enseñarse accesible; lo que existe y no es archivo regular
+SHALL enseñarse no regular; lo ausente con padre existente SHALL
+enseñarse roto; lo ausente sin padre SHALL enseñarse no accesible
+con el montaje del padre en la misma ruta. Una referencia ambigua
+SHALL marcarse en conflicto sin elegir candidato en silencio.
 
 #### Scenario: Referencia por nombre crudo
 
@@ -155,8 +156,16 @@ en silencio.
 #### Scenario: Especificador no expandible
 
 - **WHEN** la ruta declarada usa un especificador distinto de `%h`
+  y `%t`, o usa `%t` sin directorio de ejecución conocido
 - **THEN** la referencia SHALL enseñarse no accesible con el motivo y
   sin montaje inventado
+
+#### Scenario: Montaje del directorio de ejecución
+
+- **WHEN** el Quadlet propio declara `Volume=%t:%t` y el despliegue
+  conoce su directorio de ejecución
+- **THEN** la referencia SHALL resolverse a ese directorio sin
+  discrepancia de no accesible
 
 ### Requirement: Discrepancias visibles y explicadas
 

@@ -44,7 +44,12 @@ const TOPE_DE_COLA: usize = 16 * 1024 * 1024;
 /// El plazo de leer una cola: es una lectura puntual para el
 /// panel, no un lector en vivo; si el journal no contesta en
 /// esto, se dice degradado y se enseña la ventana en memoria.
-const PLAZO_DE_COLA: std::time::Duration = std::time::Duration::from_secs(5);
+const PLAZO_DE_COLA: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Los únicos campos que el análisis de una entrada lee. Pedir
+/// el JSON completo de journald infla la cola con decenas de
+/// campos por entrada que nadie mira.
+const CAMPOS_DE_COLA: &str = "--output-fields=MESSAGE,__REALTIME_TIMESTAMP,__CURSOR,PRIORITY,_SYSTEMD_USER_UNIT,USER_UNIT,_SYSTEMD_UNIT,UNIT";
 
 /// La fuente real: binario y directorios de la configuración.
 #[derive(Debug, Clone)]
@@ -166,6 +171,7 @@ impl FuenteJournal for Journalctl {
         let mut comando = Command::new(&self.binario);
         comando
             .arg("--output=json")
+            .arg(CAMPOS_DE_COLA)
             .arg(format!("--lines={lineas}"))
             .arg("--no-pager")
             .arg(format!("--user-unit={unidad}"));
@@ -194,17 +200,26 @@ impl FuenteJournal for Journalctl {
         let errores = hijo.stderr.take().expect("stderr entubado");
         // La salida de error se drena acotada como en el lector
         // en vivo: va al registro, nunca al cliente tal cual.
-        let drenaje = tokio::spawn(async move {
-            let mut lector = BufReader::new(errores).take(TOPE_DE_ERROR as u64);
-            let mut texto = String::new();
-            let _ = lector.read_to_string(&mut texto).await;
-            texto
-        });
+        let drenaje = tokio::spawn(async move { drenar_error(errores).await });
 
+        // Drenaje completo conservando solo hasta el tope:
+        // dejar de leer al llegar a él bloquearía a journalctl
+        // en el tubo mientras se espera su salida, y el plazo
+        // vencería aunque el journal respondiera.
         let lectura = async {
-            let mut lector = BufReader::new(salida).take(TOPE_DE_COLA as u64);
+            let mut lector = BufReader::new(salida);
             let mut crudo = Vec::new();
-            lector.read_to_end(&mut crudo).await?;
+            let mut trozo = [0_u8; 8192];
+            loop {
+                let leidos = lector.read(&mut trozo).await?;
+                if leidos == 0 {
+                    break;
+                }
+                if crudo.len() < TOPE_DE_COLA {
+                    let cabe = (TOPE_DE_COLA - crudo.len()).min(leidos);
+                    crudo.extend_from_slice(&trozo[..cabe]);
+                }
+            }
             let estado = hijo.wait().await?;
             Ok::<_, std::io::Error>((crudo, estado))
         };
@@ -246,6 +261,27 @@ impl FuenteJournal for Journalctl {
     }
 }
 
+/// Drena la salida de error entera conservando solo el
+/// principio acotado para el registro: dejar de leer
+/// bloquearía al proceso en el tubo.
+async fn drenar_error(errores: tokio::process::ChildStderr) -> String {
+    let mut lector = BufReader::new(errores);
+    let mut guardado = Vec::new();
+    let mut trozo = [0_u8; 4096];
+    loop {
+        match lector.read(&mut trozo).await {
+            Ok(0) | Err(_) => break,
+            Ok(leidos) => {
+                if guardado.len() < TOPE_DE_ERROR {
+                    let cabe = (TOPE_DE_ERROR - guardado.len()).min(leidos);
+                    guardado.extend_from_slice(&trozo[..cabe]);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&guardado).into_owned()
+}
+
 /// Lee el proceso hasta que muere o el receptor se suelta.
 async fn leer(
     mut hijo: tokio::process::Child,
@@ -257,12 +293,7 @@ async fn leer(
     // La salida de error se drena acotada para que el proceso no se
     // bloquee escribiendo en un tubo lleno; va al registro, no al
     // cliente.
-    let drenaje = tokio::spawn(async move {
-        let mut lector = BufReader::new(errores).take(TOPE_DE_ERROR as u64);
-        let mut texto = String::new();
-        let _ = lector.read_to_string(&mut texto).await;
-        texto
-    });
+    let drenaje = tokio::spawn(async move { drenar_error(errores).await });
 
     let mut lector = BufReader::new(salida);
     let mut crudo: Vec<u8> = Vec::new();
@@ -442,5 +473,30 @@ mod tests {
             }
             otro => panic!("se esperaba degradado: {otro:?}"),
         }
+    }
+
+    /// Una cola que pasa del tope se drena entera: la lectura
+    /// termina con lo conservado en vez de bloquear a
+    /// journalctl en el tubo hasta vencer el plazo, y pide
+    /// solo los campos que el análisis lee. Regresión de la
+    /// pasada del 2027-01-02.
+    #[tokio::test]
+    async fn cola_que_pasa_del_tope_se_drena() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temporal");
+        let ruta = dir.path().join("journalctl");
+        std::fs::write(
+            &ruta,
+            "#!/bin/sh\ncase \"$*\" in *--output-fields=*) ;; *) exit 3 ;; esac\nhead -c 20000000 /dev/zero | tr '\\0' x\necho\n",
+        )
+        .expect("script");
+        std::fs::set_permissions(&ruta, std::fs::Permissions::from_mode(0o755))
+            .expect("ejecutable");
+        let fuente = Journalctl::new(ruta, vec![dir.path().to_path_buf()]);
+        let lineas = fuente
+            .cola_de_unidad("podpot.service", 2_000)
+            .await
+            .expect("la cola drenada no degrada");
+        assert!(lineas.is_empty(), "{lineas:?}");
     }
 }
