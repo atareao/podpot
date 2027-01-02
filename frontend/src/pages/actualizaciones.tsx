@@ -208,7 +208,8 @@ function VersionDePodpot({ vista }: { vista: VistaVersionPodpot }) {
 }
 
 export default function Actualizaciones() {
-  const { t, mensajeError, formatoFechaHora, formatoNumero } = useIdioma()
+  const { t, mensajeError, formatoFechaHora, formatoNumero, idioma } =
+    useIdioma()
   const queryClient = useQueryClient()
   const [parametros] = useSearchParams()
   const [confirmando, setConfirmando] = useState<Confirmacion>(null)
@@ -647,7 +648,11 @@ export default function Actualizaciones() {
                 {t('updates.checkPodpotVersion')}
               </Button>
               <a
-                href="https://github.com/atareao/podpot/blob/development/docs/publicacion.md"
+                href={
+                  idioma === 'en'
+                    ? 'https://github.com/atareao/podpot/blob/development/docs/publicacion.en.md'
+                    : 'https://github.com/atareao/podpot/blob/development/docs/publicacion.md'
+                }
                 target="_blank"
                 rel="noreferrer"
               >

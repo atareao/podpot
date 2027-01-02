@@ -44,7 +44,6 @@ el motivo, sin fingir persistencia ni cookie separada.
 
 ### Requirement: Panel entero bilingüe sin vender la documentación
 
-
 El panel entero SHALL enseñarse en el idioma elegido:
 cabecera, navegación, sesión y portada, pantalla
 principal con tarjetas y ficha, editor, crear,
@@ -59,9 +58,12 @@ como antes de la extracción. Los errores de usuario de
 todo el panel SHALL traducirse por código con el
 mensaje del servidor como respaldo, y la salida cruda
 de las herramientas SHALL enseñarse tal cual. La
-documentación bilingüe SHALL decirse hecha solo con
-las guías vivas emparejadas y la paridad guardada, sin
-vender el cierre de la fase ni la release.
+documentación bilingüe y el cierre de la fase 6 SHALL
+decirse hechos solo con las guías vivas emparejadas,
+la paridad guardada y el plan archivado, sin vender la
+release ni la puerta como pasada. El enlace del panel
+a una guía viva SHALL seguir el idioma del panel
+cuando la guía exista en ese idioma.
 
 #### Scenario: Recorrer el panel en inglés
 
@@ -71,6 +73,16 @@ vender el cierre de la fase ni la release.
 - **THEN** cada texto de usuario SHALL salir en inglés
   y solo el dato y la salida cruda marcada SHALL
   conservar su forma original
+
+#### Scenario: Enlace a guía en el idioma del panel
+
+- **WHEN** el panel se enseña en inglés y se sigue el
+  enlace al procedimiento de actualización y vuelta
+  atrás de podpot
+- **THEN** el destino SHALL ser la gemela inglesa de la
+  guía de publicación, y en español la española
+
+
 ### Requirement: Documentación bilingüe con paridad guardada
 
 El README en inglés SHALL ser la puerta principal con

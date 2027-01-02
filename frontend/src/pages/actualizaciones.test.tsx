@@ -553,7 +553,10 @@ describe('página de actualizaciones', () => {
       within(seccion).getByRole('link', {
         name: 'Procedimiento de actualización y vuelta atrás',
       }),
-    ).toBeInTheDocument()
+    ).toHaveAttribute(
+      'href',
+      'https://github.com/atareao/podpot/blob/development/docs/publicacion.md',
+    )
     expect(
       within(seccion).queryByRole('button', { name: /Actualizar podpot/ }),
     ).not.toBeInTheDocument()
@@ -663,6 +666,9 @@ describe('página de actualizaciones', () => {
       within(version).getByRole('link', {
         name: 'Update and rollback procedure',
       }),
-    ).toBeInTheDocument()
+    ).toHaveAttribute(
+      'href',
+      'https://github.com/atareao/podpot/blob/development/docs/publicacion.en.md',
+    )
   })
 })
