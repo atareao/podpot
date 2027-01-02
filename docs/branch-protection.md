@@ -1,5 +1,7 @@
 # Protección de ramas — `development` y `main`
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Configuración aplicada (2026-11-23)
 
 Ambas ramas de larga vida están protegidas mediante **rulesets** (no branch

@@ -68,25 +68,25 @@ What podpot is today:
   search and download in the viewer; without the journal mounted
   they open degraded and say the exact mount that is missing, with
   no fallback to the Podman API—, and live state over SSE. See
-  [`docs/logs-journald.md`](docs/logs-journald.md) (Spanish).
+  [`docs/logs-journald.en.md`](docs/logs-journald.en.md).
   Actions run as background jobs: `202` with the job when the
   preflight passes, `200` with the blocked result when it does
   not, serialised per card, cancellable while queued, with
   progress over SSE and output mixed into the card logs. See
-  [`docs/trabajos-de-accion.md`](docs/trabajos-de-accion.md)
+  [`docs/trabajos-de-accion.en.md`](docs/trabajos-de-accion.en.md)
   (Spanish). Down per card stops its containers and removes
   only the network no other card uses, with an exact-plan
   confirmation listing what is kept —volumes, images and
   files always— and step-up reauthentication; the removed
   network comes back on start because its file is untouched.
-  See [`docs/down-con-lista-exacta.md`](docs/down-con-lista-exacta.md)
+  See [`docs/down-con-lista-exacta.en.md`](docs/down-con-lista-exacta.en.md)
   (Spanish). Build per card builds the images of the `.build`
   files it references —deduplicated, shared ones warning which
   other cards they affect— and restarts no container; the new
   image applies on the next restart, and a card with no `.build`
   shows the button disabled with the reason. The `.build` record
   builds through the same path. See
-  [`docs/build-separado.md`](docs/build-separado.md) (Spanish).
+  [`docs/build-separado.en.md`](docs/build-separado.en.md).
   Update per card pulls registry images, downloads referenced
   `.image` files and builds referenced `.build` files
   —deduplicated, shared ones warning which other cards they
@@ -98,7 +98,7 @@ What podpot is today:
   named, because the API pull does not inherit that
   credential. The `.image` record downloads through the same
   path without restarting anything. See
-  [`docs/update-manual.md`](docs/update-manual.md) (Spanish).
+  [`docs/update-manual.en.md`](docs/update-manual.en.md).
   Every action —start, stop, restart, Down, Build, Update,
   create, edit, restore, move, rename, delete, cancel, sign
   in, sign out and allowlist denials— is recorded in podpot's
@@ -107,7 +107,7 @@ What podpot is today:
   read back from that journal; without the journal reachable
   it shows only since startup and says so with the missing
   mount. See
-  [`docs/ultimas-acciones.md`](docs/ultimas-acciones.md)
+  [`docs/ultimas-acciones.en.md`](docs/ultimas-acciones.en.md)
   (Spanish). An optional generic webhook posts JSON when a
   governed service fails and when it recovers —once per
   transition, never for the initial state or routine
@@ -115,7 +115,7 @@ What podpot is today:
   actions—; without a URL podpot calls nobody. The URL lives
   in Settings and applies on save without restarting, with
   `PODPOT_WEBHOOK_URL` kept only as a legacy seed. See
-  [`docs/webhook.md`](docs/webhook.md) (Spanish).
+  [`docs/webhook.en.md`](docs/webhook.en.md).
 
 Usage is sampled only while someone watches: opening the panel
 wakes the collector, CPU and memory show per card, service and
@@ -123,7 +123,7 @@ external every 2 seconds with a hand-drawn 2-minute chart on the
 card and the service record, partials and absences are stated
 with their counts and reasons, and leaving the panel lets the
 collector sleep. See
-[`docs/consumo-colector.md`](docs/consumo-colector.md) (Spanish).
+[`docs/consumo-colector.en.md`](docs/consumo-colector.en.md).
 
 The terminal is in: a WebSocket behind the lock with
 recent re-authentication opens a shell inside a running
@@ -135,7 +135,7 @@ it per service, on the card and on its record, disabled with
 the reason written next to it when stopped, failed or its
 own, with xterm.js loaded only when the dialog opens and a
 readable diagnosis when an opening is refused. See
-[`docs/terminal-backend.md`](docs/terminal-backend.md)
+[`docs/terminal-backend.en.md`](docs/terminal-backend.en.md)
 (Spanish).
 
 Reference-safe cleanup is in: only real orphans per
@@ -144,7 +144,7 @@ volumes with a typed name, re-authentication and a
 per-item partial without forcing; anything a Quadlet
 references stays out running or not, and externals leave
 only through this page. See
-[`docs/limpieza-protegida.md`](docs/limpieza-protegida.md)
+[`docs/limpieza-protegida.en.md`](docs/limpieza-protegida.en.md)
 (Spanish).
 
 Settings are in: preferences persist in HOME
@@ -156,7 +156,7 @@ auto-update policy governs new services and can be
 applied to existing ones with an exact list; periodic
 checking, the rollback retention and the automatic
 rollback window already govern. See
-[`docs/ajustes.md`](docs/ajustes.md) (Spanish).
+[`docs/ajustes.en.md`](docs/ajustes.en.md).
 
 Governed auto-update policy is in: every service and
 card shows declared against effective policy —mixed
@@ -172,9 +172,9 @@ immediate run as a job, with degraded states said with
 their manual remedy and image pruning read from the
 service command or said unknown. podpot never enables
 the policy on itself from the panel. See
-[`docs/politica-autoactualizacion.md`](docs/politica-autoactualizacion.md)
+[`docs/politica-autoactualizacion.en.md`](docs/politica-autoactualizacion.en.md)
 and
-[`docs/temporizador-autoactualizacion.md`](docs/temporizador-autoactualizacion.md)
+[`docs/temporizador-autoactualizacion.en.md`](docs/temporizador-autoactualizacion.en.md)
 (Spanish). Checking without downloading is in too: it
 lists available, up to date and not checkable with
 reason and remedy —registry through the direct v2 API
@@ -205,10 +205,10 @@ unhealthy healthcheck after its declared start period,
 podpot rolls back on its own and notifies through the
 webhook, with bounded watching that sleeps outside the
 window. See
-[`docs/comprobacion-actualizaciones.md`](docs/comprobacion-actualizaciones.md),
-[`docs/actualizacion-global-periodica.md`](docs/actualizacion-global-periodica.md),
-[`docs/vuelta-atras-manual.md`](docs/vuelta-atras-manual.md)
-and [`docs/vuelta-atras-automatica.md`](docs/vuelta-atras-automatica.md)
+[`docs/comprobacion-actualizaciones.en.md`](docs/comprobacion-actualizaciones.en.md),
+[`docs/actualizacion-global-periodica.en.md`](docs/actualizacion-global-periodica.en.md),
+[`docs/vuelta-atras-manual.en.md`](docs/vuelta-atras-manual.en.md)
+and [`docs/vuelta-atras-automatica.en.md`](docs/vuelta-atras-automatica.en.md)
 (Spanish).
 
 The full specified deployment is in too: the example
@@ -226,7 +226,7 @@ declaring it —own container crossed with the inventory—,
 with the declared one ruling and the union protected on
 conflict; and the SELinux mode is read and shown with its
 diagnosis and exits without disabling it. See
-[`docs/despliegue.md`](docs/despliegue.md) (Spanish).
+[`docs/despliegue.en.md`](docs/despliegue.en.md).
 Prepared publishing is in too, without publishing
 anything: the image lives on GHCR with exact version
 tags and `latest`, amd64 only, semantic versioning with
@@ -238,26 +238,33 @@ no automatic notice— and the manual update and rollback
 procedure is written down, with the release workflow
 audited in dry run and the changes it needs listed for
 the web interface. See
-[`docs/publicacion.md`](docs/publicacion.md) (Spanish).
+[`docs/publicacion.en.md`](docs/publicacion.en.md).
 The whole panel is bilingual: dictionaries by language
 and zone with typed keys —cards and detail, editor,
 create, dialogs, cleanup, updates, terminal, logs and
 user errors by code, with raw tool output shown as it
 comes—, a language preference in Settings and a header
-selector applied instantly without restarting. What
-podpot is **not** yet: bilingual guides (phase 6).
+selector applied instantly without restarting. The
+living guides are bilingual too: this README is the
+main door, the Spanish version is linked at the top,
+and every living guide has its twin in the other
+language, linked at the top of both and guarded for
+parity. Historical and internal documents stay in
+Spanish with an archive note, not faked bilingual.
+What podpot is **not** yet: a closed phase 6 or a
+release.
 Phases 0
 (security and publishing), 1 (the new model), 2 (safe
 editor and layered lifecycle), 3 (complete actions and
 journald logs), 4 (usage, terminal and protected
 cleanup) and 5 (governed updates and settings) are
 closed in `development`; phase 6 is under way with its
-first five PRs done. See
+first six PRs done and only its closeout left. See
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`
 and the editor guide
-[`docs/editor-seguro.md`](docs/editor-seguro.md) (Spanish).
+[`docs/editor-seguro.en.md`](docs/editor-seguro.en.md).
 None of this authorises a release: the example Quadlet still
 has to be proven on a real machine —mounted generator and
 mounted journal read for real, usage and terminal against
@@ -359,10 +366,10 @@ itself. The image lives on GHCR
 `latest`, amd64 only) and until the first release past
 the gate it may not exist there yet; registry,
 versioning and rollback are in
-[`docs/publicacion.md`](docs/publicacion.md) (Spanish). The example mounts the whole HOME read-write at the same
+[`docs/publicacion.en.md`](docs/publicacion.en.md). The example mounts the whole HOME read-write at the same
 path inside and out plus the user runtime directory; the
 deployment guide is
-[`docs/despliegue.md`](docs/despliegue.md) (Spanish), with
+[`docs/despliegue.en.md`](docs/despliegue.en.md), with
 what each mount is for, what degrades without it and
 SELinux without relabelling by default. The mounted
 Podman socket plus HOME in writing amounts in practice to
@@ -375,7 +382,7 @@ old deployment, drop `DATABASE_URL`, create the secrets, register the
 exact HTTPS redirect and expect a fresh login and the CSRF header in API
 clients. Coming from prefix grouping, see the phase 1 guide linked
 above. Lightness is measured and published, never promised:
-[`docs/ligereza.md`](docs/ligereza.md) (Spanish) holds the method and the
+[`docs/ligereza.en.md`](docs/ligereza.en.md) holds the method and the
 baseline table.
 
 ## Development

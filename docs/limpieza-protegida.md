@@ -1,5 +1,7 @@
 # Limpieza protegida
 
+[English](limpieza-protegida.en.md)
+
 La página de limpieza ofrece solo huérfanos reales, por
 categoría y con lista exacta: contenedores parados que
 ninguna unidad reclama, imágenes sin referencia, caché de

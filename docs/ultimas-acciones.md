@@ -1,5 +1,7 @@
 # Últimas acciones
 
+[English](ultimas-acciones.en.md)
+
 Estado: hecho en el PR 6 de la fase 3. El desenlace de cada
 aviso del webhook de fallida y recuperación —PR 7— también
 queda registrado aquí, con actor `podpot` y acción `webhook`;

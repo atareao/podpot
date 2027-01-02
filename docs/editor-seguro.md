@@ -1,5 +1,7 @@
 # Editor seguro: generador y copias previas
 
+[English](editor-seguro.en.md)
+
 Estado: editor seguro completo y ciclo de vida por capas, con la
 fase 2 cerrada en `development`. La ruta diferida del editor edita
 el texto entero, la creación por los tres caminos termina en él

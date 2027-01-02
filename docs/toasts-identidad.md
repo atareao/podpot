@@ -1,5 +1,6 @@
 # Toasts con la identidad publicada
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
 
 > **Documento histórico.** Describe un follow-up de la tabla anterior; la identidad por nombre de archivo sigue en el panel de tarjetas de la fase 1. Se conserva como historia;
 > no es la vía vigente.

@@ -1,5 +1,6 @@
 # Agrupación por prefijo y override con `groups.toml`
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
 
 > **Documento histórico.** Describe la agrupación por prefijo y el override `groups.toml`, retirados al cerrar la fase 1: la agrupación vigente es solo `Label=podpot.stack` y la guía de migración es `docs/migracion-fase-1.md`. Se conserva como historia;
 > no es la vía vigente.

@@ -1,5 +1,7 @@
 # Publicación de podpot: registro, versión y vuelta atrás
 
+[English](publicacion.en.md)
+
 La publicación está preparada, no ejecutada. La puerta de release sigue abierta, sin excepción: ejemplo
 completo probado en la máquina de Lorenzo, ligereza
 medida allí con todas sus condiciones, tabla de

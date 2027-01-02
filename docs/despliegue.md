@@ -1,5 +1,7 @@
 # Despliegue de podpot
 
+[English](despliegue.en.md)
+
 Guía de instalación del despliegue especificado completo:
 contenedor rootless con su propio Quadlet, HOME completo
 en escritura y en la misma ruta dentro y fuera, bus de

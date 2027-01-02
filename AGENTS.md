@@ -43,9 +43,13 @@ fusionado en el #123 y su PR 5 —panel entero bilingüe:
 tarjetas y ficha, editor, crear, diálogos, limpieza,
 actualizaciones, terminal y registros por zonas con
 paridad tipada, errores por código en todo el panel y
-fechas, números y plurales por idioma— hecho en local
-en `feature/bilingual-panel`. Lo que falta, con su PR:
-documentación bilingüe PR 6 y cierre PR 7. Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
+fechas, números y plurales por idioma— fusionado en
+el #124 y su PR 6 —documentación bilingüe: README en
+inglés puerta principal con español enlazado, guías
+vivas con gemela en el otro idioma y paridad guardada
+e históricos solo en español con nota de archivo—
+hecho en local en `docs/bilingual-guides`. Lo que
+falta, con su PR: cierre PR 7. Hay código, tests y CI. La fase 0 (seguridad y publicación inmediata) quedó
 archivada en `plans/PLAN-032-ARCHIVED.md` y la fase 1 (modelo nuevo:
 descubrimiento, tres verdades, tarjetas y recursos, acciones adaptadas
 al grafo, creación con tres caminos y retirada del modelo anterior) en
@@ -98,6 +102,7 @@ estado actual como si fuera el objetivo.
 | Vuelta atrás | Manual y automática sin editar el Quadlet: imagen anterior y candidata anotadas antes de descargar, reetiquetado de la anterior con la referencia efectiva y plan exacto con compartidos, reinicio solo de lo que corría y parado pendiente de arranque, marca de revertida con candidata bloqueada en comprobación y global durante el plazo de Ajustes y confirmación expresa en Update manual, descarte que reetiqueta la candidata sin reiniciar y libera la protección en limpieza; observación persistida con ventana de Ajustes y señales exactas —unidad fallida, bucle por contador y healthcheck *unhealthy* tras su periodo declarado—, servicio lento sin señal que no vuelve, cancelación a mano dicha, vigilancia acotada solo de lo observado que duerme fuera de ventana, cobertura del temporizador nativo solo con anterior conocida, webhook de vuelta una vez y registro con actor `podpot`; el temporizador nativo no obedece el bloqueo y la ficha lo dice con sus salidas | Igual | Hecho en fase 5 PR 6 y 7 |
 | Despliegue | Quadlet propio de ejemplo (`examples/podpot.container`) de despliegue completo: HOME entero en escritura y directorio de ejecución en la misma ruta dentro y fuera, generador del anfitrión montado y nunca empaquetado —rutas conocidas probadas sin declarar, declarada mandando sin caída silenciosa, sonda de versión al arrancar enseñada en volcado, editor y zona de despliegue con aviso si difiere de la del servidor y solo lectura con montaje exacto si no corre dentro—, journal y zona horaria comentados en solo lectura, sin reetiquetado SELinux por defecto con modo leído y diagnóstico en la zona, identidad propia automática que falla hacia proteger, secretos de Podman como archivos, OIDC obligatorio aunque publique en loopback, guía `docs/despliegue.md` como puerta y degradado dicho por pieza ausente; compose retirado | Igual | Hecho en fase 6 PR 1 y 2 |
 | Frontend | React + TypeScript + Ant Design; panel entero bilingüe español/inglés por zonas con paridad tipada, compilado e incrustado | Igual | Hecho en fase 6 PR 5 |
+| Documentación | README en inglés puerta principal con español enlazado; guías vivas bilingües con gemela enlazada y paridad guardada por publicación; históricos e internos solo en español con nota de archivo | Igual | Hecho en fase 6 PR 6 |
 | Publicación | Preparada sin ejecutar: GHCR con etiquetas por versión exacta y `latest`, solo amd64, semántico con minor por ruptura mientras la mayor sea 0, actualización manual y botón de versión de podpot solo al pulsar —digest de `latest` y etiquetas del repositorio declarado, sin descargar ni aviso automático—, vuelta atrás de podpot documentada por versión o digest fijado en `docs/publicacion.md`, workflow de release auditado en seco sin tocarlo con sus cambios listados para la interfaz web —el job de imagen construye hoy el commit anterior al bump— y ligereza por versión con método y condiciones en `docs/ligereza.md` sin cifras inventadas; versión 0.3.1 y sin release | Igual, con la primera release tras la puerta | Hecho en fase 6 PR 3; release, puerta |
 
 ## Arquitectura que no cambia

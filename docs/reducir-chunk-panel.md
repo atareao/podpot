@@ -1,5 +1,7 @@
 # Reducir el chunk del panel (bundle de Vite)
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 
 Divide el bundle de producción del panel en **chunks por proveedor** para que el

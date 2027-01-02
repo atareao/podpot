@@ -1,5 +1,6 @@
 # registros-de-quadlets — logs de los contenedores de las quadlets en el panel
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
 
 > **Documento histórico.** La fuente de logs que describe —la API de
 > Podman por contenedor— se retiró en el PR 1 de la fase 3: los logs

@@ -1,5 +1,7 @@
 # Logout tolerante a cookie inválida
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 
 Cierre del follow-up OIDC: `POST /api/v1/auth/logout` borra siempre la cookie de sesión, aunque la cookie exista pero no verifique (caducada, firma inválida o secreto rotado) o falte. Antes, el *gate* de sesión devolvía `401` antes de llegar al manejador y la cookie no se borraba: el usuario quedaba atrapado con una cookie inservible.

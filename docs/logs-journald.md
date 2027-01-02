@@ -1,5 +1,7 @@
 # Logs de journald por tarjeta
 
+[English](logs-journald.en.md)
+
 Los logs de una tarjeta salen de journald por unidad systemd, no de
 la API de Podman: sobreviven al contenedor borrado y traen también
 el ciclo de vida que escribe el gestor de usuario. La salida de

@@ -1,5 +1,6 @@
 # identidad-file-name-tabla
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
 
 > **Documento histórico.** Describe la tabla de unidades anterior al panel de tarjetas de la fase 1; la identidad por nombre de archivo sigue, sin *fallback* al nombre de unidad. Se conserva como historia;
 > no es la vía vigente.

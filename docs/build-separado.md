@@ -1,5 +1,7 @@
 # Build separado
 
+[English](build-separado.en.md)
+
 Build construye las imágenes de los `.build` referenciados por
 una tarjeta, como en dockrs, y no reinicia ningún contenedor.
 La imagen nueva espera a su próximo reinicio: quien quiera

@@ -64,15 +64,18 @@ rellenada y aprobación expresa.
    reiniciar ni reautenticar, y shell, principal sin
    tarjetas y Ajustes bilingües; el resto del panel
    sigue en español hasta el PR 5.
-5. **Panel entero bilingüe.** Hecho en local en
-   `feature/bilingual-panel`: todas las zonas y errores
+5. **Panel entero bilingüe.** Fusionado como #124:
+   todas las zonas y errores
    de usuario en español e inglés con paridad tipada,
    salida cruda de herramientas tal cual y barrido de
-   textos sin clave; peso de diccionarios contra el
-   presupuesto de 96 KiB por chunk lo mide CI.
-6. **Documentación bilingüe.** Pendiente: README en
-   inglés como puerta con español enlazado y guías vivas
-   en ambos idiomas con paridad guardada.
+   textos sin clave; diccionarios de 67,82 kB en
+   español y 65,28 kB en inglés en el build de CI,
+   contra el presupuesto de 96 KiB por chunk.
+6. **Documentación bilingüe.** Hecho en local en
+   `docs/bilingual-guides`: README en
+   inglés como puerta con español enlazado, guías vivas
+   con gemela en el otro idioma y paridad guardada e
+   históricos solo en español con nota de archivo.
 7. **Cierre de la fase 6.** Pendiente: estado hecho,
    barrido de restos, guardas con prueba negativa y este
    plan archivado con la puerta de release anotada
@@ -94,7 +97,7 @@ rellenada y aprobación expresa.
 - [x] Panel entero en español e inglés con selector y
   preferencia en Ajustes, errores traducidos por código
   y peso de diccionarios medido y guardado.
-- [ ] README en inglés como puerta con español enlazado
+- [x] README en inglés como puerta con español enlazado
   y guías vivas en ambos idiomas con paridad guardada.
 - [ ] Documentación en estado hecho con guardas de
   publicación y prueba negativa.

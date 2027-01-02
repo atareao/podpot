@@ -1,5 +1,6 @@
 # stack-layering-controls
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
 
 > **Documento histórico.** Describe la cabecera de stack y el lote del panel anterior; la jerarquía visual sigue, con la variable de fondo de tarjeta, y las acciones son de tarjeta sobre sus contenedores desde la fase 1. Se conserva como historia;
 > no es la vía vigente.

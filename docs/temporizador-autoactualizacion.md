@@ -1,5 +1,7 @@
 # Temporizador de autoactualización gobernado
 
+[English](temporizador-autoactualizacion.en.md)
+
 Estado: hecho en el PR 3 de la fase 5, con la
 comprobación manual sin descargar y la en seco hechas
 en el PR 4 y actualizar desde la lista con comprobación

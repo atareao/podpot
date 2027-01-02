@@ -1,5 +1,6 @@
 # progreso-de-acciones-por-job — progreso del job en el panel (SSE)
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
 
 > **Documento histórico.** El canal de transiciones de job de systemd que
 > describe se retiró como contrato del panel en el PR 2 de la fase 3: el

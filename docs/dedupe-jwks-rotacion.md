@@ -1,5 +1,7 @@
 # Deduplicar el refresco forzado del JWKS
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 
 Evita que N callbacks concurrentes con un `kid` rotado paguen N peticiones al `jwks_uri`. El refresco por caducidad ya se deduplicaba bajo el candado de escritura; el **forzado** por rotación —cuando el ID token trae un `kid` que el conjunto cacheado no publica— no lo hacía: cada callback que detectaba el `kid` ausente volvía a pedir el conjunto, serializado bajo el candado pero con una petición real cada vez.

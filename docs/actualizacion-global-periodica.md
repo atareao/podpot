@@ -1,5 +1,7 @@
 # Actualización global y comprobación periódica
 
+[English](actualizacion-global-periodica.en.md)
+
 Estado: hecho en el PR 5 de la fase 5, con la vuelta
 atrás manual en el PR 6 —ver
 `docs/vuelta-atras-manual.md`— y la automática en el

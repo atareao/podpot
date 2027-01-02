@@ -1,5 +1,7 @@
 # Refresh del ID token del proveedor
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 
 Capturar y usar el `refresh_token` emitido por el proveedor OIDC para renovar el `id_token` de la sesión local, manteniendo la vida deslizante y la seguridad del flujo.

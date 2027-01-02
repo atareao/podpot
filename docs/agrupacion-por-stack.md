@@ -1,5 +1,6 @@
 # Agrupación de quadlets por stack
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
 
 > **Documento histórico.** Describe la agrupación por stack anterior a las tarjetas por etiqueta, superada por la fase 1 (`plans/PLAN-033-ARCHIVED.md`). Se conserva como historia;
 > no es la vía vigente.

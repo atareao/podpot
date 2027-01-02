@@ -1,5 +1,7 @@
 # Descubrimiento caído durante el refresco del JWKS
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 
 Cubre con test un camino que ya estaba implementado en la caché de JWKS: cuando el refresco del `jwks_uri` necesita resolver primero el descubrimiento (`discovery_cached`) y **es el descubrimiento el que falla**, el error se propaga tal cual y la caché anterior del JWKS no se toca. Antes de este cambio, ese desenlace concreto —refresco del JWKS que falla *por el descubrimiento*, no por el `jwks_uri`— no tenía prueba propia; era el follow-up registrado en `docs/cache-jwks-oidc.md`.

@@ -1,5 +1,7 @@
 # Vuelta atrás automática
 
+[English](vuelta-atras-automatica.en.md)
+
 Estado: hecho en el PR 7 de la fase 5, fusionado en el
 #118, con la fase 5 cerrada en `development` al
 fusionar su cierre. La puerta de release sigue abierta sin

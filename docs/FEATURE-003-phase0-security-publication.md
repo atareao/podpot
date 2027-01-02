@@ -1,5 +1,7 @@
 # FEATURE-003 — phase0-security-publication
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 > Implementación de la fase 0 del plan `plans/PLAN-032-ARCHIVED.md`, en
 > siete PR secuenciales a `development` (#78 a #83 y el PR 7). Estado:
 > **entregada en `development`**; la release posterior espera a la puerta

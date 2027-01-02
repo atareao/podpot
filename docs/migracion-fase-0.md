@@ -1,5 +1,7 @@
 # Migración a la fase 0 de podpot
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 *Histórico de la fase 0. La puerta de instalación vigente
 es [`docs/despliegue.md`](despliegue.md), con el despliegue
 completo de HOME entero y sockets; esta guía se conserva
