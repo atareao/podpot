@@ -622,12 +622,16 @@ describe('página de actualizaciones', () => {
     await usuario.click(
       within(zona).getByRole('button', { name: 'Update selected' }),
     )
-    // El diálogo de activar puede seguir cerrándose: se espera a
-    // que solo quede el del plan, sin buscarlo por nombre.
+    // El diálogo de activar puede seguir en el DOM cerrándose:
+    // el del plan es el que lleva el texto del plan exacto.
     const dialogoPlan = await waitFor(() => {
-      const dialogos = screen.getAllByRole('dialog')
-      expect(dialogos).toHaveLength(1)
-      return dialogos[0]
+      const encontrado = screen
+        .getAllByRole('dialog')
+        .find((dialogo) =>
+          within(dialogo).queryByText(/Exact plan: 1 service and 1 source/),
+        )
+      expect(encontrado).toBeDefined()
+      return encontrado as HTMLElement
     })
     expect(within(dialogoPlan).getByText('Update selected')).toBeInTheDocument()
     expect(
