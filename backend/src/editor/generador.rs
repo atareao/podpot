@@ -44,7 +44,9 @@ pub const RUTAS_CONOCIDAS: &[&str] = &[
 /// Cuánto se espera al generador antes de darlo por no alcanzable.
 const PLAZO: Duration = Duration::from_secs(10);
 
-/// Cuánto se captura de cada flujo del generador.
+/// Cuánto se captura de la sonda de versión. La validación
+/// no captura así: drena en flujo, porque con la raíz entera
+/// en contexto la salida pasa de largo cualquier prefijo.
 const CAPTURA_MAXIMA: u64 = 64 * 1024;
 
 /// Cuánta salida del generador se enseña a quien guarda: la cola.
@@ -299,18 +301,29 @@ impl GeneradorQuadlet {
             ))
         })?;
 
-        let salida = hijo.stdout.take().map(leer_acotado);
-        let errores = hijo.stderr.take().map(leer_acotado);
+        // Drenaje en flujo de ambos flujos: el --dryrun imprime
+        // la unidad de cada archivo de la raíz y el bloque del
+        // candidato puede caer mucho más allá de cualquier
+        // prefijo acotado. Dejar de leer además bloquearía al
+        // generador en el tubo o lo mataría por tubo roto.
+        let cabeceras: Vec<String> = candidatos
+            .iter()
+            .map(|(file_name, contenido)| {
+                format!("---{}---", unidad_esperada(file_name, contenido))
+            })
+            .collect();
+        let salida = hijo.stdout.take().map(|flujo| drenar(flujo, cabeceras));
+        let errores = hijo.stderr.take().map(|flujo| drenar(flujo, Vec::new()));
         let salida = tokio::spawn(async move {
             match salida {
                 Some(futuro) => futuro.await,
-                None => Vec::new(),
+                None => SalidaFlujo::default(),
             }
         });
         let errores = tokio::spawn(async move {
             match errores {
                 Some(futuro) => futuro.await,
-                None => Vec::new(),
+                None => SalidaFlujo::default(),
             }
         });
 
@@ -343,8 +356,8 @@ impl GeneradorQuadlet {
                 file_name: None,
             });
         }
-        for (file_name, contenido) in candidatos {
-            if !genero_la_unidad(&salida, file_name, contenido) {
+        for (indice, (file_name, _)) in candidatos.iter().enumerate() {
+            if !salida.encontradas.get(indice).copied().unwrap_or(false) {
                 return Err(EditorError::NoValida {
                     salida: format!(
                         "el generador no generó la unidad esperada de {file_name}\n{}",
@@ -511,18 +524,68 @@ async fn sondear_version(ruta: &Path) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-/// Si la salida del generador trae el bloque de la unidad esperada.
+/// Lo que el drenaje de un flujo conserva: la cola para
+/// enseñar, si hubo recorte y qué cabeceras aparecieron.
+#[derive(Debug, Default)]
+struct SalidaFlujo {
+    cola: Vec<u8>,
+    recortada: bool,
+    encontradas: Vec<bool>,
+}
+
+/// Drena un flujo entero sin guardarlo: busca las cabeceras
+/// línea a línea y conserva solo la cola enseñable.
 ///
-/// En `--dryrun` cada unidad generada se imprime como
-/// `---<unidad>---`. La esperada sale de `ServiceName=` si el
-/// candidato lo declara —sin sufijo se completa con `.service`, como
-/// hace el modelo— o del sufijo por tipo.
-fn genero_la_unidad(salida: &[u8], file_name: &str, contenido: &str) -> bool {
-    let esperada = unidad_esperada(file_name, contenido);
-    let cabecera = format!("---{esperada}---");
-    String::from_utf8_lossy(salida)
-        .lines()
-        .any(|linea| linea.trim() == cabecera)
+/// La línea parcial se acota: una cabecera es corta y una
+/// línea desmesurada se descarta hasta el salto sin crecer.
+async fn drenar(
+    mut flujo: impl tokio::io::AsyncRead + Unpin,
+    cabeceras: Vec<String>,
+) -> SalidaFlujo {
+    let mut salida = SalidaFlujo {
+        cola: Vec::new(),
+        recortada: false,
+        encontradas: vec![false; cabeceras.len()],
+    };
+    let mut linea: Vec<u8> = Vec::new();
+    let mut linea_larga = false;
+    let mut trozo = [0_u8; 8192];
+    loop {
+        let leidos = match flujo.read(&mut trozo).await {
+            Ok(0) | Err(_) => break,
+            Ok(leidos) => leidos,
+        };
+        let datos = &trozo[..leidos];
+        salida.cola.extend_from_slice(datos);
+        if salida.cola.len() > SALIDA_ENSENADA {
+            salida.recortada = true;
+            let sobra = salida.cola.len() - SALIDA_ENSENADA;
+            salida.cola.drain(..sobra);
+        }
+        if cabeceras.is_empty() {
+            continue;
+        }
+        for &byte in datos {
+            if byte == b'\n' {
+                if !linea_larga {
+                    let texto = String::from_utf8_lossy(&linea);
+                    let texto = texto.trim();
+                    for (indice, cabecera) in cabeceras.iter().enumerate() {
+                        if texto == cabecera {
+                            salida.encontradas[indice] = true;
+                        }
+                    }
+                }
+                linea.clear();
+                linea_larga = false;
+            } else if linea.len() < 1024 {
+                linea.push(byte);
+            } else {
+                linea_larga = true;
+            }
+        }
+    }
+    salida
 }
 
 /// La unidad que el generador tiene que generar para el candidato.
@@ -566,22 +629,21 @@ async fn leer_acotado(flujo: impl tokio::io::AsyncRead + Unpin) -> Vec<u8> {
 /// El generador imprime las unidades generadas por un flujo y los
 /// mensajes por el otro; el error que importa suele ir al final. Se
 /// enseña la cola con marca de recorte, nunca entera.
-fn salida_ensenada(errores: &[u8], salida: &[u8]) -> String {
-    let mut texto = String::from_utf8_lossy(errores).into_owned();
-    if !salida.is_empty() {
+fn salida_ensenada(errores: &SalidaFlujo, salida: &SalidaFlujo) -> String {
+    let mut texto = String::from_utf8_lossy(&errores.cola).into_owned();
+    if !salida.cola.is_empty() {
         if !texto.is_empty() && !texto.ends_with('\n') {
             texto.push('\n');
         }
-        texto.push_str(&String::from_utf8_lossy(salida));
+        texto.push_str(&String::from_utf8_lossy(&salida.cola));
     }
     let texto = texto.trim_end().to_owned();
-
-    if texto.len() <= SALIDA_ENSENADA {
+    let recortada = errores.recortada || salida.recortada || texto.len() > SALIDA_ENSENADA;
+    if !recortada {
         return texto;
     }
-
-    let mut inicio = texto.len() - SALIDA_ENSENADA;
-    while !texto.is_char_boundary(inicio) {
+    let mut inicio = texto.len().saturating_sub(SALIDA_ENSENADA);
+    while inicio < texto.len() && !texto.is_char_boundary(inicio) {
         inicio += 1;
     }
     format!("[salida recortada]\n{}", &texto[inicio..])
@@ -940,53 +1002,78 @@ pub mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::{GeneradorQuadlet, ValidadorQuadlet, genero_la_unidad, salida_ensenada};
+    use super::{
+        GeneradorQuadlet, SalidaFlujo, ValidadorQuadlet, drenar, salida_ensenada, unidad_esperada,
+    };
+
+    fn flujo(texto: &[u8], recortada: bool) -> SalidaFlujo {
+        SalidaFlujo {
+            cola: texto.to_vec(),
+            recortada,
+            encontradas: Vec::new(),
+        }
+    }
 
     /// La salida enseñada es la cola recortada con su marca, y los
     /// errores van delante de la salida normal.
     #[test]
     fn la_salida_se_recorta_por_la_cola() {
-        let errores = "error del generador\n".as_bytes();
-        let salida = "x".repeat(20_000);
-        let ensenada = salida_ensenada(errores, salida.as_bytes());
+        let errores = flujo(b"error del generador\n", false);
+        let salida = flujo("x".repeat(20_000).as_bytes(), true);
+        let ensenada = salida_ensenada(&errores, &salida);
 
         assert!(ensenada.starts_with("[salida recortada]"), "{ensenada}");
         assert!(ensenada.len() < 9_000, "{}", ensenada.len());
         assert!(ensenada.ends_with('x'), "{ensenada}");
     }
 
-    /// La salida tiene que traer el bloque de la unidad esperada:
-    /// salir con cero sin generarla no valida nada.
+    /// La unidad esperada sale de ServiceName= si se declara y
+    /// del sufijo por tipo si no.
     #[test]
-    fn se_exige_el_bloque_de_la_unidad_esperada() {
-        let salida = b"---web.service---\n[Service]\n";
-        assert!(genero_la_unidad(salida, "web.container", "[Container]\n"));
-        assert!(!genero_la_unidad(b"", "web.container", "[Container]\n"));
-        assert!(!genero_la_unidad(
-            b"---otra.service---\n",
-            "web.container",
-            "[Container]\n"
-        ));
-        // Con ServiceName= manda el nombre declarado.
+    fn la_unidad_esperada_por_tipo_y_service_name() {
+        assert_eq!(
+            unidad_esperada("web.container", "[Container]\n"),
+            "web.service"
+        );
+        assert_eq!(
+            unidad_esperada("datos.volume", "[Volume]\n"),
+            "datos-volume.service"
+        );
         let contenido = "[Container]\nImage=nginx\n\n[Install]\nServiceName=web-publica\n";
-        assert!(genero_la_unidad(
-            b"---web-publica.service---\n",
-            "web.container",
-            contenido
-        ));
-        // Y el sufijo por tipo para recursos.
-        assert!(genero_la_unidad(
-            b"---datos-volume.service---\n",
-            "datos.volume",
-            "[Volume]\n"
-        ));
+        assert_eq!(
+            unidad_esperada("web.container", contenido),
+            "web-publica.service"
+        );
+    }
+
+    /// El drenaje encuentra la cabecera aunque caiga mucho más
+    /// allá de 64 KiB, como en la raíz real de la pasada, y la
+    /// cola conservada sigue acotada.
+    #[tokio::test]
+    async fn el_drenaje_encuentra_la_cabecera_lejos() {
+        let mut salida = "x".repeat(200_000);
+        salida.push_str("\n---web.service---\n[Service]\n");
+        let drenada = drenar(
+            std::io::Cursor::new(salida.into_bytes()),
+            vec![
+                "---web.service---".to_owned(),
+                "---otra.service---".to_owned(),
+            ],
+        )
+        .await;
+        assert_eq!(drenada.encontradas, vec![true, false]);
+        assert!(drenada.recortada);
+        assert!(drenada.cola.len() <= super::SALIDA_ENSENADA);
     }
 
     /// Una salida corta se enseña entera, errores primero.
     #[test]
     fn la_salida_corta_se_ensena_entera() {
         assert_eq!(
-            salida_ensenada(b"fallo\n", b"unidad generada\n"),
+            salida_ensenada(
+                &flujo(b"fallo\n", false),
+                &flujo(b"unidad generada\n", false)
+            ),
             "fallo\nunidad generada"
         );
     }
@@ -1072,5 +1159,43 @@ mod tests {
             "{mensaje}"
         );
         assert!(mensaje.contains("no se cae a otra ruta"), "{mensaje}");
+    }
+
+    /// Raíz grande de verdad: el generador imprime mucho más
+    /// de 64 KiB de unidades vecinas antes del bloque del
+    /// candidato y el candidato válido se acepta. Es la
+    /// regresión de la pasada del 2027-01-02.
+    #[tokio::test]
+    async fn raiz_grande_no_rechaza_al_candidato() {
+        let (dir, ruta) = generador_de_mentira(
+            "head -c 200000 /dev/zero | tr '\\0' x; echo; echo '---web.service---'; echo '[Service]'",
+        );
+        let generador = GeneradorQuadlet::new(Some(ruta), None, None);
+        generador
+            .validar(dir.path(), "web.container", "[Container]\nImage=nginx\n")
+            .await
+            .expect("el bloque lejos valida");
+    }
+
+    /// Sin el bloque, aunque la salida sea larga, se rechaza
+    /// nombrando el archivo y con la salida enseñada acotada.
+    #[tokio::test]
+    async fn sin_bloque_se_rechaza_con_salida_acotada() {
+        let (dir, ruta) = generador_de_mentira(
+            "head -c 200000 /dev/zero | tr '\\0' x; echo; echo '---otra.service---'",
+        );
+        let generador = GeneradorQuadlet::new(Some(ruta), None, None);
+        let error = generador
+            .validar(dir.path(), "web.container", "[Container]\nImage=nginx\n")
+            .await
+            .expect_err("sin bloque no valida");
+        match error {
+            crate::editor::EditorError::NoValida { salida, file_name } => {
+                assert_eq!(file_name.as_deref(), Some("web.container"));
+                assert!(salida.contains("web.container"), "{salida}");
+                assert!(salida.len() < 10_000, "{}", salida.len());
+            }
+            otro => panic!("se esperaba rechazo del generador: {otro:?}"),
+        }
     }
 }

@@ -206,7 +206,9 @@ podman run --rm --userns=keep-id \
   el generador del anfitrión en `--dryrun` y en contexto —la raíz
   entera en un temporal con el candidato sustituido, exigiendo el
   bloque de la unidad esperada porque el generador sale con cero
-  también cuando no parsea nada—. Sin generador alcanzable no se
+  también cuando no parsea nada, drenando la salida entera en
+  flujo: con la raíz entera en contexto el bloque puede caer
+  mucho más allá de cualquier prefijo acotado—. Sin generador alcanzable no se
   guarda ningún Quadlet y el editor es de solo lectura con el
   motivo; los referenciados sí se guardan, con copia, huella y
   atomicidad pero sin generador ni recarga. Nunca una segunda

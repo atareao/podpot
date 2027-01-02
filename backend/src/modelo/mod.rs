@@ -822,6 +822,7 @@ pub async fn construir_con_inventario(
         foto,
         &identidad,
         config.home_dir.as_deref(),
+        config.runtime_dir.as_deref(),
         aviso_temporizador.as_deref(),
     );
     (instantanea, inventario)
@@ -894,6 +895,7 @@ pub async fn construir_para_limpieza(
         foto_para_modelo,
         &identidad,
         config.home_dir.as_deref(),
+        config.runtime_dir.as_deref(),
         Some(AVISO_TEMPORIZADOR_DESCONOCIDO),
     );
     FotoParaLimpieza {
@@ -1084,6 +1086,28 @@ pub fn construir_desde_con_home(
     home: Option<&Path>,
     aviso_temporizador: Option<&str>,
 ) -> InstantaneaModelo {
+    construir_desde_con_home_y_runtime(
+        descubrimiento,
+        unidades,
+        inventario,
+        identidad_propia,
+        home,
+        None,
+        aviso_temporizador,
+    )
+}
+
+/// Como [`construir_desde_con_home`], con el directorio de
+/// ejecución del despliegue para expandir `%t`.
+pub fn construir_desde_con_home_y_runtime(
+    descubrimiento: Descubrimiento,
+    unidades: Result<Vec<UnidadCargada>, ()>,
+    inventario: Result<Inventario, ()>,
+    identidad_propia: Option<(&str, &str)>,
+    home: Option<&Path>,
+    runtime: Option<&Path>,
+    aviso_temporizador: Option<&str>,
+) -> InstantaneaModelo {
     let declarada = identidad_propia.map(|(unit, quadlet)| IdentidadPropia {
         unit: unit.to_owned(),
         quadlet: quadlet.to_owned(),
@@ -1095,6 +1119,7 @@ pub fn construir_desde_con_home(
         inventario,
         &identidad,
         home,
+        runtime,
         aviso_temporizador,
     )
 }
@@ -1106,6 +1131,7 @@ fn construir_desde_identidad(
     inventario: Result<Inventario, ()>,
     identidad: &IdentidadResuelta,
     home: Option<&Path>,
+    runtime: Option<&Path>,
     aviso_temporizador: Option<&str>,
 ) -> InstantaneaModelo {
     let raiz = descubrimiento.raiz.clone();
@@ -1164,7 +1190,14 @@ fn construir_desde_identidad(
         .collect();
 
     marcar_conflictos(&mut preparados);
-    resolver_referencias(&mut preparados, &inventario, podman_ok, &raiz, home);
+    resolver_referencias(
+        &mut preparados,
+        &inventario,
+        podman_ok,
+        &raiz,
+        home,
+        runtime,
+    );
 
     // Objetos reclamados por algún archivo o declaración: lo que no
     // esté aquí y esté en el inventario es externo.
@@ -1431,6 +1464,7 @@ fn resolver_referencias(
     podman_ok: bool,
     raiz: &Path,
     home: Option<&Path>,
+    runtime: Option<&Path>,
 ) {
     let mut indices = Indices {
         por_archivo: BTreeMap::new(),
@@ -1481,6 +1515,7 @@ fn resolver_referencias(
                 indices: &indices,
                 raiz,
                 home,
+                runtime,
             };
             let referencia = resolver_una(
                 preparado,
@@ -1552,6 +1587,7 @@ struct ContextoResolucion<'a> {
     indices: &'a Indices,
     raiz: &'a Path,
     home: Option<&'a Path>,
+    runtime: Option<&'a Path>,
 }
 
 /// Resuelve una referencia declarada concreta.
@@ -1968,10 +2004,17 @@ fn resolver_archivo_sistema(
 
 /// Expande una ruta declarada a absoluta, o dice por qué no puede.
 ///
-/// `%h` y `~` salen del HOME del despliegue, `%%` es un porcentaje
-/// literal y un relativo se resuelve contra la raíz. Cualquier otro
-/// especificador no se adivina: el motivo viaja a la ficha.
-fn expandir_ruta(ruta: &str, raiz: &Path, home: Option<&Path>) -> Result<PathBuf, String> {
+/// `%h` y `~` salen del HOME del despliegue, `%t` de su
+/// directorio de ejecución, `%%` es un porcentaje literal y un
+/// relativo se resuelve contra la raíz. Cualquier otro
+/// especificador no se adivina, ni `%h` o `%t` sin el dato que
+/// los expande: el motivo viaja a la ficha.
+fn expandir_ruta(
+    ruta: &str,
+    raiz: &Path,
+    home: Option<&Path>,
+    runtime: Option<&Path>,
+) -> Result<PathBuf, String> {
     let ruta = ruta.trim();
     let mut expandida = String::new();
     let mut resto = ruta;
@@ -2003,6 +2046,15 @@ fn expandir_ruta(ruta: &str, raiz: &Path, home: Option<&Path>) -> Result<PathBuf
                     );
                 };
                 expandida.push_str(&home.display().to_string());
+            }
+            Some('t') => {
+                let Some(runtime) = runtime else {
+                    return Err(
+                        "usa %t pero el despliegue no declara directorio de ejecución para expandirlo"
+                            .to_owned(),
+                    );
+                };
+                expandida.push_str(&runtime.display().to_string());
             }
             Some(otro) => {
                 return Err(format!(
@@ -2074,7 +2126,7 @@ fn resolver_ruta(
     let mut referencia = referencia_base(clave, valor, "filesystem", "accessible");
     referencia.target_name = Some(ruta.to_owned());
 
-    let absoluta = match expandir_ruta(ruta, contexto.raiz, contexto.home) {
+    let absoluta = match expandir_ruta(ruta, contexto.raiz, contexto.home, contexto.runtime) {
         Ok(absoluta) => absoluta,
         Err(motivo) => {
             referencia.resolution = "inaccessible".to_owned();
@@ -2082,7 +2134,7 @@ fn resolver_ruta(
             preparado.marcar(
                 "inaccessible_reference",
                 format!("la referencia {clave}={valor} {motivo}"),
-                Some("corregir la ruta o declarar el HOME del despliegue"),
+                Some("corregir la ruta o declarar el HOME y el directorio de ejecución del despliegue"),
             );
             return referencia;
         }
@@ -3936,6 +3988,59 @@ mod tests {
         assert_eq!(quadlet.resolution, "accessible");
         assert!(!quadlet.editable);
         assert_eq!(quadlet.target_id.as_deref(), Some("vecino.container"));
+    }
+
+    /// El montaje canónico `Volume=%t:%t` se resuelve con el
+    /// directorio de ejecución del despliegue y no acusa al
+    /// despliegue recomendado, como en la pasada del
+    /// 2027-01-02. Sin directorio conocido, el test anterior
+    /// ya cubre el no accesible con motivo.
+    #[test]
+    fn volumen_runtime_se_expande_con_el_directorio_de_ejecucion() {
+        let dir = tempfile::tempdir().expect("temporal");
+        let raiz = dir.path().join("quadlets");
+        let runtime = dir.path().join("run-user");
+        std::fs::create_dir_all(&raiz).expect("raíz");
+        std::fs::create_dir_all(&runtime).expect("runtime");
+        std::fs::write(runtime.join("web.env"), "CLAVE=valor\n").expect("env");
+        std::fs::write(
+            raiz.join("podpot.container"),
+            "[Container]\nImage=localhost/podpot:prueba\nVolume=%t:%t\nEnvironmentFile=%t/web.env\n",
+        )
+        .expect("propia");
+
+        let foto = construir_desde_con_home_y_runtime(
+            descubrir(&raiz),
+            Ok(Vec::new()),
+            Ok(Inventario::default()),
+            None,
+            None,
+            Some(&runtime),
+            None,
+        );
+        let propia = &foto.services[0];
+        assert!(
+            !codigos(&propia.discrepancies).contains(&"inaccessible_reference"),
+            "{:?}",
+            propia.discrepancies
+        );
+        let volumen = propia
+            .references
+            .iter()
+            .find(|referencia| referencia.key == "Volume")
+            .expect("volumen");
+        assert_eq!(volumen.resolution, "not_regular_file");
+        assert_eq!(
+            volumen.file_path.as_deref(),
+            Some(runtime.display().to_string().as_str())
+        );
+        let env = propia
+            .references
+            .iter()
+            .find(|referencia| referencia.key == "EnvironmentFile")
+            .expect("env");
+        assert_eq!(env.resolution, "accessible");
+        assert!(env.editable);
     }
 
     /// Un referenciado más nuevo que el arranque marca pendiente el
