@@ -1,5 +1,7 @@
 # Renovación deslizante de la sesión
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 
 Follow-up OIDC: la sesión local se renueva sola cuando está a punto de caducar. Si al JWT le quedan 2 h o menos de sus 8 h, el *gate* emite una cookie nueva con la misma identidad y vida completa. Así el operador no vuelve a la portada en mitad de una jornada.

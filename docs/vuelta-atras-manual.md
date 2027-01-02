@@ -1,5 +1,7 @@
 # Vuelta atrás manual
 
+[English](vuelta-atras-manual.en.md)
+
 Estado: hecho en el PR 6 de la fase 5, fusionado en el
 #117, con la vuelta atrás automática en el PR 7
 —ver `docs/vuelta-atras-automatica.md`— y la fase 5

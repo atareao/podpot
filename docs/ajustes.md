@@ -1,5 +1,7 @@
 # Ajustes en HOME
 
+[English](ajustes.en.md)
+
 Estado: hecho en el PR 1 de la fase 5, con la política
 por defecto mandando desde el PR 2: afecta a los
 servicios nuevos y se puede aplicar a los existentes
@@ -42,12 +44,13 @@ persistencia en memoria ni dentro del contenedor.
 ## Qué se guarda
 
 - Política por defecto de servicios nuevos: sin
-  autoactualización, registro o local. Todavía no se
-  aplica a ningún servicio.
+  autoactualización, registro o local. Manda en la
+  plantilla de cada servicio nuevo y se puede aplicar a
+  los existentes con lista exacta y confirmación.
 - Comprobación periódica: apagada, cada hora, cada 6
   horas, diaria o semanal el lunes, con hora elegida
-  para la diaria y la semanal. Todavía no comprueba
-  nada.
+  para la diaria y la semanal. Manda desde el guardado,
+  coordinada con el temporizador nativo.
 - Aviso por webhook de actualización disponible,
   apagado por defecto.
 - URL del webhook de fallida y recuperación, vacía para
@@ -57,10 +60,9 @@ persistencia en memoria ni dentro del contenedor.
   lo expreso manda desde el guardado, al instante y sin
   reiniciar, desde el selector de la cabecera o desde
   esta página, sobre la misma preferencia. Cambiarlo no
-  pide reautenticación y queda en el registro. El shell,
-  la principal sin tarjetas y esta página ya son
-  bilingües; el resto del panel sigue en español hasta
-  el PR siguiente.
+  pide reautenticación y queda en el registro. El panel
+  entero ya es bilingüe y las guías vivas también, con
+  su gemela en el otro idioma.
 - Ventana de vuelta atrás automática, de 1 a 60
   minutos —manda al armar la observación, sin reescribir
   ventanas abiertas—, y plazo de protección de

@@ -1,5 +1,7 @@
 # FEATURE-004 — phase1-model
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 > Implementación de la fase 1 del plan `plans/PLAN-033-ARCHIVED.md`, en
 > seis PR secuenciales a `development` (#85 a #89 y el PR 6 de
 > retirada). Estado: **entregada en `development`** al fusionar el

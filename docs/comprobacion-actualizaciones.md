@@ -1,5 +1,7 @@
 # Comprobación de actualizaciones sin descargar
 
+[English](comprobacion-actualizaciones.en.md)
+
 Estado: hecho en el PR 4 de la fase 5, con actualizar
 desde la lista y la comprobación periódica en el PR 5
 —ver `docs/actualizacion-global-periodica.md`—; la

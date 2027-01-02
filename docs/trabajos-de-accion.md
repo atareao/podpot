@@ -1,5 +1,7 @@
 # Trabajos de acción
 
+[English](trabajos-de-accion.en.md)
+
 Accionar ya no bloquea la petición: Start, Stop y Restart de
 tarjeta, servicio y recurso nacen como trabajos en segundo plano
 con progreso en directo y salida mezclada en los logs de la
@@ -52,7 +54,7 @@ corría y cambió de digest; ver
   tarjetas deja su salida solo en el trabajo.
 - Cada elemento se registra en el journal de podpot con usuario,
   tarjeta, acción y resultado, sin contenido ni secretos. La
-  vista de últimas acciones llega en el PR 6 de la fase 3.
+  vista de últimas acciones lo enseña en la principal.
 
 ## Ventana y reinicio
 

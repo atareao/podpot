@@ -1,5 +1,7 @@
 # Down con lista exacta
 
+[English](down-con-lista-exacta.en.md)
+
 Down baja una tarjeta entera como en dockrs: para sus
 contenedores y retira la red que solo ella usa. Parar la
 unidad ya borra el contenedor, pero la red sobrevive salvo

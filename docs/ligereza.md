@@ -1,5 +1,7 @@
 # Ligereza de podpot: método y línea base
 
+[English](ligereza.en.md)
+
 Podpot no promete una cifra de consumo: la mide y la publica. No hay
 presupuesto de memoria ni de CPU fijado de antemano; hay método, medición
 con condiciones y una tabla que se rellena con datos reales. Sin medición
@@ -26,7 +28,7 @@ La medición se hace sobre el despliegue real, con el ejemplo Quadlet de
    con la comprobación periódica armada, durante una comprobación sin
    descargar, con vigilancia de vuelta atrás en ventana y con el
    despliegue completo montado —HOME entero, journal y generador— y,
-   cuando exista, con los diccionarios del bilingüismo cargados. Una
+   con los diccionarios del bilingüismo cargados. Una
    condición que no se midió se dice no medida, no se hereda de otra.
 6. Cada estado se mide con muestras repetidas, no con una foto: el script
    toma una muestra por segundo durante el tiempo pedido y deja la serie

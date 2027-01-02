@@ -1,5 +1,7 @@
 # autodesplazamiento-visor-registros — contrato del scroll del visor de logs
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 
 Especifica el **autodesplazamiento condicional** del visor de registros (un comportamiento heredado que no estaba escrito) y **estabiliza su prueba**, que fallaba de forma intermitente en CI. No cambia el comportamiento del componente.

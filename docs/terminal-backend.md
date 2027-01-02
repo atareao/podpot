@@ -1,5 +1,7 @@
 # Terminal en el panel y en backend
 
+[English](terminal-backend.en.md)
+
 La terminal entra solo dentro del contenedor de un
 servicio en marcha, con la shell que el contenedor tenga
 y el usuario que ya usa. Nada de terminal en el

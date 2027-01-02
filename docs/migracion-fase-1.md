@@ -1,5 +1,7 @@
 # Migración a la fase 1 de podpot: de stacks a etiquetas
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 Guía para pasar del modelo anterior —agrupación por prefijo de
 nombre y `groups.toml`— al modelo de la fase 1: tarjetas por
 `Label=podpot.stack`, recursos sin dueña y tres verdades. No hay

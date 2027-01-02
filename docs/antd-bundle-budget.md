@@ -1,5 +1,7 @@
 # antd-bundle-budget — presupuesto de tamaño por chunk de Ant Design
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 Optimización del bundle de producción del panel para que cada chunk atribuible a Ant Design (`vendor-antd`, `vendor-antd-rc`) quede por debajo de 500 kB raw, **sin eliminar ni sustituir Ant Design**. Cierra el issue #56 (deuda 2) vía PR #57.
 

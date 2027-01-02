@@ -9,7 +9,8 @@
 #   systemctl --user daemon-reload
 #   systemctl --user start podpot.service
 #
-# Guía completa: docs/despliegue.md en el repositorio. El editor
+# Guía completa: docs/despliegue.md en el repositorio —en inglés,
+# docs/despliegue.en.md; cada guía viva tiene su gemela—. El editor
 # seguro: docs/editor-seguro.md. Los logs de journald y su montaje:
 # docs/logs-journald.md. Ajustes y estado en HOME: docs/ajustes.md.
 # Temporizador nativo: docs/temporizador-autoactualizacion.md.

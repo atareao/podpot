@@ -1,5 +1,7 @@
 # Webhook de fallida, recuperación, disponible y vuelta atrás
 
+[English](webhook.en.md)
+
 Estado: hecho en el PR 7 de la fase 3, mudado a Ajustes
 en el PR 1 de la fase 5 y con aviso de actualización
 disponible una vez por digest nuevo desde el PR 5, solo

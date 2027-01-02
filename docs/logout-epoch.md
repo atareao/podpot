@@ -1,5 +1,7 @@
 # Logout epoch — revocación server-side
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 
 Seguimiento de `refresh-sesion-deslizante` (issue #58): cierra la carrera *logout ↔ renovación* que dejaba abierta la renovación deslizante. Antes, si el usuario cerraba sesión y había una petición en vuelo pidiendo una renovación automática, esta podía resucitar la sesión incluso después del cierre. El operador veía el logout como efectivo pero seguía dentro hasta que caducaba el token.

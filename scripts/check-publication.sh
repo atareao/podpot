@@ -21,8 +21,8 @@
 # archivar, despliegue completo, generador gobernado,
 # diagnóstico SELinux o identidad automática vendidos
 # como pendientes, publicación preparada o botón de
-# versión vendidos como pendientes, bilingüismo o cierre
-# de la fase 6 vendidos como hechos o release como
+# versión vendidos como pendientes, documentación bilingüe vendida como pendiente, cierre
+# de la fase 6 vendido como hecho o release como
 # hecha o autorizada.
 set -uo pipefail
 
@@ -178,7 +178,7 @@ fi
 if [ ! -f docs/editor-seguro.md ]; then
     fail "falta la guía del editor seguro"
 else
-    grep -q 'docs/editor-seguro\.md' README.md \
+    grep -q 'docs/editor-seguro\.en\.md' README.md \
         || fail "README.md no enlaza la guía del editor seguro"
     grep -q 'docs/editor-seguro\.md' README.es.md \
         || fail "README.es.md no enlaza la guía del editor seguro"
@@ -212,7 +212,7 @@ fi
 if [ ! -f docs/webhook.md ]; then
     fail "falta la guía del webhook"
 else
-    grep -q 'docs/webhook\.md' README.md \
+    grep -q 'docs/webhook\.en\.md' README.md \
         || fail "README.md no enlaza la guía del webhook"
     grep -q 'docs/webhook\.md' README.es.md \
         || fail "README.es.md no enlaza la guía del webhook"
@@ -252,7 +252,7 @@ for guia in consumo-colector terminal-backend limpieza-protegida; do
     if [ ! -f "docs/${guia}.md" ]; then
         fail "falta la guía de la fase 4 docs/${guia}.md"
     else
-        grep -q "docs/${guia}\\.md" README.md \
+        grep -q "docs/${guia}\.en\.md" README.md \
             || fail "README.md no enlaza la guía docs/${guia}.md"
         grep -q "docs/${guia}\\.md" README.es.md \
             || fail "README.es.md no enlaza la guía docs/${guia}.md"
@@ -285,7 +285,7 @@ fi
 if [ ! -f docs/ajustes.md ]; then
     fail "falta la guía de Ajustes docs/ajustes.md"
 else
-    grep -q 'docs/ajustes\.md' README.md \
+    grep -q 'docs/ajustes\.en\.md' README.md \
         || fail "README.md no enlaza la guía de Ajustes"
     grep -q 'docs/ajustes\.md' README.es.md \
         || fail "README.es.md no enlaza la guía de Ajustes"
@@ -316,7 +316,7 @@ fi
 if [ ! -f docs/politica-autoactualizacion.md ]; then
     fail "falta la guía de política docs/politica-autoactualizacion.md"
 else
-    grep -q 'docs/politica-autoactualizacion\.md' README.md \
+    grep -q 'docs/politica-autoactualizacion\.en\.md' README.md \
         || fail "README.md no enlaza la guía de política"
     grep -q 'docs/politica-autoactualizacion\.md' README.es.md \
         || fail "README.es.md no enlaza la guía de política"
@@ -336,7 +336,7 @@ fi
 if [ ! -f docs/temporizador-autoactualizacion.md ]; then
     fail "falta la guía del temporizador docs/temporizador-autoactualizacion.md"
 else
-    grep -q 'docs/temporizador-autoactualizacion\.md' README.md \
+    grep -q 'docs/temporizador-autoactualizacion\.en\.md' README.md \
         || fail "README.md no enlaza la guía del temporizador"
     grep -q 'docs/temporizador-autoactualizacion\.md' README.es.md \
         || fail "README.es.md no enlaza la guía del temporizador"
@@ -353,7 +353,7 @@ fi
 if [ ! -f docs/comprobacion-actualizaciones.md ]; then
     fail "falta la guía de comprobación docs/comprobacion-actualizaciones.md"
 else
-    grep -q 'docs/comprobacion-actualizaciones\.md' README.md \
+    grep -q 'docs/comprobacion-actualizaciones\.en\.md' README.md \
         || fail "README.md no enlaza la guía de comprobación"
     grep -q 'docs/comprobacion-actualizaciones\.md' README.es.md \
         || fail "README.es.md no enlaza la guía de comprobación"
@@ -365,7 +365,7 @@ fi
 if [ ! -f docs/actualizacion-global-periodica.md ]; then
     fail "falta la guía global docs/actualizacion-global-periodica.md"
 else
-    grep -q 'docs/actualizacion-global-periodica\.md' README.md \
+    grep -q 'docs/actualizacion-global-periodica\.en\.md' README.md \
         || fail "README.md no enlaza la guía global"
     grep -q 'docs/actualizacion-global-periodica\.md' README.es.md \
         || fail "README.es.md no enlaza la guía global"
@@ -381,7 +381,7 @@ fi
 if [ ! -f docs/vuelta-atras-manual.md ]; then
     fail "falta la guía de vuelta atrás docs/vuelta-atras-manual.md"
 else
-    grep -q 'docs/vuelta-atras-manual\.md' README.md \
+    grep -q 'docs/vuelta-atras-manual\.en\.md' README.md \
         || fail "README.md no enlaza la guía de vuelta atrás"
     grep -q 'docs/vuelta-atras-manual\.md' README.es.md \
         || fail "README.es.md no enlaza la guía de vuelta atrás"
@@ -400,7 +400,7 @@ fi
 if [ ! -f docs/vuelta-atras-automatica.md ]; then
     fail "falta la guía de vuelta automática docs/vuelta-atras-automatica.md"
 else
-    grep -q 'docs/vuelta-atras-automatica\.md' README.md \
+    grep -q 'docs/vuelta-atras-automatica\.en\.md' README.md \
         || fail "README.md no enlaza la guía de vuelta automática"
     grep -q 'docs/vuelta-atras-automatica\.md' README.es.md \
         || fail "README.es.md no enlaza la guía de vuelta automática"
@@ -418,11 +418,11 @@ fi
 if grep -qE 'fase 5 en curso|cierre pendiente' AGENTS.md; then
     fail "AGENTS.md vende la fase 5 como en curso o con el cierre pendiente"
 fi
-if grep -qiE 'bilingual interface is in|phase 6 is closed|release is authorized' README.md; then
-    fail "README.md vende el bilingüismo, el cierre de la fase 6 o la release como hechos"
+if grep -qiE 'phase 6 is closed|release is authorized' README.md; then
+    fail "README.md vende el cierre de la fase 6 o la release como hechos"
 fi
-if grep -qiE 'interfaz bilingüe ya está|fase 6 está cerrada|release está autorizada' README.es.md; then
-    fail "README.es.md vende el bilingüismo, el cierre de la fase 6 o la release como hechos"
+if grep -qiE 'fase 6 está cerrada|release está autorizada' README.es.md; then
+    fail "README.es.md vende el cierre de la fase 6 o la release como hechos"
 fi
 
 # Fase 6 PR 1: el despliegue completo es el estado y su
@@ -430,7 +430,7 @@ fi
 if [ ! -f docs/despliegue.md ]; then
     fail "falta la guía de despliegue docs/despliegue.md"
 else
-    grep -q 'docs/despliegue\.md' README.md \
+    grep -q 'docs/despliegue\.en\.md' README.md \
         || fail "README.md no enlaza la guía de despliegue"
     grep -q 'docs/despliegue\.md' README.es.md \
         || fail "README.es.md no enlaza la guía de despliegue"
@@ -474,7 +474,7 @@ fi
 if [ ! -f docs/publicacion.md ]; then
     fail "falta la guía de publicación docs/publicacion.md"
 else
-    grep -q 'docs/publicacion\.md' README.md \
+    grep -q 'docs/publicacion\.en\.md' README.md \
         || fail "README.md no enlaza la guía de publicación"
     grep -q 'docs/publicacion\.md' README.es.md \
         || fail "README.es.md no enlaza la guía de publicación"
@@ -498,24 +498,61 @@ if grep -qiE 'publicación preparada con botón de versión \(fase 6\)|la releas
     fail "el escaparate vende la publicación preparada como pendiente o la release como hecha"
 fi
 
-# Fase 6 PR 5: el panel entero bilingüe es el estado;
-# venderlo como pendiente o las guías bilingües como
-# hechas es el fallo.
+# Fase 6 PR 6: panel entero y guías vivas bilingües
+# son el estado; venderlos como pendientes o el cierre
+# o la release como hechos es el fallo. Paridad de
+# guías vivas guardada: gemela, enlace mutuo y mismo
+# número de secciones; históricos con nota de archivo.
 grep -qi 'the whole panel is bilingual' README.md \
     || fail "README.md no dice el panel entero bilingüe como estado"
 grep -qi 'el panel entero ya es bilingüe' README.es.md \
     || fail "README.es.md no dice el panel entero bilingüe como estado"
+grep -qi 'living guides are bilingual' README.md \
+    || fail "README.md no dice las guías vivas bilingües como estado"
+grep -qi 'las guías vivas también son' README.es.md \
+    || fail "README.es.md no dice las guías vivas bilingües como estado"
 grep -qi 'idioma del panel' docs/ajustes.md \
     || fail "la guía de ajustes no trata el idioma"
-if grep -qiE 'whole panel bilingual.*next PR|stay in Spanish until|bilingual guides are in|bilingual documentation is in' README.md; then
-    fail "README.md vende el panel entero bilingüe como pendiente o la documentación bilingüe como hecha"
+if grep -qiE 'whole panel bilingual.*next PR|stay in Spanish until|bilingual guides \(phase 6\)|guides are not bilingual|phase 6 is closed|release is authorized' README.md; then
+    fail "README.md vende el bilingüismo como pendiente o el cierre o la release como hechos"
 fi
-if grep -qiE 'siguen en español hasta el PR|panel entero bilingüe.*PR siguiente|guías bilingües ya están|documentación bilingüe ya está' README.es.md docs/ajustes.md; then
-    fail "el escaparate vende el panel entero bilingüe como pendiente o la documentación bilingüe como hecha"
+if grep -qiE 'siguen en español hasta el PR|panel entero bilingüe.*PR siguiente|las guías bilingües \(fase 6\)|guías todavía no son bilingües|fase 6 está cerrada|release está autorizada' README.es.md docs/ajustes.md; then
+    fail "el escaparate vende el bilingüismo como pendiente o el cierre o la release como hechos"
 fi
+guias_vivas="despliegue publicacion editor-seguro ajustes logs-journald limpieza-protegida ligereza webhook trabajos-de-accion down-con-lista-exacta build-separado update-manual ultimas-acciones consumo-colector terminal-backend politica-autoactualizacion temporizador-autoactualizacion comprobacion-actualizaciones actualizacion-global-periodica vuelta-atras-manual vuelta-atras-automatica"
+for guia in ${guias_vivas}; do
+    if [ ! -f "docs/${guia}.md" ] || [ ! -f "docs/${guia}.en.md" ]; then
+        fail "guía viva sin gemela: docs/${guia}.md / docs/${guia}.en.md"
+        continue
+    fi
+    grep -q "](${guia}\.en\.md)" "docs/${guia}.md" \
+        || fail "docs/${guia}.md no enlaza su gemela inglesa"
+    grep -q "](${guia}\.md)" "docs/${guia}.en.md" \
+        || fail "docs/${guia}.en.md no enlaza su gemela española"
+    grep -q "docs/${guia}\.en\.md" README.md \
+        || fail "README.md no enlaza la guía viva docs/${guia}.en.md"
+    grep -q "docs/${guia}\.md" README.es.md \
+        || fail "README.es.md no enlaza la guía viva docs/${guia}.md"
+    secciones_es="$(grep -cE '^#{2,} ' "docs/${guia}.md")"
+    secciones_en="$(grep -cE '^#{2,} ' "docs/${guia}.en.md")"
+    if [ "${secciones_es}" != "${secciones_en}" ]; then
+        fail "paridad de secciones descasada en ${guia}: ${secciones_es} es / ${secciones_en} en"
+    fi
+done
+for doc in docs/*.md; do
+    case "${doc}" in
+        *.en.md) continue ;;
+    esac
+    base="$(basename "${doc}" .md)"
+    case " ${guias_vivas} " in
+        *" ${base} "*) continue ;;
+    esac
+    grep -q 'Nota de archivo' "${doc}" \
+        || fail "${doc} es histórico o interno sin nota de archivo"
+done
 
 if [ "${failures}" -gt 0 ]; then
     echo "❌ Publicación no válida: ${failures} problema(s)." >&2
     exit 1
 fi
-echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo con generador gobernado, diagnóstico SELinux, identidad automática y publicación preparada con botón de versión y panel entero bilingüe de la fase 6 como estado, sin vender la documentación bilingüe, el cierre de la fase 6 ni la release."
+echo "✅ Publicación válida: MIT, versión ${cargo_version} alineada, sin compose ni \$HOME literal, ejemplo Quadlet de despliegue completo con cerradura completa, modelo de la fase 1, editor seguro de la fase 2, acciones completas con webhook de la fase 3, consumo, terminal y limpieza protegida de la fase 4, actualizaciones gobernadas con Ajustes de la fase 5 y despliegue completo con generador gobernado, diagnóstico SELinux, identidad automática y publicación preparada con botón de versión y panel entero bilingüe de la fase 6 como estado, con guías vivas bilingües de paridad guardada e históricos con nota de archivo, sin vender el cierre de la fase 6 ni la release."

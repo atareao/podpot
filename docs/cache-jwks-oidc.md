@@ -1,5 +1,7 @@
 # Caché de JWKS en el módulo OIDC
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 ## Qué es
 
 Deja de pedir el `jwks_uri` al proveedor de identidad en **cada callback** del flujo OIDC. Antes, `verificar_id_token` llamaba de forma incondicional a `fetch_jwks(&discovery.jwks_uri)`: una petición HTTP por login, aunque la clave del `kid` no hubiera cambiado y el conjunto se acabase de descargar. Se añade una **caché del JWKS** en `AuthState`, análoga a la caché del descubrimiento que ya existía (`discovery_cached`), pero con una diferencia que manda: el conjunto **caduca** (TTL) y además se refresca ante un `kid` desconocido, de modo que una rotación de claves no reinicie el TTL ni obligue a esperar.

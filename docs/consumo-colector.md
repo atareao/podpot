@@ -1,5 +1,7 @@
 # Colector de consumo
 
+[English](consumo-colector.en.md)
+
 Estado: hecho en los PR 1 y 2 de la fase 4. El colector
 mide en el backend y el panel enseña cifras por tarjeta,
 servicio y externo, con gráfica de los últimos 2 minutos

@@ -1,5 +1,7 @@
 # FEATURE-005 — phase2-editor
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 > Implementación de la fase 2 del plan `plans/PLAN-034-ARCHIVED.md`,
 > en seis PR secuenciales a `development` (#91 a #95 y el PR 6 de
 > cierre). Estado: **entregada en `development`** al fusionar el

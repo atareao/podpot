@@ -1,5 +1,7 @@
 # autenticacion-oidc — inicio de sesión OIDC opcional
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 > **Documento histórico.** Describe OIDC opcional como estado deseado, superado por la especificación
 > nueva y por la fase 0 (`plans/PLAN-032.md`). Se conserva como historia;
 > no es la vía vigente.

@@ -1,5 +1,6 @@
 # ux-alloy-dashboard — UX de alloy en el panel de unidades
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
 
 > **Documento histórico.** Describe el panel de unidades anterior a la fase 1, con agrupación por stack y componentes ya retirados; el panel vigente es el de tarjetas del modelo. Se conserva como historia;
 > no es la vía vigente.

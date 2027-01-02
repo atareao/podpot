@@ -1,5 +1,7 @@
 # Política de autoactualización
 
+[English](politica-autoactualizacion.en.md)
+
 Estado: hecho en el PR 2 de la fase 5, con el
 temporizador nativo gobernado y la página de
 actualizaciones hechos en el PR 3 y la comprobación

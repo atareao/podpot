@@ -1,5 +1,7 @@
 # FEATURE-001 — bootstrap-core
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 > **Documento histórico.** Describe compose y SQLite como vía vigente, superado por la especificación
 > nueva y por la fase 0 (`plans/PLAN-032.md`). Se conserva como historia;
 > no es la vía vigente.

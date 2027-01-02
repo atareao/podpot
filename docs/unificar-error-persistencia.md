@@ -1,5 +1,7 @@
 # Unificar el error de persistencia
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
+
 > **Documento histórico.** SQLite se retiró entera en el PR 2 de la fase 0
 > (change OpenSpec `remove-sqlite`): ya no hay variante `Persistencia` ni
 > registro en base; crear, editar y borrar dependen del fichero y de la

@@ -244,15 +244,23 @@ crear, diálogos, limpieza, actualizaciones, terminal,
 registros y errores de usuario por código, con la salida
 cruda de las herramientas tal cual—, preferencia de
 idioma en Ajustes y selector en la cabecera aplicados al
-instante sin reiniciar. Lo que podpot **todavía no es**:
-las guías bilingües (fase 6).
+instante sin reiniciar. Las guías vivas también son
+bilingües: el README en inglés es la puerta principal,
+esta versión en español va enlazada arriba y cada guía
+viva tiene su gemela en el otro idioma, enlazada al
+principio de ambas y con paridad guardada. Los
+documentos históricos e internos se quedan en español
+con nota de archivo, sin fingirse bilingües. Lo que
+podpot **todavía no es**: una fase 6 cerrada ni una
+release.
 Las fases 0
 (seguridad y publicación), 1 (el modelo nuevo), 2 (editor
 seguro y ciclo de vida por capas), 3 (acciones completas y
 logs de journald), 4 (consumo, terminal y limpieza
 protegida) y 5 (actualizaciones gobernadas y ajustes)
 están cerradas en `development`; la fase 6 está en curso
-con sus PR 1, 2, 3, 4 y 5 hechos; ver
+con sus PR 1, 2, 3, 4, 5 y 6 hechos y solo el cierre
+pendiente; ver
 `plans/PLAN-033-ARCHIVED.md`,
 `plans/PLAN-034-ARCHIVED.md`, `plans/PLAN-035-ARCHIVED.md`,
 `plans/PLAN-036-ARCHIVED.md`, `plans/PLAN-037-ARCHIVED.md`

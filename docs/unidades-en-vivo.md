@@ -1,5 +1,6 @@
 # unidades-en-vivo — panel en vivo con SSE
 
+*Nota de archivo: documento histórico o interno conservado solo en español. Las guías vivas están en español e inglés; esta no se finge bilingüe.*
 
 > **Documento histórico.** Describe el canal SSE del listado viejo de unidades, retirado al cerrar la fase 1: el canal vigente es el del modelo, `GET /api/v1/model/stream`. Se conserva como historia;
 > no es la vía vigente.
