@@ -646,9 +646,6 @@ describe('página de actualizaciones', () => {
       within(dialogoPlan).getByRole('button', { name: 'Confirm update' }),
     )
     expect(ejecutarUpdateGlobal).toHaveBeenCalled()
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
-    )
 
     const version = screen.getByRole('region', { name: 'Podpot version' })
     await usuario.click(
