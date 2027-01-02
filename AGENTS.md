@@ -227,6 +227,16 @@ podman run --rm --userns=keep-id \
   libre del cliente; lo no declarado no se abre, lo no accesible
   dice el montaje exacto que falta y un enlace se edita en su
   destino diciéndolo. Abrir también pide reautenticación reciente.
+- **PodmanArgs y limpieza, lista cerrada**: en
+  `.container`, `PodmanArgs=` solo deja limpiar si cada
+  argumento está en la lista cerrada de permitidos sin
+  referencia a objetos ni rutas, con la forma del valor
+  comprobada; desconocido, inválido o tokenización dudosa
+  bloquea nombrando el argumento, y `--cap-add=SYS_ADMIN`
+  avisa sin bloquear. Nunca una lista de peligrosos: el
+  que se escape referenciaría a ciegas. Fuera de
+  `.container`, y `GlobalArgs=`, `Rootfs=` y
+  `VolumesFrom=`, bloquean enteros como siempre.
 - **Borrado por capas con preflight**: plan exacto con huellas
   antes de confirmar y preflight entero; servicio y tarjeta paran
   y borran solo sus `.container` conservando recursos, el recurso

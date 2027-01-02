@@ -41,6 +41,23 @@ usa algo protege ese algo en el mismo plan; tras
 borrarlo, una segunda pasada lo ofrecerá si queda
 huérfano.
 
+`PodmanArgs=` en un `.container` se juzga argumento a
+argumento contra una lista cerrada de permitidos que
+limitan o comportan sin nombrar ningún objeto ni ninguna
+ruta, con la forma del valor comprobada: interruptores
+como `--init`, límites como `--cpus`, comportamiento como
+`--stop-timeout` y capacidades conocidas de Linux. Así,
+`PodmanArgs=--init --cpus=2` no bloquea. Argumento fuera
+de la lista, desconocido, con valor de forma inválida o
+con tokenización dudosa bloquea entero nombrando el
+argumento: la lista es de permitidos, nunca de bloqueo,
+porque el argumento que se escape de una lista de
+peligrosos referenciaría un objeto sin que el modelo lo
+viera. `--cap-add=SYS_ADMIN` se enseña como aviso sin
+bloquear. `PodmanArgs=` fuera de `.container` y
+`GlobalArgs=`, `Rootfs=` y `VolumesFrom=` siguen
+bloqueando enteros dichos.
+
 ## Ejecutar
 
 Plan y ejecución piden reautenticación reciente. Cada

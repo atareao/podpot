@@ -11,6 +11,17 @@ export const cleanup = {
   'cleanup.loadingPlan': 'Cargando el plan exacto…',
   'cleanup.blocked': 'La limpieza está bloqueada por foto incompleta',
   'cleanup.imagesNotOffered': 'Imágenes no ofrecidas',
+  'cleanup.blocker.podmanArgNotAllowed':
+    '{file} declara PodmanArgs= con {argument}, que no está en la lista cerrada de permitidos sin referencia: la limpieza bloquea dicho.',
+  'cleanup.blocker.podmanArgPositional':
+    '{file} declara PodmanArgs= con un argumento posicional, que no está en la lista cerrada de permitidos sin referencia: la limpieza bloquea dicho.',
+  'cleanup.blocker.podmanArgInvalidValue':
+    '{file} declara PodmanArgs= con {argument} de valor no válido para la lista cerrada de permitidos: la limpieza bloquea dicho.',
+  'cleanup.blocker.podmanArgsAmbiguous':
+    '{file} declara PodmanArgs= con un valor que no se puede tokenizar sin adivinar: la limpieza bloquea dicho.',
+  'cleanup.warning.sysAdminTitle': 'Capacidad amplia declarada',
+  'cleanup.warning.sysAdmin':
+    '{file} declara PodmanArgs= con --cap-add=SYS_ADMIN: capacidad amplia enseñada como aviso, sin bloquear la limpieza.',
   'cleanup.category.containers': 'Contenedores parados',
   'cleanup.category.images': 'Imágenes sin referencia',
   'cleanup.category.build_cache': 'Caché de construcción',

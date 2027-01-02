@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use crate::modelo::{BloqueoFoto, FotoParaLimpieza, Referencia, imagen_coincide};
+use crate::modelo::{AvisoFoto, BloqueoFoto, FotoParaLimpieza, Referencia, imagen_coincide};
 use crate::podman::{ClaseObjeto, Inventario};
 
 /// El espacio de un elemento: estimado, desconocido o no aplicable.
@@ -129,6 +129,9 @@ pub struct PlanLimpieza {
     /// Bloqueos solo de imágenes: estado ilegible.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub image_blockers: Vec<BloqueoFoto>,
+    /// Avisos que se enseñan sin bloquear.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<AvisoFoto>,
 }
 
 /// Lo que el estado de actualizaciones protege: anterior
@@ -162,6 +165,9 @@ fn bloqueo(code: &str, message: String, file_name: Option<String>) -> BloqueoFot
         code: code.to_owned(),
         message,
         file_name,
+        key: None,
+        argument: None,
+        reason: None,
     }
 }
 
@@ -697,6 +703,14 @@ pub fn calcular_plan_con_proteccion(
             .is_none()
     });
 
+    // Deduplica avisos idénticos sin perder orden.
+    let mut warnings: Vec<AvisoFoto> = Vec::new();
+    for aviso in &foto.avisos {
+        if !warnings.contains(aviso) {
+            warnings.push(aviso.clone());
+        }
+    }
+
     let image_blockers = if proteccion.ilegible {
         vec![bloqueo(
             "update_state_unreadable",
@@ -712,6 +726,7 @@ pub fn calcular_plan_con_proteccion(
         blockers,
         categories,
         image_blockers,
+        warnings,
     }
 }
 
@@ -842,6 +857,7 @@ mod tests {
             },
             inventario: Some(inventario),
             bloqueos: Vec::new(),
+            avisos: Vec::new(),
         }
     }
 
@@ -1039,5 +1055,23 @@ mod tests {
         assert!(ids(&plan, "build_cache").is_empty());
         assert_eq!(ids(&plan, "volumes"), ["huerfano"]);
         assert_eq!(plan.image_blockers[0].code, "update_state_unreadable");
+    }
+
+    #[test]
+    fn aviso_sys_admin_no_bloquea_y_no_se_repite() {
+        let mut foto = foto(Vec::new(), Vec::new(), Inventario::default());
+        let aviso = AvisoFoto {
+            code: "podman_args_sys_admin".to_owned(),
+            message: "aviso".to_owned(),
+            file_name: "web.container".to_owned(),
+            key: "PodmanArgs".to_owned(),
+            argument: "--cap-add".to_owned(),
+            reason: "sys_admin_capability".to_owned(),
+        };
+        foto.avisos = vec![aviso.clone(), aviso];
+        let plan = calcular_plan(&foto);
+        assert!(plan.executable, "{:?}", plan.blockers);
+        assert_eq!(plan.warnings.len(), 1);
+        assert_eq!(plan.warnings[0].code, "podman_args_sys_admin");
     }
 }
