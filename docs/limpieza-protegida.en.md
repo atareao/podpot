@@ -37,6 +37,24 @@ container that uses something protects that something in the
 same plan; after deleting it, a second pass will offer it if
 it remains an orphan.
 
+`PodmanArgs=` in a `.container` is judged argument by
+argument against a closed allowlist of arguments that
+limit or behave without naming any object or path, with
+the value shape checked: switches such as `--init`,
+limits such as `--cpus`, behaviour such as
+`--stop-timeout`, and known Linux capabilities. So
+`PodmanArgs=--init --cpus=2` does not block. An argument
+outside the list, an unknown one, one with a value that
+does not fit its shape, or one that cannot be tokenized
+without guessing blocks the whole plan naming the
+argument: the list is an allowlist, never a blocklist,
+because an argument escaping a dangerous list would
+reference an object the model cannot see.
+`--cap-add=SYS_ADMIN` is shown as a warning without
+blocking. `PodmanArgs=` outside `.container`, and
+`GlobalArgs=`, `Rootfs=` and `VolumesFrom=`, still block
+the whole plan, stated as such.
+
 ## Running it
 
 Plan and execution require recent reauthentication. Every

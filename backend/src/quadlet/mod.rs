@@ -17,6 +17,7 @@
 
 pub mod discovery;
 pub mod parse;
+pub mod podman_args;
 pub mod service;
 pub mod store;
 

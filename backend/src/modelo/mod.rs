@@ -23,6 +23,7 @@ use crate::despliegue::{self, IdentidadResuelta};
 use crate::podman::{FuenteInventario, Inventario};
 use crate::quadlet::discovery::{ArchivoDescubierto, Descubrimiento, descubrir};
 use crate::quadlet::parse::{DatosParseados, TipoDescubierto};
+use crate::quadlet::podman_args::MotivoRiesgoLimpieza;
 use crate::systemd::{ActiveState, SystemdClient, UnidadCargada, UnitName};
 
 /// Aviso cuando el estado del temporizador no se conoce.
@@ -639,11 +640,37 @@ pub struct InstantaneaModelo {
 pub struct BloqueoFoto {
     /// Código estable del bloqueo.
     pub code: String,
-    /// Motivo en lenguaje llano.
+    /// Motivo en lenguaje llano, respaldo del servidor.
     pub message: String,
     /// Archivo que bloquea, si es uno.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
+    /// Clave que bloquea, si el panel puede traducirla.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Argumento concreto que bloquea, sin su valor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub argument: Option<String>,
+    /// Clase estable del motivo, si el panel la traduce.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Un aviso de la foto de limpieza que no bloquea.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AvisoFoto {
+    /// Código estable del aviso.
+    pub code: String,
+    /// Motivo en lenguaje llano, respaldo del servidor.
+    pub message: String,
+    /// Archivo que avisa.
+    pub file_name: String,
+    /// Clave que avisa.
+    pub key: String,
+    /// Argumento concreto que avisa, sin su valor.
+    pub argument: String,
+    /// Clase estable del motivo.
+    pub reason: String,
 }
 
 /// La foto que la limpieza juzga: una sola lectura.
@@ -661,6 +688,8 @@ pub struct FotoParaLimpieza {
     pub inventario: Option<Inventario>,
     /// Bloqueos de foto incompleta del descubrimiento.
     pub bloqueos: Vec<BloqueoFoto>,
+    /// Avisos del descubrimiento que no bloquean.
+    pub avisos: Vec<AvisoFoto>,
 }
 
 /// Un referenciado localizado en la instantánea por su tripleta.
@@ -844,8 +873,12 @@ pub async fn construir_para_limpieza(
                 archivo.file_name, archivo.motivo
             ),
             file_name: Some(archivo.file_name.clone()),
+            key: None,
+            argument: None,
+            reason: None,
         });
     }
+    let mut avisos: Vec<AvisoFoto> = Vec::new();
     for archivo in &descubrimiento.archivos {
         if !archivo.es_valido() {
             bloqueos.push(BloqueoFoto {
@@ -855,17 +888,64 @@ pub async fn construir_para_limpieza(
                     archivo.file_name
                 ),
                 file_name: Some(archivo.file_name.clone()),
+                key: None,
+                argument: None,
+                reason: None,
             });
         }
         let datos = datos_de(archivo);
-        for clave in &datos.riesgos_limpieza {
-            bloqueos.push(BloqueoFoto {
-                code: "unmodelled_reference".to_owned(),
-                message: format!(
-                    "{} declara {clave}=, que puede referenciar objetos sin que el modelo lo vea: la limpieza bloquea dicho",
+        for riesgo in &datos.riesgos_limpieza {
+            let mensaje = match riesgo.motivo {
+                MotivoRiesgoLimpieza::ClaveNoModelada => format!(
+                    "{} declara {}=, que puede referenciar objetos sin que el modelo lo vea: la limpieza bloquea dicho",
+                    archivo.file_name, riesgo.clave
+                ),
+                MotivoRiesgoLimpieza::ArgumentoNoPermitido => match &riesgo.argumento {
+                    Some(argumento) => format!(
+                        "{} declara PodmanArgs= con {argumento}, que no está en la lista cerrada de permitidos sin referencia: la limpieza bloquea dicho",
+                        archivo.file_name
+                    ),
+                    None => format!(
+                        "{} declara PodmanArgs= con un argumento posicional, que no está en la lista cerrada de permitidos sin referencia: la limpieza bloquea dicho",
+                        archivo.file_name
+                    ),
+                },
+                MotivoRiesgoLimpieza::ValorInvalido => format!(
+                    "{} declara PodmanArgs= con {} de valor no válido para la lista cerrada de permitidos: la limpieza bloquea dicho",
+                    archivo.file_name,
+                    riesgo.argumento.as_deref().unwrap_or("un argumento")
+                ),
+                MotivoRiesgoLimpieza::TokenizacionDudosa => format!(
+                    "{} declara PodmanArgs= con un valor que no se puede tokenizar sin adivinar: la limpieza bloquea dicho",
                     archivo.file_name
                 ),
+            };
+            bloqueos.push(BloqueoFoto {
+                code: if riesgo.clave == "PodmanArgs"
+                    && riesgo.motivo != MotivoRiesgoLimpieza::ClaveNoModelada
+                {
+                    "unmodelled_podman_arg".to_owned()
+                } else {
+                    "unmodelled_reference".to_owned()
+                },
+                message: mensaje,
                 file_name: Some(archivo.file_name.clone()),
+                key: Some(riesgo.clave.clone()),
+                argument: riesgo.argumento.clone(),
+                reason: Some(riesgo.motivo.codigo().to_owned()),
+            });
+        }
+        for aviso in &datos.avisos_limpieza {
+            avisos.push(AvisoFoto {
+                code: "podman_args_sys_admin".to_owned(),
+                message: format!(
+                    "{} declara PodmanArgs= con --cap-add=SYS_ADMIN: capacidad amplia enseñada como aviso, sin bloquear la limpieza",
+                    archivo.file_name
+                ),
+                file_name: archivo.file_name.clone(),
+                key: aviso.clave.clone(),
+                argument: aviso.argumento.clone(),
+                reason: "sys_admin_capability".to_owned(),
             });
         }
     }
@@ -902,6 +982,7 @@ pub async fn construir_para_limpieza(
         instantanea,
         inventario: inventario_real,
         bloqueos,
+        avisos,
     }
 }
 

@@ -11,7 +11,12 @@ import type { Clave, Idioma } from '../i18n/tipos'
 import { localeDe } from '../i18n/traduccion'
 import type { Traductor } from '../i18n/traduccion'
 import { trabajoTerminado } from '../types/modelo'
-import type { ElementoDeLimpieza, PlanDeLimpieza } from '../types/limpieza'
+import type {
+  AvisoDeLimpieza,
+  BloqueoDeLimpieza,
+  ElementoDeLimpieza,
+  PlanDeLimpieza,
+} from '../types/limpieza'
 
 const CATEGORIAS = new Set(['containers', 'images', 'build_cache', 'networks', 'volumes'])
 
@@ -34,6 +39,36 @@ function espacio(t: Traductor, idioma: Idioma, elemento: ElementoDeLimpieza): st
   }
   if (elemento.space.kind === 'unknown') return t('cleanup.spaceUnknown')
   return t('cleanup.spaceNotApplicable')
+}
+
+/** Motivo de bloqueo traducido por código, con el mensaje
+ * del servidor como respaldo para el resto. */
+function textoBloqueo(t: Traductor, bloqueo: BloqueoDeLimpieza): string {
+  if (bloqueo.code !== 'unmodelled_podman_arg' || bloqueo.file_name === undefined) {
+    return bloqueo.message
+  }
+  const file = bloqueo.file_name
+  switch (bloqueo.reason) {
+    case 'argument_not_allowed':
+      return bloqueo.argument === undefined
+        ? t('cleanup.blocker.podmanArgPositional', { file })
+        : t('cleanup.blocker.podmanArgNotAllowed', { file, argument: bloqueo.argument })
+    case 'invalid_argument_value':
+      return bloqueo.argument === undefined
+        ? bloqueo.message
+        : t('cleanup.blocker.podmanArgInvalidValue', { file, argument: bloqueo.argument })
+    case 'ambiguous_tokenization':
+      return t('cleanup.blocker.podmanArgsAmbiguous', { file })
+    default:
+      return bloqueo.message
+  }
+}
+
+/** Aviso traducido por código, con respaldo del servidor. */
+function textoAviso(t: Traductor, aviso: AvisoDeLimpieza): string {
+  return aviso.code === 'podman_args_sys_admin'
+    ? t('cleanup.warning.sysAdmin', { file: aviso.file_name })
+    : aviso.message
 }
 
 function clave(elemento: ElementoDeLimpieza): string {
@@ -177,7 +212,7 @@ export default function Limpieza() {
           type="warning"
           showIcon
           message={t('cleanup.blocked')}
-          description={plan.blockers.map((b) => b.message).join(' ')}
+          description={plan.blockers.map((b) => textoBloqueo(t, b)).join(' ')}
         />
       )}
       {(plan?.image_blockers?.length ?? 0) > 0 && (
@@ -186,6 +221,15 @@ export default function Limpieza() {
           showIcon
           message={t('cleanup.imagesNotOffered')}
           description={plan?.image_blockers?.map((b) => b.message).join(' ')}
+          style={{ marginBottom: 16 }}
+        />
+      )}
+      {(plan?.warnings?.length ?? 0) > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message={t('cleanup.warning.sysAdminTitle')}
+          description={plan?.warnings?.map((a) => textoAviso(t, a)).join(' ')}
           style={{ marginBottom: 16 }}
         />
       )}

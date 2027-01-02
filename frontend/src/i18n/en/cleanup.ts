@@ -12,6 +12,17 @@ export const cleanup: Diccionario<typeof cleanupEs> = {
   'cleanup.loadingPlan': 'Loading the exact plan…',
   'cleanup.blocked': 'Cleanup is blocked by an incomplete snapshot',
   'cleanup.imagesNotOffered': 'Images not offered',
+  'cleanup.blocker.podmanArgNotAllowed':
+    '{file} declares PodmanArgs= with {argument}, which is not on the closed allowlist of reference-free arguments: cleanup blocks, stated as such.',
+  'cleanup.blocker.podmanArgPositional':
+    '{file} declares PodmanArgs= with a positional argument, which is not on the closed allowlist of reference-free arguments: cleanup blocks, stated as such.',
+  'cleanup.blocker.podmanArgInvalidValue':
+    '{file} declares PodmanArgs= with {argument} carrying a value that does not fit the closed allowlist: cleanup blocks, stated as such.',
+  'cleanup.blocker.podmanArgsAmbiguous':
+    '{file} declares PodmanArgs= with a value that cannot be tokenized without guessing: cleanup blocks, stated as such.',
+  'cleanup.warning.sysAdminTitle': 'Broad capability declared',
+  'cleanup.warning.sysAdmin':
+    '{file} declares PodmanArgs= with --cap-add=SYS_ADMIN: a broad capability shown as a warning, without blocking cleanup.',
   'cleanup.category.containers': 'Stopped containers',
   'cleanup.category.images': 'Unreferenced images',
   'cleanup.category.build_cache': 'Build cache',

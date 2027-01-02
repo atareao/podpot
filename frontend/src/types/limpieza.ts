@@ -32,6 +32,18 @@ export interface BloqueoDeLimpieza {
   code: string
   message: string
   file_name?: string
+  key?: string
+  argument?: string
+  reason?: string
+}
+
+export interface AvisoDeLimpieza {
+  code: string
+  message: string
+  file_name: string
+  key: string
+  argument: string
+  reason: string
 }
 
 export interface PlanDeLimpieza {
@@ -39,6 +51,7 @@ export interface PlanDeLimpieza {
   executable: boolean
   blockers: BloqueoDeLimpieza[]
   image_blockers?: BloqueoDeLimpieza[]
+  warnings?: AvisoDeLimpieza[]
   categories: CategoriaDeLimpieza[]
 }
 

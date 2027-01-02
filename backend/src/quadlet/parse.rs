@@ -16,6 +16,8 @@
 
 use std::fmt;
 
+use super::podman_args::{AvisoLimpieza, MotivoRiesgoLimpieza, RiesgoLimpieza, juzgar_podman_args};
+
 /// Los tipos de Quadlet que el modelo gobierna.
 ///
 /// No es la lista de los que se pueden **crear** hoy
@@ -160,11 +162,16 @@ pub struct DatosParseados {
     pub referencias: Vec<ReferenciaDeclarada>,
     /// Dependencias declaradas en `[Unit]`, en orden.
     pub dependencias: Vec<DependenciaDeclarada>,
-    /// Claves no modeladas que pueden referenciar objetos
-    /// de Podman sin que el modelo lo vea. Solo las lee el
-    /// juicio de limpieza: su presencia bloquea el plan
-    /// dicho, porque ante la duda se protege.
-    pub riesgos_limpieza: Vec<String>,
+    /// Riesgos que pueden referenciar objetos de Podman
+    /// sin que el modelo lo vea. Solo los lee el juicio de
+    /// limpieza: su presencia bloquea el plan dicho,
+    /// porque ante la duda se protege. `PodmanArgs=` en un
+    /// contenedor solo entra si un argumento sale de la
+    /// lista cerrada de permitidos sin referencia.
+    pub riesgos_limpieza: Vec<RiesgoLimpieza>,
+    /// Avisos de limpieza que se enseñan sin bloquear,
+    /// como `--cap-add=SYS_ADMIN` en `PodmanArgs=`.
+    pub avisos_limpieza: Vec<AvisoLimpieza>,
 }
 
 /// Por qué un archivo no parsea limpio para el modelo.
@@ -345,10 +352,18 @@ pub fn parsear(tipo: TipoDescubierto, contenido: &str) -> ResultadoParseo {
             clave if CLAVES_DE_REFERENCIA.contains(&clave) => {
                 aplicar_referencia(&mut datos, clave, valor);
             }
-            "PodmanArgs" | "GlobalArgs" | "Rootfs" | "VolumesFrom"
-                if !valor.is_empty() && !datos.riesgos_limpieza.iter().any(|c| c == clave) =>
-            {
-                datos.riesgos_limpieza.push(clave.to_owned());
+            "PodmanArgs" if tipo == TipoDescubierto::Container && !valor.is_empty() => {
+                aplicar_podman_args(&mut datos, valor);
+            }
+            "PodmanArgs" | "GlobalArgs" | "Rootfs" | "VolumesFrom" if !valor.is_empty() => {
+                aplicar_riesgo(
+                    &mut datos,
+                    RiesgoLimpieza {
+                        clave: clave.to_owned(),
+                        argumento: None,
+                        motivo: MotivoRiesgoLimpieza::ClaveNoModelada,
+                    },
+                );
             }
             // Clave desconocida o de otro tipo: tolerada, sin
             // interpretar. La juzgará el generador, no este parser.
@@ -446,6 +461,29 @@ fn valor_unico(valor: &str) -> Option<String> {
     }
 }
 
+/// Juzga un `PodmanArgs=` de contenedor contra la lista
+/// cerrada y acumula riesgos y avisos sin repetirlos. Un
+/// valor vacío no llega aquí y no borra lo declarado antes:
+/// ante la duda se protege.
+fn aplicar_podman_args(datos: &mut DatosParseados, valor: &str) {
+    let juicio = juzgar_podman_args(valor);
+    for riesgo in juicio.riesgos {
+        aplicar_riesgo(datos, riesgo);
+    }
+    for aviso in juicio.avisos {
+        if !datos.avisos_limpieza.contains(&aviso) {
+            datos.avisos_limpieza.push(aviso);
+        }
+    }
+}
+
+/// Acumula un riesgo de limpieza sin repetirlo idéntico.
+fn aplicar_riesgo(datos: &mut DatosParseados, riesgo: RiesgoLimpieza) {
+    if !datos.riesgos_limpieza.contains(&riesgo) {
+        datos.riesgos_limpieza.push(riesgo);
+    }
+}
+
 /// Aplica un `Label=` a las etiquetas y a la de tarjeta.
 ///
 /// Valor vacío reinicia las etiquetas acumuladas, como hace systemd
@@ -529,6 +567,7 @@ fn aplicar_dependencia(datos: &mut DatosParseados, clave: &str, valor: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::podman_args::MotivoRiesgoLimpieza;
     use super::{ErrorParseo, TipoDescubierto, parsear};
 
     /// Un contenedor completo: etiqueta, imagen, nombres, referencias,
@@ -806,6 +845,73 @@ Label=podpot.stack=sereno
         assert_eq!(resultado.datos.referencias.len(), 1);
         assert_eq!(resultado.datos.referencias[0].clave, "Pod");
         assert_eq!(resultado.datos.referencias[0].valor, "app.pod");
+    }
+
+    /// `PodmanArgs=` seguro en contenedor no es riesgo;
+    /// peligroso sí, sin invalidar el archivo, y fuera de
+    /// contenedor la clave entera sigue bloqueando.
+    #[test]
+    fn podman_args_se_juzga_solo_para_limpieza() {
+        let seguro = parsear(
+            TipoDescubierto::Container,
+            "[Container]\nImage=nginx\nPodmanArgs=--init --cpus=2\n",
+        );
+        assert!(seguro.es_valido(), "{:?}", seguro.errores);
+        assert!(seguro.datos.riesgos_limpieza.is_empty());
+        assert!(seguro.datos.avisos_limpieza.is_empty());
+
+        let peligroso = parsear(
+            TipoDescubierto::Container,
+            "[Container]\nImage=nginx\nPodmanArgs=--volume=datos:/data\nPodmanArgs=\n",
+        );
+        assert!(peligroso.es_valido(), "{:?}", peligroso.errores);
+        assert_eq!(peligroso.datos.riesgos_limpieza.len(), 1);
+        assert_eq!(
+            peligroso.datos.riesgos_limpieza[0].argumento.as_deref(),
+            Some("--volume")
+        );
+        assert_eq!(
+            peligroso.datos.riesgos_limpieza[0].motivo,
+            MotivoRiesgoLimpieza::ArgumentoNoPermitido
+        );
+
+        let aviso = parsear(
+            TipoDescubierto::Container,
+            "[Container]\nImage=nginx\nPodmanArgs=--cap-add=SYS_ADMIN\n",
+        );
+        assert!(aviso.datos.riesgos_limpieza.is_empty());
+        assert_eq!(aviso.datos.avisos_limpieza.len(), 1);
+
+        for (tipo, contenido, clave) in [
+            (
+                TipoDescubierto::Volume,
+                "[Volume]\nPodmanArgs=--init\n",
+                "PodmanArgs",
+            ),
+            (
+                TipoDescubierto::Container,
+                "[Container]\nImage=nginx\nGlobalArgs=--log-level=debug\n",
+                "GlobalArgs",
+            ),
+            (
+                TipoDescubierto::Container,
+                "[Container]\nImage=nginx\nRootfs=/srv/raiz\n",
+                "Rootfs",
+            ),
+            (
+                TipoDescubierto::Container,
+                "[Container]\nImage=nginx\nVolumesFrom=otro\n",
+                "VolumesFrom",
+            ),
+        ] {
+            let resultado = parsear(tipo, contenido);
+            assert_eq!(resultado.datos.riesgos_limpieza.len(), 1, "{contenido}");
+            assert_eq!(resultado.datos.riesgos_limpieza[0].clave, clave);
+            assert_eq!(
+                resultado.datos.riesgos_limpieza[0].motivo,
+                MotivoRiesgoLimpieza::ClaveNoModelada
+            );
+        }
     }
 
     /// Continuación de línea y secciones repetidas fundidas, como

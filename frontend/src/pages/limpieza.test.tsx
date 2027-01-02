@@ -131,6 +131,54 @@ describe('página de limpieza protegida', () => {
     ])
   })
 
+  it('bloqueo de PodmanArgs nombra el argumento en el idioma del panel', async () => {
+    const bloqueado = plan()
+    bloqueado.executable = false
+    bloqueado.blockers = [
+      {
+        code: 'unmodelled_podman_arg',
+        message: 'mensaje compuesto del servidor',
+        file_name: 'centinela-app.container',
+        key: 'PodmanArgs',
+        argument: '--volume',
+        reason: 'argument_not_allowed',
+      },
+    ]
+    vi.mocked(planLimpieza).mockResolvedValue(bloqueado)
+    montar('en')
+
+    expect(
+      await screen.findByText(
+        'centinela-app.container declares PodmanArgs= with --volume, which is not on the closed allowlist of reference-free arguments: cleanup blocks, stated as such.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('mensaje compuesto del servidor')).not.toBeInTheDocument()
+  })
+
+  it('aviso de SYS_ADMIN se enseña sin bloquear el plan', async () => {
+    const conAviso = plan()
+    conAviso.warnings = [
+      {
+        code: 'podman_args_sys_admin',
+        message: 'mensaje compuesto del servidor',
+        file_name: 'web.container',
+        key: 'PodmanArgs',
+        argument: '--cap-add',
+        reason: 'sys_admin_capability',
+      },
+    ]
+    vi.mocked(planLimpieza).mockResolvedValue(conAviso)
+    montar()
+
+    expect(await screen.findByText('Capacidad amplia declarada')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'web.container declara PodmanArgs= con --cap-add=SYS_ADMIN: capacidad amplia enseñada como aviso, sin bloquear la limpieza.',
+      ),
+    ).toBeInTheDocument()
+    expect(await screen.findByText('nginx:1.26')).toBeInTheDocument()
+  })
+
   it('en inglés enseña categorías, espacio y confirmación traducidos', async () => {
     const usuario = userEvent.setup()
     montar('en')
